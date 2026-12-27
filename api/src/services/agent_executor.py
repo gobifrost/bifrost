@@ -432,6 +432,16 @@ class AgentExecutor:
                 ]
                 tool_definitions.extend(chat_artifact_definitions)
                 chat_artifact_tool_names = {definition.name for definition in chat_artifact_definitions}
+            memory_tool_names: set[str] = set()
+            if chat_run_id is not None and not scheduled and should_offer_tool_calling(model_capabilities):
+                from src.services.chat_memory import chat_memory_tools
+
+                async with self._db() as session:
+                    memory_tools = await chat_memory_tools(session, caller, conversation.id)
+                existing_names = {tool.name for tool in tool_definitions}
+                memory_tool_names = {tool.name for tool in memory_tools} - existing_names
+                tool_definitions.extend(tool for tool in memory_tools if tool.name in memory_tool_names)
+
             from src.services.chat_routines import SCHEDULE_ROUTINE, routine_tool
 
             offer_routine = False
@@ -745,8 +755,9 @@ class AgentExecutor:
                     # Chat owns these tools. Specialist tools require an exact
                     # live composition binding.
                     is_routine = offer_routine and name == SCHEDULE_ROUTINE
+                    is_memory = name in memory_tool_names
                     if (
-                        composition is not None and name not in chat_artifact_tool_names
+                        composition is not None and name not in chat_artifact_tool_names and not is_memory
                         and name != input_tool_name and not is_routine
                     ):
                         binding = await composition.resolve_call(name, arguments)
@@ -773,6 +784,18 @@ class AgentExecutor:
                         self.input_question = question
                         tool_result = ToolResult(
                             tool_call_id=tool_call.id, tool_name=name, result={"input_requested": True},
+                        )
+                    elif is_memory:
+                        from src.services.chat_memory import execute_chat_memory_tool
+
+                        async with self._db() as session:
+                            memory_result = await execute_chat_memory_tool(
+                                session, caller, conversation.id, name, arguments,
+                            )
+                        tool_result = ToolResult(
+                            tool_call_id=tool_call.id,
+                            tool_name=name,
+                            result=memory_result.model_dump(mode="json"),
                         )
                     elif agent is None and name == delegate_tool_name:
                         target = available_specialists.get(str(arguments["agent_id"]))
@@ -866,6 +889,10 @@ class AgentExecutor:
             system_prompt = messages[0].content or FALLBACK_SYSTEM_PROMPT
             if composition is not None:
                 system_prompt += composition.instructions
+            if memory_tool_names:
+                from src.services.chat_memory import MEMORY_TOOL_INSTRUCTIONS
+
+                system_prompt += f"\n\n{MEMORY_TOOL_INSTRUCTIONS}"
             if input_answer:
                 system_prompt += (
                     "\nThe latest message is the authorized respondent's answer to the pending question. "
@@ -1734,7 +1761,7 @@ class AgentExecutor:
                 and tool_call.name in (agent.system_tools or [])
             )
         ):
-            return await self._execute_system_tool(tool_call, caller)
+            return await self._execute_system_tool(tool_call, caller, agent)
 
         # External MCP tools — namespaced ``mcp__<connection_id>__<tool>``.
         # MCP tools are routed BEFORE workflow tools because workflow lookup
@@ -2321,6 +2348,7 @@ class AgentExecutor:
         self,
         tool_call: ToolCallRequest,
         caller: Caller,
+        agent: Agent | None = None,
     ) -> ToolResult:
         """Execute a system tool and return the result."""
         from src.services.mcp_server.server import get_system_tool_function
@@ -2344,6 +2372,9 @@ class AgentExecutor:
 
             context = context_from_principal(refreshed.principal)
             context.session = None
+            if tool_call.name == "create_knowledge" and agent is not None:
+                context.knowledge_write_destinations = list(agent.knowledge_write_destinations or [])
+                context.allow_knowledge_namespace_creation = agent.allow_knowledge_namespace_creation
 
             # Call the tool function
             result = await func(context, **tool_call.arguments)

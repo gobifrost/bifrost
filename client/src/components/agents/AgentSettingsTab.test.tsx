@@ -727,6 +727,8 @@ describe("AgentSettingsTab — admin-only field gating", () => {
 		expect(body).not.toHaveProperty("organization_id");
 		expect(body).not.toHaveProperty("system_tools");
 		expect(body).not.toHaveProperty("knowledge_sources");
+		expect(body).not.toHaveProperty("knowledge_write_destinations");
+		expect(body).not.toHaveProperty("allow_knowledge_namespace_creation");
 		expect(body).not.toHaveProperty("delegated_agent_ids");
 		expect(body).not.toHaveProperty("role_ids");
 		expect(body).not.toHaveProperty("mcp_connection_ids");
@@ -756,6 +758,8 @@ describe("AgentSettingsTab — admin-only field gating", () => {
 		expect(body).not.toHaveProperty("organization_id");
 		expect(body).not.toHaveProperty("system_tools");
 		expect(body).not.toHaveProperty("knowledge_sources");
+		expect(body).not.toHaveProperty("knowledge_write_destinations");
+		expect(body).not.toHaveProperty("allow_knowledge_namespace_creation");
 		expect(body).not.toHaveProperty("delegated_agent_ids");
 		expect(body).not.toHaveProperty("role_ids");
 		expect(body).not.toHaveProperty("mcp_connection_ids");
@@ -794,6 +798,40 @@ describe("AgentSettingsTab — admin-only field gating", () => {
 		expect(body).toHaveProperty("max_token_budget");
 	});
 
+	it("keeps search sources separate from new knowledge write destinations", async () => {
+		mockAuth.mockReturnValue({
+			isPlatformAdmin: true,
+			user: { organizationId: "org-1" },
+		});
+		const { user } = await renderTab({
+			mode: "edit",
+			agent: {
+				...existingAgent,
+				system_tools: ["create_knowledge"],
+				knowledge_sources: ["Company standards"],
+			},
+		});
+		expect(screen.queryByLabelText("New namespace name")).toBeNull();
+		await user.click(
+			screen.getByRole("switch", { name: "Allow new namespaces" }),
+		);
+		await user.type(
+			screen.getByLabelText("New namespace name"),
+			"Ticketing standards",
+		);
+		await user.click(
+			screen.getByRole("button", { name: "Add destination" }),
+		);
+		await user.click(screen.getByRole("button", { name: /save changes/i }));
+		await waitFor(() =>
+			expect(mockUpdateMutation).toHaveBeenCalledTimes(1),
+		);
+		expect(mockUpdateMutation.mock.calls[0][0].body).toMatchObject({
+			knowledge_sources: ["Company standards"],
+			knowledge_write_destinations: ["Ticketing standards"],
+			allow_knowledge_namespace_creation: true,
+		});
+	});
 	it("includes admin-only fields in an admin update body", async () => {
 		mockAuth.mockReturnValue({
 			isPlatformAdmin: true,

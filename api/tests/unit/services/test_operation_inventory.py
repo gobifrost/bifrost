@@ -24,7 +24,7 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
     assert inventory["counts"] == {
         "cli": 217,  # Includes git connections save-app.
         "manifest": 16,
-        "mcp": 110,  # Includes connection field tools.
+        "mcp": 111,  # Includes connection field tools and create_knowledge.
         "rest": 849,  # Includes GitHub App saving and installation settings.
         "sdk": 22,  # The app SDK uses both GET and POST for tables.count().
     }

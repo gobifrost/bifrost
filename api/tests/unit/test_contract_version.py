@@ -472,7 +472,8 @@ EXPECTED_CONTRACT_FINGERPRINT = (
     # CLI setup flows omit it and retain their explicit selection behavior.
     # Optional setup history and replacement credentials preserve existing CLI requests.
     # Provider discovery metadata and explicit webhook repair are additive.
-    "06228586424c0d8137d7f2489e535d5a4334996a44e140bad8f460d7492266fd"
+    # Optional agent knowledge destinations and namespace creation default to no writes.
+    "644dbcdb8cc7b5242bd275e8b5dcca46bffdf40d4c8f3368589e1dc4ce365d9b"
 )
 
 

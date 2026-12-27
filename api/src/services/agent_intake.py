@@ -65,6 +65,8 @@ from src.services.execution.agent_run_service import (
     hand_off_staged_agent_run,
     stage_agent_run_request,
 )
+from src.services.memory_access import PRIVATE_CHAT_MEMORY, is_direct_memory_user
+from src.services.thread_privacy import bind_private_audience
 
 REPLY_TOPIC = "agents.reply"
 INPUT_REQUEST_TOPIC = "agents.input_requested"
@@ -440,6 +442,28 @@ async def enqueue_message(
         )
     if not automation and not author_id:
         raise SdkAgentRunError(422, "A conversational turn requires a verified sender")
+    private_audience = await bind_private_audience(
+        db,
+        address,
+        author_id,
+        respondent,
+        eligible=(
+            (
+                runtime is None
+                and is_direct_memory_user(caller.principal)
+                and author_id == uid
+                and address.owner_id == author_id
+                and address.address.get("subject") == "personal"
+            )
+            or (
+                runtime is not None
+                and runtime.kind == "workflow_execution"
+                and author_id is not None
+                and address.address.get("subject") == "teams.dm"
+            )
+        ),
+        automation=automation,
+    )
     last = await db.scalar(
         select(func.max(AgentIntakeReceipt.sequence)).where(
             AgentIntakeReceipt.address_key == address.key
@@ -474,6 +498,7 @@ async def enqueue_message(
             "content": message.content,
             "agent_id": str(target_id) if target_id else None,
             "input_request_id": answer,
+            PRIVATE_CHAT_MEMORY: private_audience,
         },
         output_schema=request.output_schema,
         org_id=str(org) if org else None,
@@ -684,6 +709,11 @@ async def get_addressed_result(
     receipt, address = result
     runtime = caller.principal.runtime_authority
     owns_address = address.owner_id == caller.ctx.user_id
+    if address.private_memory_user_id is not None:
+        owns_address = (
+            caller.ctx.user_id == address.private_memory_user_id
+            and is_direct_memory_user(caller.principal)
+        )
     configured_reader = (
         runtime is not None
         and receipt.reply_workflow_id is not None

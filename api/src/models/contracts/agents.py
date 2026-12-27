@@ -83,6 +83,8 @@ class AgentCreate(BaseModel):
     delegated_agent_ids: list[str] = Field(default_factory=list, description="List of agent IDs this agent can delegate to")
     role_ids: list[str] = Field(default_factory=list, description="List of role IDs that can access this agent (for role_based access)")
     knowledge_sources: list[str] = Field(default_factory=list, description="List of knowledge namespaces this agent can search")
+    knowledge_write_destinations: list[str] = Field(default_factory=list, description="List of knowledge namespaces this agent may write")
+    allow_knowledge_namespace_creation: bool = Field(default=False, description="Whether this agent may create an approved write destination when it does not exist")
     system_tools: list[str] = Field(default_factory=list, description="List of system tool names enabled for this agent")
     mcp_connection_ids: list[UUID] = Field(
         default_factory=list,
@@ -113,6 +115,8 @@ class AgentUpdate(BaseModel):
     delegated_agent_ids: list[str] | None = Field(default=None, description="List of agent IDs this agent can delegate to")
     role_ids: list[str] | None = Field(default=None, description="List of role IDs that can access this agent (for role_based access)")
     knowledge_sources: list[str] | None = Field(default=None, description="List of knowledge namespaces this agent can search")
+    knowledge_write_destinations: list[str] | None = Field(default=None, description="List of knowledge namespaces this agent may write")
+    allow_knowledge_namespace_creation: bool | None = Field(default=None, description="Whether this agent may create an approved write destination when it does not exist")
     system_tools: list[str] | None = Field(default=None, description="List of system tool names enabled for this agent")
     mcp_connection_ids: list[UUID] | None = Field(
         default=None,
@@ -172,6 +176,8 @@ class AgentPublic(BaseModel):
     delegated_agent_ids: list[str] = Field(default_factory=list)
     role_ids: list[str] = Field(default_factory=list)
     knowledge_sources: list[str] = Field(default_factory=list)
+    knowledge_write_destinations: list[str] = Field(default_factory=list)
+    allow_knowledge_namespace_creation: bool = Field(default=False)
     system_tools: list[str] = Field(default_factory=list)
     mcp_connection_ids: list[str] = Field(
         default_factory=list,

@@ -2319,6 +2319,8 @@ class TestInlineAgentContent:
             tool_ids=[tool_id],
             delegated_agent_ids=[delegate_id],
             knowledge_sources=["faq", "runbooks"],
+            knowledge_write_destinations=["agent-notes"],
+            allow_knowledge_namespace_creation=True,
             system_tools=["execute_workflow", "search_knowledge"],
             llm_profile="Fast Chat",
             llm_max_tokens=8000,
@@ -2336,6 +2338,8 @@ class TestInlineAgentContent:
         assert rt.tool_ids == [tool_id]
         assert rt.delegated_agent_ids == [delegate_id]
         assert rt.knowledge_sources == ["faq", "runbooks"]
+        assert rt.knowledge_write_destinations == ["agent-notes"]
+        assert rt.allow_knowledge_namespace_creation is True
         assert rt.system_tools == ["execute_workflow", "search_knowledge"]
         assert rt.llm_profile == "Fast Chat"
         assert rt.llm_max_tokens == 8000

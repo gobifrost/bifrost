@@ -11,6 +11,7 @@ from src.models.contracts.required_instructions import (
     RequiredInstructionsSettings,
 )
 from src.services.memory import MemoryService
+from src.services.memory_access import is_direct_memory_user
 from src.services.required_instructions import RequiredInstructionsService
 from src.services.authorization.enforce import load_caller, require_operation, org_target
 from src.services.authorization.evaluator import GLOBAL
@@ -48,7 +49,7 @@ async def get_required_instructions(
         organization_id=current_user.organization_id,
     ).settings()
     instructions = await _service(db, current_user.organization_id).resolved(
-        memory_enabled=memory_settings["effective_enabled"]
+        memory_enabled=is_direct_memory_user(current_user) and memory_settings["effective_enabled"]
     )
     return RequiredInstructionsResponse(instructions=instructions)
 

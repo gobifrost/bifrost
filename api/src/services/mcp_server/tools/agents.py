@@ -135,6 +135,8 @@ async def bifrost_agent_create(
     max_iterations: int | None = None,
     max_token_budget: int | None = None,
     scope: str | None = None,
+    knowledge_write_destinations: list[str] | None = None,
+    allow_knowledge_namespace_creation: bool | None = None,
 ) -> ToolResult:
     """Create an Agent through ``POST /api/agents``.
 
@@ -143,7 +145,7 @@ async def bifrost_agent_create(
     organization UUID/name, or omitted for the caller's home organization.
     Callers who are not platform administrators must pass
     ``access_level="private"`` and may not set roles, delegations, knowledge
-    sources, system tools, MCP connections, budgets, or another scope.
+    sources or write settings, system tools, MCP connections, budgets, or another scope.
     """
 
     fields = {
@@ -156,6 +158,8 @@ async def bifrost_agent_create(
         "delegated_agent_ids": delegated_agent_ids,
         "role_ids": role_ids,
         "knowledge_sources": knowledge_sources,
+        "knowledge_write_destinations": knowledge_write_destinations,
+        "allow_knowledge_namespace_creation": allow_knowledge_namespace_creation,
         "system_tools": system_tools,
         "mcp_connection_ids": mcp_connection_ids,
         "llm_profile_id": llm_profile_id,
@@ -205,6 +209,8 @@ async def bifrost_agent_update(
     max_iterations: int | None = None,
     max_token_budget: int | None = None,
     scope: str | None = None,
+    knowledge_write_destinations: list[str] | None = None,
+    allow_knowledge_namespace_creation: bool | None = None,
 ) -> ToolResult:
     """Update an Agent through ``PUT /api/agents/{id}``."""
 
@@ -225,6 +231,8 @@ async def bifrost_agent_update(
                 "delegated_agent_ids": delegated_agent_ids,
                 "role_ids": role_ids,
                 "knowledge_sources": knowledge_sources,
+                "knowledge_write_destinations": knowledge_write_destinations,
+                "allow_knowledge_namespace_creation": allow_knowledge_namespace_creation,
                 "system_tools": system_tools,
                 "mcp_connection_ids": mcp_connection_ids,
                 "clear_roles": clear_roles,

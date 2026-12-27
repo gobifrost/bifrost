@@ -9,7 +9,8 @@ Two independent gates:
 
 * **Privileged / budget fields** — only a caller holding
   ``agents.readwrite`` at the Agent's actual organization may set
-  ``system_tools``, ``knowledge_sources``, ``delegated_agent_ids``,
+  ``system_tools``, ``knowledge_sources``, ``knowledge_write_destinations``,
+  ``allow_knowledge_namespace_creation``, ``delegated_agent_ids``,
   ``role_ids``, ``mcp_connection_ids`` (create and update), ``clear_roles``
   (update), or the budget fields ``llm_max_tokens`` / ``max_iterations`` /
   ``max_token_budget`` (create and update). Setting one of these to a
@@ -92,9 +93,16 @@ def can_configure_agent(caller: Caller, agent: Agent) -> bool:
 PRIVILEGED_LIST_FIELDS: tuple[str, ...] = (
     "system_tools",
     "knowledge_sources",
+    "knowledge_write_destinations",
     "delegated_agent_ids",
     "role_ids",
     "mcp_connection_ids",
+)
+
+#: Boolean capability controls are privileged even when set to ``False`` on
+#: update, because that is an intentional mutation of another agent's policy.
+PRIVILEGED_BOOL_FIELDS: tuple[str, ...] = (
+    "allow_knowledge_namespace_creation",
 )
 
 #: Fields an ordinary private-Agent owner may never set (create or update).
@@ -141,6 +149,11 @@ def enforce_personal_agent_create(agent_data: AgentCreate, *, caller_org_id: UUI
     # explicitly-set non-null value is refused (new gate — create
     # previously had none).
     privileged_fields.extend(_budget_fields_set(agent_data))
+    privileged_fields.extend(
+        field_name
+        for field_name in PRIVILEGED_BOOL_FIELDS
+        if getattr(agent_data, field_name)
+    )
 
     if privileged_fields:
         raise HTTPException(
@@ -193,6 +206,11 @@ def enforce_personal_agent_update(agent: Agent, agent_data: AgentUpdate) -> None
         for field_name in PRIVILEGED_LIST_FIELDS
         if getattr(agent_data, field_name) is not None
     ]
+    privileged_fields.extend(
+        field_name
+        for field_name in PRIVILEGED_BOOL_FIELDS
+        if field_name in agent_data.model_fields_set
+    )
     if agent_data.clear_roles:
         privileged_fields.append("clear_roles")
 
@@ -425,6 +443,7 @@ async def validate_agent_references(
 __all__ = [
     "BUDGET_FIELDS",
     "PRIVILEGED_LIST_FIELDS",
+    "PRIVILEGED_BOOL_FIELDS",
     "can_configure_agent",
     "enforce_personal_agent_create",
     "enforce_personal_agent_update",

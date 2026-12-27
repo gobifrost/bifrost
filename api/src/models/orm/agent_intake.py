@@ -31,6 +31,8 @@ class AgentConversationAddress(Base):
     )
     address: Mapped[dict] = mapped_column(JSONB)
     owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    # Preserve the audience even if the original account is deleted.
+    private_memory_user_id: Mapped[UUID | None] = mapped_column(nullable=True)
     owner_workflow_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("workflows.id", ondelete="SET NULL")
     )

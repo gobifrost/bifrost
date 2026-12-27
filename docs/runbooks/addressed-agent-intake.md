@@ -99,7 +99,9 @@ the rest of a channel.
 
 ```python
 address = AgentConversationAddress(
-    subject="teams.channel" if activity.is_channel else "teams.dm",
+    subject="teams.channel" if activity.is_channel else (
+        "teams.dm" if activity.is_one_to_one else "teams.group"
+    ),
     tenant_id=activity.entra_tenant_id,
     external_conversation_id=activity.channel_or_chat_id,
     root_message_id=activity.root_post_id if activity.is_channel else None,
@@ -118,6 +120,20 @@ if not activity.is_channel or activity.mentions_bifrost:
         reply_workflow_id=teams_delivery_workflow_id,
     )
 ```
+
+Use `teams.dm` only after the connector verifies a one-to-one conversation.
+A group chat must have its own subject even if it has no channel or root post.
+Map the authenticated sender to the Bifrost user for every turn. Deliver the
+reply only to the verified original destination. The connector and its delivery
+workflow are trusted to handle this private correspondence.
+
+With platform and user memory enabled, an eligible one-to-one turn can search,
+save and remove the sender’s existing personal entries. A direct authenticated
+SDK caller can use the `personal` subject for their own private thread.
+Shared subjects, structured jobs, delegated runs and other respondents do not
+receive personal memory tools. Once a thread is bound to a person, it cannot
+be reassigned, shared or reused for another person, including after opt-out.
+Use a separate address for shared work.
 
 Ignore provider echoes before appending them as inbound. If the connector sends
 a proactive Teams or Halo message, append it only after a provider

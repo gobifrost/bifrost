@@ -1,5 +1,6 @@
 {
   "access_level": "role_based",
+  "allow_knowledge_namespace_creation": false,
   "channels": [
     "chat"
   ],
@@ -9,6 +10,7 @@
   "knowledge_sources": [
     "kb1"
   ],
+  "knowledge_write_destinations": [],
   "llm_max_tokens": 4096,
   "llm_profile": "<volatile>",
   "max_iterations": 10,

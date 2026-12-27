@@ -19,6 +19,7 @@ from src.models.contracts.memory import (
     MemoryUserSettings,
     MemoryUserSettingsUpdate,
 )
+from src.services.memory_access import is_direct_memory_user
 from src.services.memory import (
     MemoryConfigurationError,
     MemoryDisabledError,
@@ -40,6 +41,14 @@ def _service(db: DbSession, user: CurrentActiveUser) -> MemoryService:
         user_id=user.user_id,
         organization_id=user.organization_id,
     )
+
+
+def _personal_service(db: DbSession, user: CurrentActiveUser) -> MemoryService:
+    # Native interactive tools validate their own live run. REST and MCP
+    # entry access belongs to the authenticated person, never a run-as token.
+    if not is_direct_memory_user(user):
+        raise HTTPException(status_code=403, detail="Private memory requires a direct user credential")
+    return _service(db, user)
 
 
 def _entry_public(entry) -> MemoryEntryPublic:
@@ -103,7 +112,7 @@ async def update_user_memory_settings(
     db: DbSession,
     current_user: CurrentActiveUser,
 ) -> MemoryUserSettings:
-    service = _service(db, current_user)
+    service = _personal_service(db, current_user)
     try:
         await service.set_user_enabled(request.enabled)
     except Exception as exc:
@@ -117,7 +126,7 @@ async def list_memories(
     db: DbSession,
     current_user: CurrentActiveUser,
 ) -> MemoryEntryList:
-    entries = await _service(db, current_user).list_entries()
+    entries = await _personal_service(db, current_user).list_entries()
     return MemoryEntryList(entries=[_entry_public(entry) for entry in entries], count=len(entries))
 
 
@@ -128,7 +137,7 @@ async def save_memory(
     current_user: CurrentActiveUser,
 ) -> MemoryEntryPublic:
     try:
-        entry = await _service(db, current_user).save(request.content, request.metadata)
+        entry = await _personal_service(db, current_user).save(request.content, request.metadata)
     except Exception as exc:
         _raise_memory_error(exc)
     await db.commit()
@@ -143,7 +152,7 @@ async def search_memory(
     current_user: CurrentActiveUser,
 ) -> MemorySearchResponse:
     try:
-        matches = await _service(db, current_user).search(request.query, request.limit)
+        matches = await _personal_service(db, current_user).search(request.query, request.limit)
     except Exception as exc:
         _raise_memory_error(exc)
     results = [
@@ -159,7 +168,7 @@ async def remove_memory(
     db: DbSession,
     current_user: CurrentActiveUser,
 ) -> MemoryDeleteResponse:
-    removed = await _service(db, current_user).remove(memory_id)
+    removed = await _personal_service(db, current_user).remove(memory_id)
     if not removed:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory not found")
     await db.commit()

@@ -1,4 +1,5 @@
 {
+  "allow_knowledge_namespace_creation": false,
   "channels": [
     "chat"
   ],

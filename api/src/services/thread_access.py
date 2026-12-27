@@ -69,7 +69,7 @@ async def _load_address(
         .where(Conversation.id == thread_id, Conversation.channel == ADDRESSED_CHANNEL)
     )
     if lock:
-        statement = statement.with_for_update(of=(Conversation, AgentConversationAddress))
+        statement = statement.with_for_update(of=(Conversation, AgentConversationAddress)).execution_options(populate_existing=True)
     return (await db.execute(statement)).tuples().one_or_none()
 
 
@@ -101,6 +101,11 @@ async def require_thread_access(
         raise ThreadAccessUnavailable("Thread is unavailable")
     conversation, address = loaded
     user_id = caller.ctx.user_id
+    if address.private_memory_user_id is not None:
+        from src.services.memory_access import is_direct_memory_user
+
+        if address.private_memory_user_id != user_id or not is_direct_memory_user(caller.principal):
+            raise ThreadAccessUnavailable("Thread is unavailable")
     is_owner = address.owner_id == user_id
     if not conversation.is_active or not user_reach(caller).covers(address.organization_id):
         raise ThreadAccessUnavailable("Thread is unavailable")
@@ -211,6 +216,8 @@ async def share(
     locked = await _load_address(db, thread_id, lock=True)
     if locked is None:
         raise ThreadAccessUnavailable("Thread is unavailable")
+    if locked[1].private_memory_user_id is not None:
+        raise ThreadAccessConflict("A private memory conversation cannot be shared")
     await _require_valid_grantees(
         db,
         access.address.organization_id,
@@ -265,9 +272,10 @@ async def update_thread(
 ) -> ThreadPublic:
     caller = await load_caller(db, principal)
     access = await _require_owner(db, caller, thread_id)
-    if request.status is not None:
-        access.address.status = request.status
     if "assignee_user_id" in request.model_fields_set and request.assignee_user_id is not None:
+        locked = await _load_address(db, thread_id, lock=True)
+        if locked is None or locked[1].private_memory_user_id is not None:
+            raise ThreadAccessConflict("A private memory conversation cannot be assigned")
         assignee = await db.get(User, request.assignee_user_id)
         if assignee is None or not assignee.is_active:
             raise ThreadAccessConflict("Assignee is unavailable")
@@ -276,6 +284,8 @@ async def update_thread(
             await require_thread_access(db, assignee_caller, thread_id)
         except (CallerUnavailable, ThreadAccessUnavailable) as exc:
             raise ThreadAccessConflict("Assignee must have thread access") from exc
+    if request.status is not None:
+        access.address.status = request.status
     if "assignee_user_id" in request.model_fields_set:
         access.address.assignee_user_id = request.assignee_user_id
     await db.flush()
@@ -399,6 +409,7 @@ async def accessible_threads(
         .where(
             Conversation.channel == ADDRESSED_CHANNEL,
             AgentConversationAddress.organization_id.is_not(None),
+            AgentConversationAddress.private_memory_user_id.is_(None),
             grant_subject,
         )
         .order_by(Conversation.updated_at.desc(), Conversation.id)

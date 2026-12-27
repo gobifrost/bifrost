@@ -1,5 +1,6 @@
 {
   "access_level": "authenticated",
+  "allow_knowledge_namespace_creation": false,
   "channels": [
     "chat",
     "email"
@@ -8,6 +9,7 @@
   "description": "install parity agent",
   "id": "<volatile>",
   "knowledge_sources": [],
+  "knowledge_write_destinations": [],
   "max_iterations": 20,
   "max_run_timeout": 600,
   "name": "rt_agent_install_golden",

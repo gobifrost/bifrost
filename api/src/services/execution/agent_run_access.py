@@ -1,6 +1,6 @@
 """Shared visibility policy for agent-run records."""
 
-from sqlalchemy import and_, or_, select, true
+from sqlalchemy import and_, false, or_, select, true
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -10,6 +10,7 @@ from src.models.orm.agent_runs import AgentRun
 from src.models.orm.specialist_threads import SpecialistThread
 from src.services.agent_write_policy import caller_user_id
 from src.services.authorization.enforce import Caller, permitted_organizations, user_reach
+from src.services.memory_access import PRIVATE_CHAT_MEMORY, is_direct_memory_user
 
 
 def agent_run_visibility_conditions(
@@ -53,6 +54,14 @@ def agent_run_visibility_conditions(
             Conversation.channel == ADDRESSED_CHANNEL,
         ).exists(),
     )
+    is_memory_chat = and_(
+        or_(AgentRun.trigger_type == "chat", and_(
+            AgentRun.trigger_type == ADDRESSED_TRIGGER,
+            AgentRun.trigger_source == "thread.chat",
+        )),
+        AgentRun.input.contains({PRIVATE_CHAT_MEMORY: True}).is_(True),
+    )
+    memory_chat_access = AgentRun.acting_user_id == original_user_id if is_direct_memory_user(caller.principal) else false()
     original_reach = user_reach(caller).where(AgentRun.org_id)
     other_reach = permitted_organizations(caller, "agentruns.read.all").where(
         AgentRun.org_id
@@ -71,8 +80,9 @@ def agent_run_visibility_conditions(
         and_(
             within_original_reach,
             or_(
-                and_(~is_specialist_child, or_(own, and_(~is_addressed, other))),
-                and_(is_specialist_child, parent_is_caller),
+                and_(is_memory_chat, memory_chat_access),
+                and_(~is_memory_chat, ~is_specialist_child, or_(own, and_(~is_addressed, other))),
+                and_(~is_memory_chat, is_specialist_child, parent_is_caller),
             ),
         ),
     )

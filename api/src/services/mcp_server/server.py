@@ -149,6 +149,10 @@ class MCPContext:
 
     # Knowledge namespaces accessible to this user (from agent.knowledge_sources)
     accessible_namespaces: list[str] = field(default_factory=list)
+    # Explicit agent-scoped knowledge write configuration. Empty/default is
+    # deny-by-default; create_knowledge never infers writes from read sources.
+    knowledge_write_destinations: list[str] = field(default_factory=list)
+    allow_knowledge_namespace_creation: bool = False
 
     # Database session from executor context (None when running via MCP server)
     session: Any = None
@@ -256,6 +260,8 @@ async def _get_runtime_context() -> MCPContext:
     agent_id = _get_agent_id_from_scope()
 
     accessible_namespaces: list[str] = []
+    destinations: list[str] = []
+    allow_creation = False
     if agent_id is not None:
         try:
             async with get_db_context() as db:
@@ -267,6 +273,8 @@ async def _get_runtime_context() -> MCPContext:
                 )
                 if agent_result is not None:
                     accessible_namespaces = list(agent_result.accessible_namespaces)
+                    destinations = agent_result.knowledge_write_destinations
+                    allow_creation = agent_result.allow_knowledge_namespace_creation
         except Exception as e:
             logger.warning(f"Failed to resolve accessible namespaces: {e}")
 
@@ -282,6 +290,8 @@ async def _get_runtime_context() -> MCPContext:
         runtime_credential_id=token.claims.get("runtime_credential_id"),
         runtime_service_id=token.claims.get("runtime_service_id"),
         accessible_namespaces=accessible_namespaces,
+        knowledge_write_destinations=destinations,
+        allow_knowledge_namespace_creation=allow_creation,
     )
 
 
@@ -478,6 +488,23 @@ def get_system_tools() -> list[dict[str, Any]]:
                         "minimum": 1,
                         "maximum": MAX_KNOWLEDGE_RESULTS,
                         "default": MAX_KNOWLEDGE_RESULTS,
+                    })
+
+                if tool_id == "create_knowledge":
+                    parameters["properties"]["content"].update({
+                        "minLength": 1,
+                        "maxLength": 500_000,
+                    })
+                    parameters["properties"]["namespace"].update({
+                        "minLength": 1,
+                        "maxLength": 255,
+                    })
+                    parameters["properties"]["source"].update({
+                        "minLength": 1,
+                        "maxLength": 2_000,
+                    })
+                    parameters["properties"]["key"].update({
+                        "maxLength": 255,
                     })
 
                 tools.append({
