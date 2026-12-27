@@ -58,8 +58,6 @@ interface AppCodeEditorLayoutProps {
 	appName?: string;
 	/** Application slug for building base path */
 	appSlug?: string;
-	/** Callback when files are saved */
-	onSave?: (path: string, source: string, compiled: string) => Promise<void>;
 	/** When true, the app is solution-managed: disable all write controls
 	 *  (Save, file create/rename/delete). The API rejects writes regardless;
 	 *  this is the read-only affordance (criterion 6). */
@@ -72,7 +70,6 @@ type OpenFile = {
 	path: string;
 	name: string;
 	source: string;
-	compiled: string | null;
 };
 
 /**
@@ -85,7 +82,6 @@ export function AppCodeEditorLayout({
 	solutionId,
 	appName = "App",
 	appSlug,
-	onSave,
 	readOnly = false,
 }: AppCodeEditorLayoutProps) {
 	const location = useLocation();
@@ -151,30 +147,24 @@ export function AppCodeEditorLayout({
 
 	// Use a ref to track current file path so the callback can access it
 	const currentFilePathRef = useRef<string | null>(null);
-	const currentFileCompiledRef = useRef<string | null>(null);
 	useEffect(() => {
 		currentFilePathRef.current = currentFile?.path ?? null;
-		currentFileCompiledRef.current = currentFile?.compiled ?? null;
-	}, [currentFile?.compiled, currentFile?.path]);
+	}, [currentFile?.path]);
 
-	// App code editor hook for managing source, compilation, etc.
+	// App code editor hook for managing source and saves
 	const {
 		state: editorState,
 		setSource,
 		loadSource,
-		setCompiled,
 		save: triggerSave,
 	} = useAppCodeEditor({
 		initialSource: currentFile?.source ?? "",
-		initialCompiled: currentFile?.compiled ?? undefined,
-		compileDelay: 300,
-		onSave: async (source, compiled) => {
+		onSave: async (source) => {
 			// Solution-managed apps are read-only — never write (the API 409s
 			// regardless; short-circuit so autosave/Cmd+S don't even try).
 			if (readOnly) return;
 			if (!currentFile) return;
 
-			// Save to API and get compiled code back
 			const response = await authFetch(
 				`/api/applications/${appId}/files/${encodeURIComponent(currentFile.path)}`,
 				{
@@ -187,16 +177,8 @@ export function AppCodeEditorLayout({
 			if (!response.ok) {
 				throw new Error(`Failed to save: ${response.statusText}`);
 			}
-
-			const data = await response.json();
-
-			// Update compiled code from server response
-			if (data.compiled) {
-				setCompiled(data.compiled);
-			}
-
-			// Call external save handler if provided
-			await onSave?.(currentFile.path, source, data.compiled ?? compiled);
+			// The browser holds the connection open until the body is read.
+			await response.text();
 
 			toast.success("File saved", { description: currentFile.name });
 		},
@@ -248,10 +230,7 @@ export function AppCodeEditorLayout({
 													}
 												: null,
 										);
-										loadSource(
-											nextSource,
-											currentFileCompiledRef.current,
-										);
+										loadSource(nextSource);
 									}
 								} catch (error) {
 									console.error(
@@ -278,16 +257,10 @@ export function AppCodeEditorLayout({
 	// Handle file open from file tree
 	const handleFileOpen = useCallback(
 		(file: FileNode, content: FileContent) => {
-			// Get compiled from metadata, ensuring it's a string or null
-			const compiledValue = file.metadata?.compiled;
-			const compiled =
-				typeof compiledValue === "string" ? compiledValue : null;
-
 			const nextFile = {
 				path: file.path,
 				name: file.name,
 				source: content.content,
-				compiled,
 			};
 
 			if (editorState.isCompiling) {
@@ -308,7 +281,7 @@ export function AppCodeEditorLayout({
 			}
 
 			setCurrentFile(nextFile);
-			loadSource(nextFile.source, nextFile.compiled);
+			loadSource(nextFile.source);
 			setMobileToolsOpen(false);
 			setViewMode("code");
 		},
@@ -323,7 +296,7 @@ export function AppCodeEditorLayout({
 	const confirmPendingFileOpen = useCallback(() => {
 		if (!pendingOpenFile || editorState.isCompiling) return;
 		setCurrentFile(pendingOpenFile);
-		loadSource(pendingOpenFile.source, pendingOpenFile.compiled);
+		loadSource(pendingOpenFile.source);
 		setMobileToolsOpen(false);
 		setViewMode("code");
 		setPendingOpenFile(null);
@@ -614,7 +587,6 @@ export function AppCodeEditorLayout({
 								editor={editorCallbacks}
 								refreshTrigger={fileTreeRefresh}
 								config={{
-									enableUpload: false,
 									enableDragMove: !readOnly,
 									enableCreate: !readOnly,
 									enableRename: !readOnly,

@@ -186,6 +186,28 @@ describe("App editor file switching", () => {
 		expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 	});
 
+	it("reads the save response so the request finishes", async () => {
+		state.desktop = true;
+		const saved = new Response("{}", { status: 200 });
+		authFetch.mockResolvedValue(saved);
+		const user = userEvent.setup();
+		renderWithProviders(
+			<AppCodeEditorLayout appId="fixture" appName="Review app" />,
+		);
+
+		await user.click(
+			screen.getByRole("button", { name: "Open index.tsx" }),
+		);
+		await user.type(
+			screen.getByRole("textbox", { name: "Code buffer" }),
+			" edited",
+		);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+
+		await vi.waitFor(() => expect(toast.success).toHaveBeenCalled());
+		expect(saved.bodyUsed).toBe(true);
+	});
+
 	it("prompts before discarding a dirty buffer and preserves the buffer on cancel", async () => {
 		state.desktop = true;
 		const user = userEvent.setup();

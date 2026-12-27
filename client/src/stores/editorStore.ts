@@ -54,14 +54,7 @@ interface ConflictInfo {
 	base_content?: string;
 }
 
-// Diagnostic from file save response
-export interface FileDiagnostic {
-	severity: "error" | "warning" | "info";
-	message: string;
-	line?: number;
-	column?: number;
-	source?: string;
-}
+export type FileDiagnostic = components["schemas"]["FileDiagnostic"];
 
 // Diff preview state for sync UI
 export interface DiffPreviewState {
@@ -94,6 +87,23 @@ export interface EditorTab {
 	diagnostics?: FileDiagnostic[]; // Diagnostics from last save (syntax errors, etc.)
 }
 
+interface PendingSave {
+	filePath: string;
+	content: string;
+	encoding: "utf-8" | "base64";
+	etag?: string;
+	tabIndex: number;
+}
+
+interface PendingWorkflowConflict extends PendingSave {
+	conflicts: WorkflowIdConflict[];
+}
+
+interface PendingDeactivationConflict extends PendingSave {
+	pendingDeactivations: PendingDeactivation[];
+	availableReplacements: AvailableReplacement[];
+}
+
 interface EditorState {
 	// Editor visibility
 	isOpen: boolean;
@@ -119,35 +129,16 @@ interface EditorState {
 	currentStreamingExecutionId: string | null;
 
 	// Workflow ID conflict resolution state
-	pendingWorkflowConflict: {
-		conflicts: WorkflowIdConflict[];
-		filePath: string;
-		content: string;
-		encoding: "utf-8" | "base64";
-		etag?: string;
-		tabIndex: number;
-	} | null;
+	pendingWorkflowConflict: PendingWorkflowConflict | null;
 
 	// Workflow deactivation protection state
-	pendingDeactivationConflict: {
-		pendingDeactivations: PendingDeactivation[];
-		availableReplacements: AvailableReplacement[];
-		filePath: string;
-		content: string;
-		encoding: "utf-8" | "base64";
-		etag?: string;
-		tabIndex: number;
-	} | null;
+	pendingDeactivationConflict: PendingDeactivationConflict | null;
 
 	// Diff preview state for sync UI
 	diffPreview: DiffPreviewState | null;
 
 	// Computed properties helpers
 	get activeTab(): EditorTab | null;
-	get openFile(): FileMetadata | null;
-	get fileContent(): string;
-	get fileEncoding(): "utf-8" | "base64";
-	get unsavedChanges(): boolean;
 
 	// Actions
 	openEditor: () => void;
@@ -188,15 +179,7 @@ interface EditorState {
 
 	// File operations
 	updateTabPath: (oldPath: string, newPath: string) => void;
-	closeTabsByPath: (pathOrPrefix: string, isFolder?: boolean) => number;
-
-	// Legacy compatibility (deprecated, use openFileInTab)
-	setOpenFile: (
-		file: FileMetadata | null,
-		content?: string,
-		encoding?: "utf-8" | "base64",
-		etag?: string,
-	) => void;
+	closeTabsByPath: (pathOrPrefix: string, isFolder?: boolean) => void;
 
 	setSidebarPanel: (panel: SidebarPanel) => void;
 	setTerminalHeight: (height: number) => void;
@@ -227,14 +210,7 @@ interface EditorState {
 
 	// Workflow ID conflict resolution
 	setPendingWorkflowConflict: (
-		conflict: {
-			conflicts: WorkflowIdConflict[];
-			filePath: string;
-			content: string;
-			encoding: "utf-8" | "base64";
-			etag?: string;
-			tabIndex: number;
-		} | null,
+		conflict: PendingWorkflowConflict | null,
 	) => void;
 	resolveWorkflowIdConflict: (
 		action: "use_existing" | "generate_new" | "cancel",
@@ -242,18 +218,10 @@ interface EditorState {
 
 	// Deactivation protection
 	setPendingDeactivationConflict: (
-		conflict: {
-			pendingDeactivations: PendingDeactivation[];
-			availableReplacements: AvailableReplacement[];
-			filePath: string;
-			content: string;
-			encoding: "utf-8" | "base64";
-			etag?: string;
-			tabIndex: number;
-		} | null,
+		conflict: PendingDeactivationConflict | null,
 	) => void;
 	resolveDeactivationConflict: (
-		action: "force_deactivate" | "apply" | "cancel",
+		action: "apply" | "cancel",
 		replacements?: Record<string, string>,
 		workflowsToDeactivate?: string[],
 	) => Promise<FileContentResponse | null>;
@@ -308,22 +276,6 @@ export const useEditorStore = create<EditorState>()(
 					state.activeTabIndex < state.tabs.length
 					? (state.tabs[state.activeTabIndex] ?? null)
 					: null;
-			},
-
-			get openFile() {
-				return get().activeTab?.file || null;
-			},
-
-			get fileContent() {
-				return get().activeTab?.content || "";
-			},
-
-			get fileEncoding() {
-				return get().activeTab?.encoding || "utf-8";
-			},
-
-			get unsavedChanges() {
-				return get().activeTab?.unsavedChanges || false;
 			},
 
 			// Actions
@@ -677,13 +629,6 @@ export const useEditorStore = create<EditorState>()(
 				}
 			},
 
-			// Legacy compatibility - opens file in new tab
-			setOpenFile: (file, content = "", encoding = "utf-8", etag) => {
-				if (file) {
-					get().openFileInTab(file, content, encoding, etag);
-				}
-			},
-
 			setSidebarPanel: (panel) => set({ sidebarPanel: panel }),
 
 			setTerminalHeight: (height) => set({ terminalHeight: height }),
@@ -831,13 +776,6 @@ export const useEditorStore = create<EditorState>()(
 			// Close tabs by path (for delete operations)
 			closeTabsByPath: (pathOrPrefix, isFolder = false) => {
 				const state = get();
-				const closedCount = state.tabs.filter((tab) =>
-					isFolder
-						? tab.file.path.startsWith(pathOrPrefix + "/") ||
-							tab.file.path === pathOrPrefix
-						: tab.file.path === pathOrPrefix,
-				).length;
-
 				const newTabs = state.tabs.filter((tab) =>
 					isFolder
 						? !(
@@ -854,7 +792,6 @@ export const useEditorStore = create<EditorState>()(
 				}
 
 				set({ tabs: newTabs, activeTabIndex: newActiveIndex });
-				return closedCount;
 			},
 
 			// Workflow ID conflict resolution
@@ -874,36 +811,24 @@ export const useEditorStore = create<EditorState>()(
 				}
 
 				try {
-					if (action === "use_existing") {
-						// Build the force_ids map from conflicts
-						const forceIds: Record<string, string> = {};
-						for (const c of conflict.conflicts) {
-							forceIds[c.function_name] = c.existing_id;
-						}
-
-						// Re-save with force_ids to inject existing IDs
-						const response = await fileService.writeFile(
-							conflict.filePath,
-							conflict.content,
-							conflict.encoding,
-							conflict.etag,
-							true, // index=true to inject IDs
-							forceIds,
-						);
-
-						return response;
-					} else {
-						// generate_new: Just save normally, IDs will be auto-generated
-						const response = await fileService.writeFile(
-							conflict.filePath,
-							conflict.content,
-							conflict.encoding,
-							conflict.etag,
-							true, // index=true to inject new IDs
-						);
-
-						return response;
-					}
+					// Without force_ids the server generates new IDs.
+					const forceIds =
+						action === "use_existing"
+							? Object.fromEntries(
+									conflict.conflicts.map((c) => [
+										c.function_name,
+										c.existing_id,
+									]),
+								)
+							: undefined;
+					return await fileService.writeFile(
+						conflict.filePath,
+						conflict.content,
+						conflict.encoding,
+						conflict.etag,
+						true, // index=true to inject IDs
+						forceIds,
+					);
 				} catch (error) {
 					console.error(
 						"Failed to resolve workflow ID conflict:",
@@ -935,43 +860,25 @@ export const useEditorStore = create<EditorState>()(
 					// Don't send etag — the initial save already wrote the file
 					// content to storage (before the 409), so the etag has changed.
 					// The content is the same; skip the etag check.
-					if (action === "force_deactivate") {
-						// Re-save with force_deactivation=true
-						const response = await fileService.writeFile(
-							conflict.filePath,
-							conflict.content,
-							conflict.encoding,
-							undefined, // skip etag check
-							false, // index
-							undefined, // forceIds
-							true, // forceDeactivation
-						);
-						if (get().pendingDeactivationConflict === conflict)
-							set({ pendingDeactivationConflict: null });
-						return response;
-					} else {
-						// apply: Save with replacements and/or selective deactivations
-						const response = await fileService.writeFile(
-							conflict.filePath,
-							conflict.content,
-							conflict.encoding,
-							undefined, // skip etag check
-							false, // index
-							undefined, // forceIds
-							false, // forceDeactivation
-							replacements,
-							workflowsToDeactivate,
-						);
-						if (get().pendingDeactivationConflict === conflict)
-							set({ pendingDeactivationConflict: null });
-						return response;
-					}
+					const response = await fileService.writeFile(
+						conflict.filePath,
+						conflict.content,
+						conflict.encoding,
+						undefined, // skip etag check
+						false, // index
+						undefined, // forceIds
+						false, // forceDeactivation
+						replacements,
+						workflowsToDeactivate,
+					);
+					if (get().pendingDeactivationConflict === conflict)
+						set({ pendingDeactivationConflict: null });
+					return response;
 				} catch (error) {
 					console.error(
 						"Failed to resolve deactivation conflict:",
 						error,
 					);
-					// Restore conflict state so the user can retry
 					// Keep the current conflict and its draft visible while the caller reports the failure.
 					return null;
 				}

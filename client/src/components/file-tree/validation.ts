@@ -11,18 +11,7 @@
  * - modules/: files or subfolders (free naming)
  */
 
-/**
- * Result of path validation
- */
-export interface PathValidationResult {
-	valid: boolean;
-	error?: string;
-}
-
-/**
- * Path validator function type
- */
-export type PathValidator = (path: string) => PathValidationResult;
+import type { PathValidationResult } from "./types";
 
 // Valid root-level files (no directory prefix)
 const ROOT_ALLOWED_FILES = new Set(["_layout", "_providers"]);
@@ -159,19 +148,4 @@ export function validateAppCodePath(path: string): PathValidationResult {
 	}
 
 	return { valid: true };
-}
-
-/**
- * Create a path validator that validates paths relative to a parent folder
- *
- * @param parentPath - The parent folder path (empty string for root)
- * @returns A validator function for child paths
- */
-export function createRelativePathValidator(
-	parentPath: string,
-): (childName: string) => PathValidationResult {
-	return (childName: string) => {
-		const fullPath = parentPath ? `${parentPath}/${childName}` : childName;
-		return validateAppCodePath(fullPath);
-	};
 }

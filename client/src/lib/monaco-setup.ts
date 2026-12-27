@@ -20,9 +20,6 @@ let _currentFilePath: string | null = null;
 export function setCurrentFilePath(path: string | null) {
 	_currentFilePath = path;
 }
-export function getCurrentFilePath() {
-	return _currentFilePath;
-}
 
 /**
  * Configure Monaco editor before it loads
@@ -216,7 +213,7 @@ export async function initializeMonaco(monaco: typeof Monaco) {
 
 	monaco.languages.registerCodeLensProvider("python", {
 		provideCodeLenses(model) {
-			const filePath = getCurrentFilePath();
+			const filePath = _currentFilePath;
 			if (!filePath) return { lenses: [], dispose() {} };
 
 			const state = useWorkflowsStore.getState();

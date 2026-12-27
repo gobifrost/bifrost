@@ -222,15 +222,8 @@ export function PackagePanel() {
 		}
 	}
 
-	async function handleInstallPackage() {
-		if (!packageName.trim()) {
-			toast.error("Please enter a package name");
-			return;
-		}
-
-		const pkgName = packageName.trim();
-		const pkgVersion = version.trim();
-
+	/** Install one package, or requirements.txt when no name is given. */
+	async function startInstall(name?: string, requestedVersion?: string) {
 		const installationId = `package-install-${Date.now()}`;
 		// Set ref synchronously so WebSocket callbacks can read it immediately
 		currentInstallationIdRef.current = installationId;
@@ -239,15 +232,17 @@ export function PackagePanel() {
 		lastProgressLineRef.current = "";
 		setIsInstalling(true);
 
+		const store = useExecutionStreamStore.getState();
 		try {
-			const store = useExecutionStreamStore.getState();
 			store.startStreaming(installationId, "Running");
 			setCurrentStreamingExecutionId(installationId);
 
-			await installPackage(pkgName, pkgVersion || undefined);
+			await installPackage(name, requestedVersion);
 
-			setPackageName("");
-			setVersion("");
+			if (name) {
+				setPackageName("");
+				setVersion("");
+			}
 
 			if (!isConnected) {
 				store.appendLog(installationId, {
@@ -264,7 +259,6 @@ export function PackagePanel() {
 			}
 		} catch (error) {
 			console.error("Failed to start installation:", error);
-			const store = useExecutionStreamStore.getState();
 			store.appendLog(installationId, {
 				level: "ERROR",
 				message: `Failed to start installation: ${error instanceof Error ? error.message : "Unknown error"}`,
@@ -277,48 +271,13 @@ export function PackagePanel() {
 		}
 	}
 
-	async function handleInstallFromRequirements() {
-		const installationId = `package-install-${Date.now()}`;
-		// Set ref synchronously so WebSocket callbacks can read it immediately
-		currentInstallationIdRef.current = installationId;
-		setCurrentInstallationId(installationId);
-		completionHandledRef.current = false;
-		lastProgressLineRef.current = "";
-		setIsInstalling(true);
-
-		try {
-			const store = useExecutionStreamStore.getState();
-			store.startStreaming(installationId, "Running");
-			setCurrentStreamingExecutionId(installationId);
-
-			await installPackage();
-
-			if (!isConnected) {
-				store.appendLog(installationId, {
-					level: "INFO",
-					message:
-						"Package installation queued (no WebSocket connection)",
-					timestamp: new Date().toISOString(),
-				});
-				store.completeExecution(installationId, undefined, "Success");
-				setIsInstalling(false);
-				setCurrentInstallationId(null);
-				currentInstallationIdRef.current = null;
-				setTimeout(() => loadPackages(), 5000);
-			}
-		} catch (error) {
-			console.error("Failed to start installation:", error);
-			const store = useExecutionStreamStore.getState();
-			store.appendLog(installationId, {
-				level: "ERROR",
-				message: `Failed to start installation: ${error instanceof Error ? error.message : "Unknown error"}`,
-				timestamp: new Date().toISOString(),
-			});
-			store.completeExecution(installationId, undefined, "Failed");
-			setIsInstalling(false);
-			setCurrentInstallationId(null);
-			currentInstallationIdRef.current = null;
+	function handleInstallPackage() {
+		const name = packageName.trim();
+		if (!name) {
+			toast.error("Please enter a package name");
+			return;
 		}
+		void startInstall(name, version.trim() || undefined);
 	}
 
 	return (
@@ -352,7 +311,7 @@ export function PackagePanel() {
 					onPackageNameChange={setPackageName}
 					onVersionChange={setVersion}
 					onInstall={handleInstallPackage}
-					onInstallRequirements={handleInstallFromRequirements}
+					onInstallRequirements={() => void startInstall()}
 				/>
 				<InstalledPackageList
 					packages={packages}
