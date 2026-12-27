@@ -145,6 +145,9 @@ test.describe("Apps Preview", () => {
 		"hot-reloads preview on push, navigates pages, and publishes to live",
 		{ tag: "@smoke" },
 		async ({ page, api }) => {
+			// Publishing alone can wait up to two minutes. Allow time for
+			// both preview builds and live navigation around that job.
+			test.setTimeout(180_000);
 			const tracker = trackPageErrors(page);
 
 			// --- Step 1: preview shows V1 ---
