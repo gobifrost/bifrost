@@ -1,0 +1,12 @@
+{
+  "key": "pr:1839",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: client files, styles and packages that nothing imports are removed. No page changes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1839"
+    ]
+  }
+}

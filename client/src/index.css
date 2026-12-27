@@ -492,60 +492,6 @@
 		}
 	}
 
-	/* Git conflict decorations for Monaco editor */
-	.conflict-current-content {
-		background-color: oklch(0.6 0.13 145 / 0.15) !important;
-		border-left: 3px solid oklch(0.6 0.13 145) !important;
-	}
-
-	.dark .conflict-current-content {
-		background-color: oklch(0.6 0.13 145 / 0.2) !important;
-		border-left: 3px solid oklch(0.6 0.13 145) !important;
-	}
-
-	.conflict-current-glyph {
-		background-color: oklch(0.6 0.13 145) !important;
-	}
-
-	.conflict-incoming-content {
-		background-color: oklch(0.6 0.13 250 / 0.15) !important;
-		border-left: 3px solid oklch(0.6 0.13 250) !important;
-	}
-
-	.dark .conflict-incoming-content {
-		background-color: oklch(0.6 0.13 250 / 0.2) !important;
-		border-left: 3px solid oklch(0.6 0.13 250) !important;
-	}
-
-	.conflict-incoming-glyph {
-		background-color: oklch(0.6 0.13 250) !important;
-	}
-
-	.conflict-marker {
-		background-color: oklch(0.556 0 0 / 0.1) !important;
-		color: oklch(0.556 0 0) !important;
-	}
-
-	.dark .conflict-marker {
-		background-color: oklch(0.556 0 0 / 0.15) !important;
-		color: oklch(0.708 0 0) !important;
-	}
-
-	/* Conflict action zone widgets */
-	.conflict-actions-zone {
-		pointer-events: auto !important;
-	}
-
-	.conflict-action-link {
-		pointer-events: auto !important;
-	}
-
-	/* Ensure zone widgets receive pointer events */
-	.monaco-editor .view-overlays .conflict-actions-zone,
-	.monaco-editor .view-lines .conflict-actions-zone {
-		pointer-events: auto !important;
-	}
-
 	/* Highlight animation for new events */
 	@keyframes highlight {
 		0% {

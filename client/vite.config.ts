@@ -139,7 +139,6 @@ export default defineConfig({
 							"framer-motion",
 							"@atlaskit/pragmatic-drag-and-drop",
 							"@atlaskit/pragmatic-drag-and-drop-auto-scroll",
-							"@atlaskit/pragmatic-drag-and-drop-hitbox",
 						],
 
 						// Data fetching and state
