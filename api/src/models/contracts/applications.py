@@ -9,7 +9,6 @@ These models are designed to match the frontend TypeScript types exactly.
 """
 
 from datetime import datetime
-from typing import Any
 from uuid import UUID
 
 from pydantic import (
