@@ -13,6 +13,8 @@ from unittest.mock import AsyncMock
 from shared.builtin_roles import USER_ROLE_ID
 from src.core.principal import UserPrincipal
 from src.models.enums import ExecutionStatus
+from src.models.orm.agent_runs import AgentRun
+from src.models.orm.agents import Conversation
 from src.models.orm.ai_usage import AIUsage
 from src.models.orm.executions import Execution
 from src.models.orm.organizations import Organization
@@ -210,6 +212,57 @@ async def test_usage_report_global_scope_includes_only_global_usage(db_session: 
     assert [trend.input_tokens for trend in report.trends] == [7]
     assert sum(row.input_tokens for row in report.by_workflow) == 7
     assert report.by_organization == []
+
+
+@pytest.mark.parametrize(
+    "source, by_workflow, by_conversation, by_agent",
+    [("executions", 10, 0, 0), ("chat", 0, 20, 0), ("agents", 0, 0, 40), ("all", 10, 20, 40)],
+)
+async def test_usage_report_source_and_dates_filter_every_breakdown(
+    db_session: AsyncSession, source, by_workflow, by_conversation, by_agent
+):
+    principal, home, _fabrikam, _foreign = await _reader(db_session, metrics_boundaries=("home",))
+    now = datetime.now(UTC)
+    conversation = Conversation(user_id=principal.user_id)
+    agent_run = AgentRun(trigger_type="manual", org_id=home.id)
+    db_session.add_all([conversation, agent_run])
+    await db_session.flush()
+    for timestamp, scale in ((now, 1), (now - timedelta(days=3), 1000)):
+        await _execution_and_usage(
+            db_session, organization_id=home.id, workflow_name="Contoso workflow",
+            input_tokens=10 * scale, timestamp=timestamp,
+        )
+        db_session.add_all(
+            AIUsage(
+                **context, provider="synthetic", model="contoso-model", input_tokens=tokens * scale,
+                output_tokens=0, cost=Decimal("0.10"), timestamp=timestamp, organization_id=home.id,
+            )
+            for context, tokens in (
+                ({"conversation_id": conversation.id}, 20),
+                ({"agent_run_id": agent_run.id}, 40),
+            )
+        )
+    await db_session.flush()
+
+    report = await usage_reports.get_usage_report(
+        SimpleNamespace(),
+        principal,
+        db_session,
+        start_date=now.date(),
+        end_date=now.date(),
+        source=source,
+        org_id=None,
+    )
+
+    def tokens(rows) -> int:
+        return sum(row.input_tokens for row in rows)
+
+    assert tokens(report.by_workflow) == by_workflow
+    assert tokens(report.by_conversation) == by_conversation
+    assert tokens(report.by_agent) == by_agent
+    total = by_workflow + by_conversation + by_agent
+    assert report.summary.total_input_tokens == total
+    assert tokens(report.trends) == tokens(report.by_organization) == total
 
 
 async def test_workflow_resource_reports_intersect_metrics_reach_and_execution_history_visibility(
