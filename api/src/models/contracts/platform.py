@@ -5,12 +5,10 @@ Provides Pydantic models for:
 - Worker/pool registration and heartbeat data
 - Process recycle requests
 - Queue status tracking
-- Pool statistics
 - Stuck execution history
 """
 
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -18,41 +16,6 @@ from pydantic import BaseModel, Field
 # =============================================================================
 # Worker/Pool Models
 # =============================================================================
-
-# Process states from ProcessPoolManager
-ProcessState = Literal["idle", "busy", "killed"]
-
-
-class ProcessInfo(BaseModel):
-    """Information about a worker process in the pool."""
-
-    process_id: str = Field(..., description="Internal process handle ID (e.g., 'process-1')")
-    pid: int = Field(..., description="OS process ID")
-    state: ProcessState = Field(..., description="Current process state: idle, busy, or killed")
-    current_execution_id: str | None = Field(
-        default=None,
-        description="Execution ID if state is busy"
-    )
-    executions_completed: int = Field(
-        default=0,
-        description="Number of executions this process has completed"
-    )
-    started_at: str | None = Field(
-        default=None,
-        description="ISO timestamp when process was spawned"
-    )
-    uptime_seconds: float = Field(
-        default=0,
-        description="Seconds since process was spawned"
-    )
-    memory_mb: float = Field(
-        default=0,
-        description="Process memory usage in MB"
-    )
-    is_alive: bool = Field(
-        default=True,
-        description="Whether the OS process is still running"
-    )
 
 
 class PoolSummary(BaseModel):
@@ -88,50 +51,11 @@ class PoolSummary(BaseModel):
     )
 
 
-class PoolDetail(BaseModel):
-    """Detailed pool information including all processes."""
-
-    worker_id: str
-    hostname: str | None = None
-    status: str | None = None
-    started_at: str | None = None
-    last_heartbeat: str | None = None
-    processes: list[ProcessInfo] = Field(default_factory=list)
-
-
 class PoolsListResponse(BaseModel):
     """Response for list pools endpoint."""
 
     pools: list[PoolSummary]
     total: int
-
-
-class PoolStatsResponse(BaseModel):
-    """Response for pool statistics endpoint."""
-
-    total_pools: int = Field(..., description="Number of registered pools")
-    total_processes: int = Field(..., description="Total processes across all pools")
-    total_idle: int = Field(..., description="Total idle processes across all pools")
-    total_busy: int = Field(..., description="Total busy processes across all pools")
-
-
-class RecycleProcessRequest(BaseModel):
-    """Request to recycle a specific process in a pool."""
-
-    reason: str | None = Field(
-        default=None,
-        description="Reason for the recycle request (for audit logging)"
-    )
-
-
-class RecycleProcessResponse(BaseModel):
-    """Response from recycle request."""
-
-    success: bool
-    message: str
-    worker_id: str
-    process_id: str | None = None
-    pid: int | None = None
 
 
 class RecycleAllRequest(BaseModel):

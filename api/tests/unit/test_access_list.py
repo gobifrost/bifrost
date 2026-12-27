@@ -2150,8 +2150,6 @@ _REDIS_AUTHORITY_READS: dict[str, tuple[int, str]] = {
     "shared.role_cache.get_user_roles": (1, "cutover"),
     "shared.sdk_agent_runs.get_sdk_agent_run": (1, "cutover"),
     "src.core.embed_middleware.embed_session_owns_execution": (1, "cutover"),
-    "src.core.locks.DistributedLockService.extend_lock": (1, "cutover"),
-    "src.core.locks.DistributedLockService.release_lock": (1, "cutover"),
     "src.core.module_cache.get_module": (2, "cutover"),  # Source read and generation-fenced refill.
     "src.core.module_cache.get_module_resolution_generation": (1, "cutover"),
     "src.core.module_cache.read_module_resolution": (2, "cutover"),  # Generation, then the metadata it guards.
@@ -2206,7 +2204,6 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
     "src.core.cache.keys.config_hash_key_versioned": (
         2, "Global and organization cache invalidation generations; does not grant access or select a principal.",
     ),
-    "src.core.locks.DistributedLockService.get_lock_info": (1, "Lock diagnostics."),
     "src.core.module_cache.clear_module_cache": (1, "Lists cached module keys to delete them."),
     "src.core.pubsub.publish_chat_run_event": (
         1, "Returns a sequence for a chat event; subscriber authorization is checked separately.",
@@ -2248,11 +2245,8 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
     "src.routers.health.check_redis": (1, "Health probe."),
     "src.routers.jobs.get_job_status": (2, "Status of a job the caller started."),
     "src.routers.packages.get_packages_from_workers": (1, "Installed packages reported by workers."),
-    "src.routers.platform.workers.get_pool": (3, "Worker pool diagnostics."),
-    "src.routers.platform.workers.get_pool_stats": (1, "Worker pool diagnostics."),
     "src.routers.platform.workers.list_pools": (2, "Worker pool diagnostics."),
     "src.routers.platform.workers.recycle_all_processes": (2, "Checks a pool exists before asking it to recycle."),
-    "src.routers.platform.workers.recycle_process": (1, "Checks a pool exists before asking it to recycle."),
     "src.services.access_check_writer._Writer._claim": (
         1, "Atomic marker claim: whether a decision is held, complete, or available for this report-only write.",
     ),
@@ -3044,12 +3038,6 @@ class TestScannerReviewFindings:
             assert _is_redis_type(annotation(text)), text
         for text in ("dict[str, Redis]", "list[Redis]", "Optional[list[Redis]]", "Final[list[Redis]]", "RedisSettings"):
             assert not _is_redis_type(annotation(text)), text
-
-    def test_lock_owner_reads_are_authority(self) -> None:
-        # The stored owner is compared with the requester before the lock is
-        # extended or released: a write to it hands the lock to someone else.
-        for qualname in ("extend_lock", "release_lock"):
-            assert f"src.core.locks.DistributedLockService.{qualname}" in _REDIS_AUTHORITY_READS
 
     def test_constructions_through_an_import_alias_or_module_are_found(self) -> None:
         principal = next(entry for entry in _source_modules() if entry[0] == "src.core.principal")

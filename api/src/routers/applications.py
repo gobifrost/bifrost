@@ -1495,44 +1495,6 @@ async def validate_application(
 
 
 # =============================================================================
-# Export/Import Endpoints
-# =============================================================================
-
-
-@router.get(
-    "/{app_id}/export",
-    response_model=ApplicationPublic,
-    summary="Export application to JSON",
-)
-async def export_application(
-    app_id: UUID,
-    ctx: Context,
-    user: CurrentUser,
-    version_id: UUID | None = Query(
-        default=None, description="Version UUID to export (defaults to draft)"
-    ),
-) -> ApplicationPublic:
-    """
-    Export full application to JSON for GitHub sync/portability.
-
-    Returns the complete application structure including all files.
-    Pass version_id to export a specific version, or omit to export draft.
-    """
-    caller = await load_caller(ctx.db, user)
-    repo = await _application_repository(ctx, caller)
-    application = await get_application_by_id_or_404(
-        ctx, app_id, permission="apps.read"
-    )
-    export_data = await repo.export_application(application, version_id)
-    export_data["repo_path"] = (
-        export_data.get("repo_path")
-        if _can_view_application_repo_path(caller, application)
-        else None
-    )
-
-    return ApplicationPublic.model_validate(export_data)
-
-
 # =============================================================================
 # Logo Endpoints
 # =============================================================================

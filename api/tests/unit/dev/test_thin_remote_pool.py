@@ -10,7 +10,6 @@ import pytest
 from src.core.cache.keys import active_execution_key
 from src.core.redis_client import ActiveExecution
 from src.worker.remote.remote_pool import ThinRemoteProcessPool
-from src.models.contracts.platform import ProcessInfo
 
 
 class _Transport:
@@ -126,7 +125,6 @@ async def test_heartbeat_uses_launcher_pid_while_the_local_handle_stays_pidless(
     assert next(iter(pool.processes.values())).pid is None
     heartbeat_process = pool._build_heartbeat()["processes"][0]
     assert heartbeat_process["pid"] == 12345
-    assert ProcessInfo.model_validate(heartbeat_process).pid == 12345
 
 
 @pytest.mark.asyncio

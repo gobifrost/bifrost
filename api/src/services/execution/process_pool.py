@@ -1634,7 +1634,6 @@ class ProcessPoolManager:
         Listen for pool management commands via Redis pub/sub.
 
         Subscribes to bifrost:pool:{worker_id}:commands and handles:
-        - recycle_process: Recycle a specific process by PID
         - recycle_all: Mark all processes for recycling
         - resize: Update min/max workers and scale accordingly
 
@@ -1688,31 +1687,10 @@ class ProcessPoolManager:
         action = command.get("action")
         logger.info(f"Received command: {action}")
 
-        if action == "recycle_process":
-            await self._handle_recycle_process_command(command)
-        elif action == "recycle_all":
+        if action == "recycle_all":
             await self._handle_recycle_all_command(command)
         else:
             logger.warning(f"Unknown command action: {action}")
-
-    async def _handle_recycle_process_command(self, command: dict[str, Any]) -> None:
-        """
-        Handle recycle_process command.
-
-        Workers are one-shot in this pool, so "recycle this specific PID"
-        has no per-PID meaning — by the time the command lands the child
-        may already have exited. We delegate to the same drain+restart
-        path used by recycle_all so the operator-visible behavior is
-        consistent: in-flight executions are allowed to finish, then the
-        template is restarted so subsequent forks see fresh sys.modules.
-        """
-        pid = command.get("pid")
-        reason = command.get("reason", "API request")
-        logger.info(
-            f"Processing recycle_process command for PID={pid} (reason: {reason}) "
-            f"— delegating to drain+restart"
-        )
-        await self._recycle_via_drain(reason=reason)
 
     async def _handle_recycle_all_command(self, command: dict[str, Any]) -> None:
         """
@@ -1731,8 +1709,8 @@ class ProcessPoolManager:
         Shared recycle path: pip-install requirements, then drain
         in-flight executions and restart the template process.
 
-        Used by both `recycle_process` and `recycle_all` RPC commands as
-        well as by the post-pip-install consumer.
+        Used by the `recycle_all` RPC command and by the post-pip-install
+        consumer.
         """
         # Pick up any requirements changes published to S3/Redis since
         # last start (recycle is typically triggered after a package

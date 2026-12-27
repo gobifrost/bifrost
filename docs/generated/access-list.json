@@ -1075,20 +1075,6 @@
     "reason": "Mutation limited to the caller's own private agent."
   },
   {
-    "access_class": "permission",
-    "boundary": "organization",
-    "current_gate": "authenticated",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "GET",
-    "operation_id": null,
-    "path": "/api/agents/{agent_id}/delegations",
-    "permission": "agents.readbasic",
-    "reason": "Current original-user reach, named agent permission at the persisted organization, and resource sharing/private ownership."
-  },
-  {
     "access_class": "own_private_agent",
     "boundary": "organization",
     "current_gate": "authenticated",
@@ -1155,20 +1141,6 @@
     "method": "GET",
     "operation_id": null,
     "path": "/api/agents/{agent_id}/stats",
-    "permission": "agents.readbasic",
-    "reason": "Current original-user reach, named agent permission at the persisted organization, and resource sharing/private ownership."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "organization",
-    "current_gate": "authenticated",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "GET",
-    "operation_id": null,
-    "path": "/api/agents/{agent_id}/tools",
     "permission": "agents.readbasic",
     "reason": "Current original-user reach, named agent permission at the persisted organization, and resource sharing/private ownership."
   },
@@ -1436,20 +1408,6 @@
     "operation_id": null,
     "path": "/api/applications/{app_id}/embed-secrets/{secret_id}",
     "permission": "settings.readwrite",
-    "reason": "Named app permission within original reach and resource sharing; writes target the actual app organization."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "organization",
-    "current_gate": "authenticated",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "GET",
-    "operation_id": null,
-    "path": "/api/applications/{app_id}/export",
-    "permission": "apps.read",
     "reason": "Named app permission within original reach and resource sharing; writes target the actual app organization."
   },
   {
@@ -6572,34 +6530,6 @@
     "reason": "one-hop named permission/reach decision in the route or shared service. Original-user notification ownership."
   },
   {
-    "access_class": "permission",
-    "boundary": "platform",
-    "current_gate": "authenticated",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "DELETE",
-    "operation_id": null,
-    "path": "/api/notifications/locks/upload",
-    "permission": "platform.readwrite",
-    "reason": "Named platform permission at Global protects the shared upload lock."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "platform",
-    "current_gate": "authenticated",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "GET",
-    "operation_id": null,
-    "path": "/api/notifications/locks/upload",
-    "permission": "platform.read",
-    "reason": "Named platform permission at Global reads the shared upload lock."
-  },
-  {
     "access_class": "personal",
     "boundary": null,
     "current_gate": "authenticated",
@@ -6735,20 +6665,6 @@
     "mcp_tool": null,
     "method": "POST",
     "operation_id": null,
-    "path": "/api/oauth/connections/{connection_name}/cancel",
-    "permission": "integrations.readwrite",
-    "reason": "Named integration permission at the connection organization, within original-user reach."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "organization",
-    "current_gate": "authenticated",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "POST",
-    "operation_id": null,
     "path": "/api/oauth/connections/{connection_name}/refresh",
     "permission": "integrations.readwrite",
     "reason": "Named integration permission at the connection organization, within original-user reach."
@@ -6766,34 +6682,6 @@
     "path": "/api/oauth/credentials/{connection_name}",
     "permission": "integrations.read",
     "reason": "Named integration permission at the connection organization reads OAuth metadata; token values are redacted."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "platform",
-    "current_gate": "authenticated",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "POST",
-    "operation_id": null,
-    "path": "/api/oauth/refresh_all",
-    "permission": "platform.readwrite",
-    "reason": "Named platform permission at Global starts the shared OAuth refresh job."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "platform",
-    "current_gate": "authenticated",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "GET",
-    "operation_id": null,
-    "path": "/api/oauth/refresh_job_status",
-    "permission": "platform.read",
-    "reason": "Named platform permission at Global reads the shared OAuth refresh job."
   },
   {
     "access_class": "permission",
@@ -7125,51 +7013,9 @@
     "inline_effect": null,
     "intended_change": null,
     "mcp_tool": null,
-    "method": "GET",
-    "operation_id": null,
-    "path": "/api/platform/workers/stats",
-    "permission": "platform.read",
-    "reason": "Named permission at the Global target."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "platform",
-    "current_gate": "evaluator",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "GET",
-    "operation_id": null,
-    "path": "/api/platform/workers/{worker_id}",
-    "permission": "platform.read",
-    "reason": "Named permission at the Global target."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "platform",
-    "current_gate": "evaluator",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
     "method": "POST",
     "operation_id": null,
     "path": "/api/platform/workers/{worker_id}/drain",
-    "permission": "platform.readwrite",
-    "reason": "Named permission at the Global target."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "platform",
-    "current_gate": "evaluator",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "POST",
-    "operation_id": null,
-    "path": "/api/platform/workers/{worker_id}/processes/{pid}/recycle",
     "permission": "platform.readwrite",
     "reason": "Named permission at the Global target."
   },
@@ -10090,20 +9936,6 @@
   {
     "access_class": "permission",
     "boundary": "organization",
-    "current_gate": "authenticated",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "GET",
-    "operation_id": null,
-    "path": "/api/tools/system",
-    "permission": "settings.readbasic",
-    "reason": "Reads the shared platform tool catalog."
-  },
-  {
-    "access_class": "permission",
-    "boundary": "organization",
     "current_gate": "evaluator",
     "inline_checks": [],
     "inline_effect": null,
@@ -11152,20 +10984,6 @@
     "path": "/auth/mfa/login",
     "permission": null,
     "reason": "Public/unauthenticated entry point (login, OAuth/device flow, health, CLI download, or inbound webhook)."
-  },
-  {
-    "access_class": "personal",
-    "boundary": null,
-    "current_gate": "authenticated",
-    "inline_checks": [],
-    "inline_effect": null,
-    "intended_change": null,
-    "mcp_tool": null,
-    "method": "GET",
-    "operation_id": null,
-    "path": "/auth/mfa/recovery-codes/count",
-    "permission": null,
-    "reason": "User's own account/profile/security state."
   },
   {
     "access_class": "personal",

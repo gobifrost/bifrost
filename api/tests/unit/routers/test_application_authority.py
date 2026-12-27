@@ -106,48 +106,6 @@ def test_application_repo_path_visibility_uses_actual_target_permissions() -> No
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("permissions", "expected_repo_path"),
-    [
-        ({"apps.readbasic"}, None),
-        ({"apps.read"}, "apps/private"),
-        ({"apps.readwrite"}, "apps/private"),
-    ],
-)
-async def test_export_application_redacts_repo_path_without_inspection_permission(
-    permissions, expected_repo_path
-) -> None:
-    from src.routers import applications
-
-    home = uuid4()
-    app = SimpleNamespace(id=uuid4(), organization_id=home)
-    caller = _caller(home=home, permissions=permissions)
-    exported = {"id": app.id, "repo_path": "apps/private"}
-    repo = SimpleNamespace(export_application=AsyncMock(return_value=exported))
-    public = object()
-    ctx = SimpleNamespace(db=object(), user=caller.principal)
-
-    with (
-        patch.object(applications, "load_caller", new=AsyncMock(return_value=caller)),
-        patch.object(
-            applications, "_application_repository", new=AsyncMock(return_value=repo)
-        ),
-        patch.object(
-            applications,
-            "get_application_by_id_or_404",
-            new=AsyncMock(return_value=app),
-        ),
-        patch.object(
-            applications.ApplicationPublic, "model_validate", return_value=public
-        ) as validate,
-    ):
-        result = await applications.export_application(app.id, ctx, caller.principal, None)
-
-    assert result is public
-    assert validate.call_args.args[0]["repo_path"] == expected_repo_path
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
     ("permission", "access_mode", "allowed"),
     [
         ("apps.readwrite", "read", False),
