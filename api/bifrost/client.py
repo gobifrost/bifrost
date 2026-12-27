@@ -527,20 +527,6 @@ async def refresh_tokens(
     return token is not None
 
 
-def _refresh_tokens_sync(
-    api_url: str | None = None,
-    observed_access_token: str | None = None,
-) -> bool:
-    creds = get_credentials(api_url)
-    if not creds:
-        return False
-    token = _refresh_connection_access_token_sync(
-        str(creds["api_url"]),
-        observed_access_token or str(creds["access_token"]),
-    )
-    return token is not None
-
-
 def _refresh_connection_access_token_sync(
     api_url: str,
     observed_access_token: str,

@@ -3058,8 +3058,6 @@ async def _watch_loop(
                     retry_changes, retry_deletes = await _process_watch_batch(
                         client, changes, deletes, path, repo_prefix, state, watch_app=watch_app,
                     )
-                except KeyboardInterrupt:
-                    raise
                 except Exception as batch_err:
                     if watch_app:
                         watch_app.log_error(f"Push error: {batch_err}")

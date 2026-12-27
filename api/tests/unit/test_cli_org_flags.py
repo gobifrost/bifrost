@@ -7,6 +7,7 @@ sends the resolved uuid. Claims are org-only (global rejected).
 
 from __future__ import annotations
 
+import pytest
 from click.testing import CliRunner
 
 
@@ -410,3 +411,55 @@ def test_events_create_source_org_forms(monkeypatch):
     )
     assert res.exit_code == 0
     assert sent["post"][1]["organization_id"] == "uuid-acme"
+
+
+@pytest.mark.parametrize(
+    ("argv", "method"),
+    [
+        (["create-source", "--name", "e1", "--source-type", "schedule"], "post"),
+        (["update-source", "e1"], "patch"),
+    ],
+)
+def test_events_source_commands_nest_schedule_and_webhook_flags(monkeypatch, argv, method):
+    from bifrost.commands.events import events_group
+
+    sent, res = _run(
+        monkeypatch,
+        events_group,
+        [
+            *argv, "--org", "acme", "--cron", "0 9 * * *", "--timezone", "UTC",
+            "--no-schedule-enabled", "--adapter", "generic",
+            "--webhook-integration", "Contoso", "--webhook-config", '{"a": 1}',
+        ],
+    )
+
+    assert res.exit_code == 0
+    body = sent[method][1]
+    assert body["organization_id"] == "uuid-acme"
+    assert body["schedule"] == {"cron_expression": "0 9 * * *", "timezone": "UTC", "enabled": False}
+    assert body["webhook"] == {
+        "adapter_name": "generic", "integration_id": "uuid-Contoso", "config": {"a": 1},
+    }
+
+
+@pytest.mark.parametrize(
+    ("argv", "method"),
+    [(["create", "--name", "a1"], "post"), (["update", "a1"], "put")],
+)
+def test_agents_commands_resolve_prompt_file_and_refs(monkeypatch, tmp_path, argv, method):
+    from bifrost.commands.agents import agents_group
+
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("Be brief.", encoding="utf-8")
+
+    sent, res = _run(
+        monkeypatch,
+        agents_group,
+        [*argv, "--org", "acme", "--system-prompt", f"@{prompt}", "--delegated-agent-ids", "helper"],
+    )
+
+    assert res.exit_code == 0
+    body = sent[method][1]
+    assert body["organization_id"] == "uuid-acme"
+    assert body["system_prompt"] == "Be brief."
+    assert body["delegated_agent_ids"] == ["uuid-helper"]

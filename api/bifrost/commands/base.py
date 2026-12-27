@@ -303,8 +303,6 @@ def run_async(coro_fn: Callable[..., Coroutine[Any, Any, Any]]) -> Callable[...,
     def wrapper(*args: Any, **kwargs: Any) -> None:
         try:
             asyncio.run(coro_fn(*args, **kwargs))
-        except SystemExit:
-            raise
         except Exception as exc:
             code = _handle_exception(exc)
             sys.exit(code)
@@ -344,8 +342,6 @@ def pass_resolver(fn: Callable[..., Any]) -> Callable[..., Any]:
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         try:
             client = BifrostClient.get_instance(require_auth=True)
-        except SystemExit:
-            raise
         except Exception as exc:
             code = _handle_exception(exc)
             sys.exit(code)

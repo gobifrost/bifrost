@@ -329,17 +329,8 @@ def _run_platform_git_operation(
     return _sync_result_from_platform_job(job)
 
 
-def run_git_sync(client: BifrostClient, *, confirm_deletes: bool = False) -> int:
-    """Fetch, reconcile, publish, and import workspace Git changes."""
-    result = _run_platform_git_operation(
-        client,
-        "/api/github/sync",
-        label="Syncing",
-        body={"confirm_deletes": confirm_deletes},
-    )
-    if result is None:
-        return EXIT_ERROR
-
+def _report_sync_result(result: dict[str, Any]) -> int:
+    """Print a sync result and return the matching exit code."""
     lines = _format_sync_result(result)
     for line in lines:
         print(line)
@@ -351,6 +342,20 @@ def run_git_sync(client: BifrostClient, *, confirm_deletes: bool = False) -> int
         return EXIT_CONFLICTS
     else:
         return EXIT_ERROR
+
+
+def run_git_sync(client: BifrostClient, *, confirm_deletes: bool = False) -> int:
+    """Fetch, reconcile, publish, and import workspace Git changes."""
+    result = _run_platform_git_operation(
+        client,
+        "/api/github/sync",
+        label="Syncing",
+        body={"confirm_deletes": confirm_deletes},
+    )
+    if result is None:
+        return EXIT_ERROR
+
+    return _report_sync_result(result)
 
 
 def run_git_push(client: BifrostClient) -> int:
@@ -502,17 +507,7 @@ def run_git_resolve(client: BifrostClient, resolutions: dict[str, str]) -> int:
     if result is None:
         return EXIT_ERROR
 
-    lines = _format_sync_result(result)
-    for line in lines:
-        print(line)
-
-    status = result.get("status", "unknown")
-    if status in ("success", "completed"):
-        return EXIT_CLEAN
-    elif status == "conflict":
-        return EXIT_CONFLICTS
-    else:
-        return EXIT_ERROR
+    return _report_sync_result(result)
 
 
 def run_git_diff(client: BifrostClient, path: str) -> int:
