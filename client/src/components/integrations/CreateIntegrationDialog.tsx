@@ -128,6 +128,8 @@ function CreateIntegrationForm({
 	const originalName = existingIntegration?.name || "";
 	const originalDataProviderId =
 		existingIntegration?.list_entities_data_provider_id || null;
+	const affectedMappingsCount =
+		existingIntegration?.mappings?.filter((m) => m.entity_id).length ?? 0;
 
 	// Confirmation dialog states
 	const [showDataProviderConfirm, setShowDataProviderConfirm] =
@@ -175,15 +177,13 @@ function CreateIntegrationForm({
 			}
 
 			// Check 2: Data provider swap confirmation
-			if (stage < 2 && dataProviderId !== originalDataProviderId) {
-				// Count affected mappings (those with entity_id values)
-				const affectedMappingsCount =
-					existingIntegration?.mappings?.filter((m) => m.entity_id)
-						.length || 0;
-				if (affectedMappingsCount > 0) {
-					setShowDataProviderConfirm(true);
-					return;
-				}
+			if (
+				stage < 2 &&
+				dataProviderId !== originalDataProviderId &&
+				affectedMappingsCount > 0
+			) {
+				setShowDataProviderConfirm(true);
+				return;
 			}
 
 			// Config-schema key removal is confirmed server-side (see
@@ -252,8 +252,6 @@ function CreateIntegrationForm({
 				toast.success("Integration created successfully");
 			}
 
-			// Invalidate queries to refresh the list
-			queryClient.invalidateQueries({ queryKey: ["integrations"] });
 			onOpenChange(false);
 		} catch (err) {
 			const detail = (
@@ -312,14 +310,10 @@ function CreateIntegrationForm({
 	// Build data provider options for combobox
 	const dataProviderOptions = [
 		{ value: "none", label: "None" },
-		...((
-			dataProviders as Array<{
-				id?: string | null;
-				name: string;
-			}>
-		)?.flatMap((provider) =>
-			provider.id ? [{ value: provider.id, label: provider.name }] : [],
-		) || []),
+		...(dataProviders ?? []).map((provider) => ({
+			value: provider.id,
+			label: provider.name,
+		})),
 	];
 	const sourceIntegrations = (integrationOptions?.items ?? [])
 		.map((integration) => integration.name)
@@ -629,12 +623,9 @@ function CreateIntegrationForm({
 						</AlertDialogTitle>
 						<AlertDialogDescription className="[overflow-wrap:anywhere]">
 							Changing the data provider may orphan{" "}
-							{existingIntegration?.mappings?.filter(
-								(m) => m.entity_id,
-							).length || 0}{" "}
-							existing entity mapping(s). The entity IDs will be
-							preserved but may not match entities from the new
-							provider.
+							{affectedMappingsCount} existing entity mapping(s).
+							The entity IDs will be preserved but may not match
+							entities from the new provider.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
@@ -889,7 +880,7 @@ function CreateIntegrationDialogContent({
 	);
 }
 
-// Outer component that uses key to remount content when dialog opens or integration changes
+// Mounts the content only while open, so reopening or switching integration resets the form.
 export function CreateIntegrationDialog({
 	open,
 	onOpenChange,
@@ -897,10 +888,7 @@ export function CreateIntegrationDialog({
 	initialData,
 	scope,
 }: CreateIntegrationDialogProps) {
-	// Create a stable key that changes when dialog opens or when editing a different integration
-	// This forces a remount of the inner component, resetting all form state
 	const [isSaving, setIsSaving] = useState(false);
-	const dialogKey = open ? `open-${editIntegrationId || "new"}` : "closed";
 
 	return (
 		<Dialog
@@ -912,7 +900,7 @@ export function CreateIntegrationDialog({
 			<DialogContent className={`flex max-h-[90dvh] flex-col overflow-hidden ${initialData?.notes ? "max-w-[1120px]" : "max-w-2xl"}`}>
 				{open && (
 					<CreateIntegrationDialogContent
-						key={dialogKey}
+						key={editIntegrationId || "new"}
 						isSaving={isSaving}
 						setIsSaving={setIsSaving}
 						onOpenChange={onOpenChange}

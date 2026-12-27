@@ -19,6 +19,7 @@ import { useAgents } from "@/hooks/useAgents";
 import { WorkflowSelectorDialog } from "@/components/workflows/WorkflowSelectorDialog";
 import { AgentSelectorDialog } from "@/components/agents/AgentSelectorDialog";
 import { InputMappingForm } from "@/components/events/InputMappingForm";
+import { cleanInputMapping } from "./input-mapping";
 import {
 	Select,
 	SelectContent,
@@ -35,21 +36,6 @@ interface CreateSubscriptionDialogProps {
 	onOpenChange: (open: boolean) => void;
 	sourceId: string;
 	onSuccess?: () => void;
-}
-
-/**
- * Remove entries where value is undefined, null, or empty string.
- * Returns undefined if no non-empty values remain.
- */
-function cleanInputMapping(
-	mapping: Record<string, unknown>,
-): Record<string, unknown> | undefined {
-	const cleaned = Object.fromEntries(
-		Object.entries(mapping).filter(
-			([, v]) => v !== undefined && v !== null && v !== "",
-		),
-	);
-	return Object.keys(cleaned).length > 0 ? cleaned : undefined;
 }
 
 function CreateSubscriptionDialogContent({
