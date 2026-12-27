@@ -101,18 +101,8 @@ describe("Maintenance", () => {
 		).toBeTruthy();
 	});
 
-	it("runs selected documentation and app dependency actions in fixed queue order and shows the last results", async () => {
+	it("runs selected actions in fixed queue order and shows the scan results", async () => {
 		mockAuthFetch
-			.mockResolvedValueOnce(
-				jsonResponse({
-					status: "complete",
-					files_indexed: 3,
-					files_unchanged: 2,
-					files_deleted: 1,
-					duration_ms: 750,
-					message: "Docs indexed",
-				}),
-			)
 			.mockResolvedValueOnce(
 				jsonResponse({
 					apps_scanned: 4,
@@ -131,11 +121,12 @@ describe("Maintenance", () => {
 					],
 					notification_created: true,
 				}),
-			);
+			)
+			.mockResolvedValueOnce(jsonResponse({ job_id: "job-1" }));
 
 		const { user } = renderWithProviders(<Maintenance />);
 
-		await user.click(screen.getByLabelText(/Index Documents/));
+		await user.click(screen.getByLabelText(/Reimport from Repository/));
 		await user.click(screen.getByLabelText(/Rebuild App Dependencies/));
 		await user.click(
 			screen.getByRole("button", { name: "Run Selected (2)" }),
@@ -144,17 +135,13 @@ describe("Maintenance", () => {
 		await waitFor(() => expect(mockAuthFetch).toHaveBeenCalledTimes(2));
 		expect(mockAuthFetch).toHaveBeenNthCalledWith(
 			1,
-			"/api/maintenance/index-docs",
+			"/api/maintenance/scan-app-dependencies",
 			{ method: "POST" },
 		);
 		expect(mockAuthFetch).toHaveBeenNthCalledWith(
 			2,
-			"/api/maintenance/scan-app-dependencies",
-			{ method: "POST" },
-		);
-		expect(mockToast.success).toHaveBeenCalledWith(
-			"Documentation indexed successfully",
-			expect.objectContaining({ description: "Docs indexed" }),
+			"/api/maintenance/reimport",
+			expect.objectContaining({ method: "POST" }),
 		);
 		expect(mockToast.warning).toHaveBeenCalledWith(
 			"Dependencies rebuilt with issues",
@@ -172,12 +159,6 @@ describe("Maintenance", () => {
 	});
 
 	it.each([
-		{
-			action: /Index Documents/,
-			title: "Documentation indexing failed",
-			body: { detail: "Embeddings are not configured" },
-			description: "Embeddings are not configured",
-		},
 		{
 			action: /Rebuild App Dependencies/,
 			title: "App dependency scan failed",
