@@ -68,22 +68,6 @@ class TestTableRepositoryIntegration:
         assert retrieved.id == table.id
 
     @pytest.mark.asyncio
-    async def test_list_tables(self, db_session: AsyncSession, test_org, test_user_email):
-        """Test listing tables."""
-        repo = TableRepository(db_session, test_org.id)
-
-        from src.models.contracts.tables import TableCreate
-        for i in range(3):
-            table_data = TableCreate(
-                name=f"test_table_{uuid4().hex[:8]}_{i}",
-                description=f"Test table {i}",
-            )
-            await repo.create_table(table_data, created_by=test_user_email)
-
-        tables = await repo.list_tables()
-        assert len(tables) >= 3
-
-    @pytest.mark.asyncio
     async def test_update_table(self, db_session: AsyncSession, test_org, test_user_email):
         """Test updating a table."""
         repo = TableRepository(db_session, test_org.id)

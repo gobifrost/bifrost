@@ -23,20 +23,14 @@ from typing import Any
 from src.services.mcp_server.tool_result import ToolResult
 
 from src.services.mcp_server.tool_result import error_result, success_result
-from src.services.mcp_server.tools._http_bridge import call_rest, rest_client
+from src.services.mcp_server.tools._http_bridge import (
+    call_rest,
+    ref_error_payload,
+    resolve_or_error,
+    rest_client,
+)
 
 logger = logging.getLogger(__name__)
-
-
-def _ref_error_payload(exc: Exception) -> dict[str, Any]:
-    """Format a ref-resolution error for the ToolResult structured body."""
-    from bifrost.refs import AmbiguousRefError, RefNotFoundError
-
-    if isinstance(exc, AmbiguousRefError):
-        return {"kind": exc.kind, "value": exc.value, "candidates": exc.candidates}
-    if isinstance(exc, RefNotFoundError):
-        return {"kind": exc.kind, "value": exc.value}
-    return {"detail": str(exc)}
 
 
 async def _assemble_role_body(
@@ -81,16 +75,10 @@ async def bifrost_role_get(context: Any, role_ref: str) -> ToolResult:
     if not role_ref:
         return error_result("role_ref is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            role_uuid = await resolver.resolve("role", role_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve role {role_ref!r}", _ref_error_payload(exc)
-            )
+        role_uuid = await resolve_or_error(http, "role", role_ref)
+    if isinstance(role_uuid, ToolResult):
+        return role_uuid
 
     status_code, body = await call_rest(context, "GET", f"/api/roles/{role_uuid}")
     if status_code != 200:
@@ -114,7 +102,7 @@ async def bifrost_role_create(
     try:
         body = await _assemble_role_body(context, fields, is_update=False)
     except Exception as exc:
-        return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(context, "POST", "/api/roles", json_body=body)
     if status_code not in (200, 201):
@@ -136,22 +124,16 @@ async def bifrost_role_update(
     if not role_ref:
         return error_result("role_ref is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            role_uuid = await resolver.resolve("role", role_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve role {role_ref!r}", _ref_error_payload(exc)
-            )
+        role_uuid = await resolve_or_error(http, "role", role_ref)
+    if isinstance(role_uuid, ToolResult):
+        return role_uuid
 
     fields = {"name": name, "description": description}
     try:
         body = await _assemble_role_body(context, fields, is_update=True)
     except Exception as exc:
-        return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(
         context, "PATCH", f"/api/roles/{role_uuid}", json_body=body
@@ -172,16 +154,10 @@ async def bifrost_role_delete(context: Any, role_ref: str) -> ToolResult:
     if not role_ref:
         return error_result("role_ref is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            role_uuid = await resolver.resolve("role", role_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve role {role_ref!r}", _ref_error_payload(exc)
-            )
+        role_uuid = await resolve_or_error(http, "role", role_ref)
+    if isinstance(role_uuid, ToolResult):
+        return role_uuid
 
     status_code, resp = await call_rest(context, "DELETE", f"/api/roles/{role_uuid}")
     if status_code not in (200, 204):
@@ -198,16 +174,10 @@ async def bifrost_role_inclusion_list(context: Any, role_ref: str) -> ToolResult
     if not role_ref:
         return error_result("role_ref is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            role_uuid = await resolver.resolve("role", role_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve role {role_ref!r}", _ref_error_payload(exc)
-            )
+        role_uuid = await resolve_or_error(http, "role", role_ref)
+    if isinstance(role_uuid, ToolResult):
+        return role_uuid
 
     status_code, body = await call_rest(
         context, "GET", f"/api/roles/{role_uuid}/inclusions"
@@ -222,34 +192,35 @@ async def bifrost_role_inclusion_list(context: Any, role_ref: str) -> ToolResult
     )
 
 
+async def _resolve_role_pair(
+    context: Any, role_ref: str, included_role_ref: str
+) -> tuple[str, str] | ToolResult:
+    """Resolve both sides of a role inclusion, or return the tool's error."""
+    if not role_ref:
+        return error_result("role_ref is required")
+    if not included_role_ref:
+        return error_result("included_role_ref is required")
+
+    async with rest_client(context) as http:
+        role_uuid = await resolve_or_error(http, "role", role_ref)
+        if isinstance(role_uuid, ToolResult):
+            return role_uuid
+        included_role_uuid = await resolve_or_error(http, "role", included_role_ref)
+        if isinstance(included_role_uuid, ToolResult):
+            return included_role_uuid
+    return role_uuid, included_role_uuid
+
+
 async def bifrost_role_inclusion_grant(
     context: Any,
     role_ref: str,
     included_role_ref: str,
 ) -> ToolResult:
     """Include one role in another role; repeating it is idempotent."""
-    if not role_ref:
-        return error_result("role_ref is required")
-    if not included_role_ref:
-        return error_result("included_role_ref is required")
-
-    from bifrost.refs import RefResolver
-
-    async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            role_uuid = await resolver.resolve("role", role_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve role {role_ref!r}", _ref_error_payload(exc)
-            )
-        try:
-            included_role_uuid = await resolver.resolve("role", included_role_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve role {included_role_ref!r}",
-                _ref_error_payload(exc),
-            )
+    resolved = await _resolve_role_pair(context, role_ref, included_role_ref)
+    if isinstance(resolved, ToolResult):
+        return resolved
+    role_uuid, included_role_uuid = resolved
 
     status_code, body = await call_rest(
         context,
@@ -272,28 +243,10 @@ async def bifrost_role_inclusion_revoke(
     included_role_ref: str,
 ) -> ToolResult:
     """Remove one role from another role; repeating it is idempotent."""
-    if not role_ref:
-        return error_result("role_ref is required")
-    if not included_role_ref:
-        return error_result("included_role_ref is required")
-
-    from bifrost.refs import RefResolver
-
-    async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            role_uuid = await resolver.resolve("role", role_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve role {role_ref!r}", _ref_error_payload(exc)
-            )
-        try:
-            included_role_uuid = await resolver.resolve("role", included_role_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve role {included_role_ref!r}",
-                _ref_error_payload(exc),
-            )
+    resolved = await _resolve_role_pair(context, role_ref, included_role_ref)
+    if isinstance(resolved, ToolResult):
+        return resolved
+    role_uuid, included_role_uuid = resolved
 
     status_code, body = await call_rest(
         context,

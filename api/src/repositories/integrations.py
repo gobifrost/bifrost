@@ -60,36 +60,6 @@ class IntegrationMappingRepository(OrgScopedRepository[IntegrationMapping]):
     model = IntegrationMapping
     role_table = None  # SDK-only, no RBAC
 
-    async def get_by_integration_name(self, name: str) -> IntegrationMapping | None:
-        """Get mapping by integration name with cascade scoping.
-
-        Lookup flow:
-        1. Find the Integration by name
-        2. Use cascade scoping to find mapping:
-           - First try org-specific mapping (if org_id is set)
-           - Fall back to global mapping (organization_id IS NULL)
-
-        Args:
-            name: Integration name to look up
-
-        Returns:
-            IntegrationMapping if found with cascade scoping, None otherwise
-        """
-        # First get integration by name
-        integration_result = await self.session.execute(
-            select(Integration).where(
-                Integration.name == name,
-                Integration.is_deleted.is_(False),
-            )
-        )
-        integration = integration_result.scalar_one_or_none()
-        if not integration:
-            return None
-
-        # Then use cascade scoping to find mapping
-        # The inherited get() method handles cascade: org-specific first, then global
-        return await self.get(integration_id=integration.id)
-
 
 async def retype_integration_config_values(
     session: AsyncSession,
@@ -615,15 +585,6 @@ class IntegrationsRepository(BaseRepository[Integration]):
             )
         )
         return result.unique().scalar_one_or_none()
-
-    async def get_integration_for_org(
-        self, integration_name: str, org_id: UUID
-    ) -> IntegrationMapping | None:
-        """Get the named integration's mapping for one organization (SDK ``get``)."""
-        integration = await self.get_integration_by_name(integration_name)
-        if not integration:
-            return None
-        return await self.get_mapping_by_org(integration.id, org_id)
 
     async def create_mapping(
         self,

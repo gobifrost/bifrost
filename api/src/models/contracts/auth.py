@@ -2,12 +2,9 @@
 Authentication and MFA contract models for Bifrost.
 """
 
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from pydantic import BaseModel, EmailStr
-
-if TYPE_CHECKING:
-    pass
 
 
 # ==================== AUTH & MFA MODELS ====================

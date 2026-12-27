@@ -19,7 +19,8 @@ identical by construction.
 Only the SDK-consumed ``enqueue`` / ``get_run`` operations live here, plus
 the ``run_as`` decision (``resolve_agent_run_actor`` /
 ``resolve_rerun_actor``) that ``/execute`` and rerun share with
-``enqueue``. Agent definitions, backfill, summaries, cancel, verdict, flag
+``enqueue``, and ``agent_run_response``, which the run list shares with
+``get_run``. Agent definitions, backfill, summaries, cancel, verdict, flag
 conversations, and dry-run keep their router-level logic.
 
 Parent-side only: imports SQLAlchemy models and Redis. A workflow child
@@ -38,7 +39,7 @@ import json
 import logging
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TypeVar
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
@@ -56,7 +57,9 @@ from src.models.contracts.agent_runs import (
     AgentRunChildResponse,
     AgentRunDetailResponse,
     AgentRunEnqueueResponse,
+    AgentRunResponse,
     AgentRunStepResponse,
+    AgentRunUsageSummary,
     PausedResponse,
 )
 from src.models.contracts.executions import AIUsagePublicSimple, AIUsageTotalsSimple
@@ -73,6 +76,8 @@ if TYPE_CHECKING:
     from src.services.authorization.explain import RunAsTarget
 
 logger = logging.getLogger(__name__)
+
+AgentRunResponseT = TypeVar("AgentRunResponseT", bound=AgentRunResponse)
 
 
 class SdkAgentRunError(Exception):
@@ -331,6 +336,70 @@ async def enqueue_sdk_agent_run(
     return AgentRunEnqueueResponse(run_id=UUID(run_id), run_as_user_id=actor.run_as_user_id)
 
 
+def agent_run_response(
+    response_type: type[AgentRunResponseT],
+    run: AgentRun,
+    usage_summary: AgentRunUsageSummary | None,
+    **detail: Any,
+) -> AgentRunResponseT:
+    """Build the run fields shared by the list and detail responses."""
+    return response_type(
+        id=run.id,
+        agent_id=run.agent_id,
+        agent_name=run.agent.name if run.agent else None,
+        trigger_type=run.trigger_type,
+        trigger_source=run.trigger_source,
+        conversation_id=run.conversation_id,
+        event_delivery_id=run.event_delivery_id,
+        input=run.input,
+        output=run.output,
+        status=run.status,
+        error=run.error,
+        org_id=run.org_id,
+        caller_user_id=run.caller_user_id,
+        caller_email=run.caller_email,
+        caller_name=run.caller_name,
+        run_as_user_id=run.run_as_user_id,
+        run_as_user_name=run.run_as_user.name if run.run_as_user else None,
+        run_as_user_email=run.run_as_user.email if run.run_as_user else None,
+        iterations_used=run.iterations_used,
+        tokens_used=run.tokens_used,
+        budget_max_iterations=run.budget_max_iterations,
+        budget_max_tokens=run.budget_max_tokens,
+        duration_ms=run.duration_ms,
+        llm_model=run.llm_model,
+        asked=run.asked,
+        did=run.did,
+        answered=run.answered,
+        metadata=run.run_metadata or {},
+        confidence=run.confidence,
+        confidence_reason=run.confidence_reason,
+        summary_status=run.summary_status,
+        summary_error=run.summary_error,
+        verdict=run.verdict,
+        verdict_note=run.verdict_note,
+        verdict_set_at=run.verdict_set_at,
+        verdict_set_by=run.verdict_set_by,
+        created_at=run.created_at,
+        started_at=run.started_at,
+        completed_at=run.completed_at,
+        parent_run_id=run.parent_run_id,
+        usage_summary=usage_summary,
+        **detail,
+    )
+
+
+def _persisted_steps(run: AgentRun) -> list[AgentRunStepResponse]:
+    return [
+        AgentRunStepResponse(
+            id=step.id, run_id=step.run_id, step_number=step.step_number,
+            type=step.type, content=step.projected_content, tokens_used=step.tokens_used,
+            duration_ms=step.duration_ms, created_at=step.created_at,
+        )
+        for step in run.steps
+    ]
+
+
 async def get_sdk_agent_run(
     session: AsyncSession,
     principal: UserPrincipal,
@@ -487,70 +556,18 @@ async def get_sdk_agent_run(
         except Exception:
             logger.warning(f"Failed to read steps from Redis for run {log_safe(run_id)}, falling back to DB")
             # Fall back to DB steps (may be empty if uncommitted)
-            steps_response = [
-                AgentRunStepResponse(
-                    id=step.id, run_id=step.run_id, step_number=step.step_number,
-                    type=step.type, content=step.projected_content, tokens_used=step.tokens_used,
-                    duration_ms=step.duration_ms, created_at=step.created_at,
-                )
-                for step in run.steps
-            ]
+            steps_response = _persisted_steps(run)
     else:
         # Completed — read from DB (steps are committed)
-        steps_response = [
-            AgentRunStepResponse(
-                id=step.id, run_id=step.run_id, step_number=step.step_number,
-                type=step.type, content=step.projected_content, tokens_used=step.tokens_used,
-                duration_ms=step.duration_ms, created_at=step.created_at,
-            )
-            for step in run.steps
-        ]
+        steps_response = _persisted_steps(run)
 
-    return AgentRunDetailResponse(
-        id=run.id,
-        agent_id=run.agent_id,
-        agent_name=run.agent.name if run.agent else None,
-        trigger_type=run.trigger_type,
-        trigger_source=run.trigger_source,
-        conversation_id=run.conversation_id,
-        event_delivery_id=run.event_delivery_id,
-        input=run.input,
-        output=run.output,
-        status=run.status,
-        error=run.error,
-        org_id=run.org_id,
-        caller_user_id=run.caller_user_id,
-        caller_email=run.caller_email,
-        caller_name=run.caller_name,
-        run_as_user_id=run.run_as_user_id,
-        run_as_user_name=run.run_as_user.name if run.run_as_user else None,
-        run_as_user_email=run.run_as_user.email if run.run_as_user else None,
-        iterations_used=run.iterations_used,
-        tokens_used=run.tokens_used,
-        budget_max_iterations=run.budget_max_iterations,
-        budget_max_tokens=run.budget_max_tokens,
-        duration_ms=run.duration_ms,
-        llm_model=run.llm_model,
-        asked=run.asked,
-        did=run.did,
-        answered=run.answered,
-        metadata=run.run_metadata or {},
-        confidence=run.confidence,
-        confidence_reason=run.confidence_reason,
-        summary_status=run.summary_status,
-        summary_error=run.summary_error,
-        verdict=run.verdict,
-        verdict_note=run.verdict_note,
-        verdict_set_at=run.verdict_set_at,
-        verdict_set_by=run.verdict_set_by,
-        created_at=run.created_at,
-        started_at=run.started_at,
-        completed_at=run.completed_at,
-        parent_run_id=run.parent_run_id,
+    return agent_run_response(
+        AgentRunDetailResponse,
+        run,
+        usage_summary,
         child_run_ids=child_run_ids,
         child_runs=child_runs_response,
         steps=sorted(steps_response, key=lambda step: step.step_number),
         ai_usage=ai_usage_list,
         ai_totals=ai_totals_response,
-        usage_summary=usage_summary,
     )

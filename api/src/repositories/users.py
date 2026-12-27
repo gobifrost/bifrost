@@ -41,31 +41,6 @@ class UserRepository(BaseRepository[User]):  # type: ignore[type-var]
         )
         return result.scalar_one_or_none()
 
-    async def get_by_organization(
-        self,
-        organization_id: UUID,
-        limit: int = 100,
-        offset: int = 0
-    ) -> list[User]:
-        """
-        Get all users in an organization.
-
-        Args:
-            organization_id: Organization UUID
-            limit: Maximum number of results
-            offset: Number of results to skip
-
-        Returns:
-            List of users
-        """
-        result = await self.session.execute(
-            select(User)
-            .where(User.organization_id == organization_id)
-            .limit(limit)
-            .offset(offset)
-        )
-        return list(result.scalars().all())
-
     async def has_any_users(self) -> bool:
         """
         Check if any real users exist in the system.

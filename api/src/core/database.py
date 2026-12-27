@@ -248,6 +248,20 @@ def get_session_factory(settings: Settings | None = None) -> async_sessionmaker[
     return _async_session_factory
 
 
+@asynccontextmanager
+async def _committing_session(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> AsyncGenerator[AsyncSession, None]:
+    """Open a session that commits on success and rolls back on an exception."""
+    async with session_factory() as session:
+        try:
+            yield session
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
+
+
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """
     Dependency for getting database sessions in FastAPI routes.
@@ -260,14 +274,8 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
         async def get_items(db: AsyncSession = Depends(get_db, scope="function")):
             ...
     """
-    session_factory = get_session_factory()
-    async with session_factory() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
+    async with _committing_session(get_session_factory()) as session:
+        yield session
 
 
 async def get_optional_db() -> AsyncGenerator[AsyncSession | None, None]:
@@ -279,14 +287,8 @@ async def get_optional_db() -> AsyncGenerator[AsyncSession | None, None]:
     Yields:
         AsyncSession or None
     """
-    session_factory = get_session_factory()
-    async with session_factory() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
+    async with _committing_session(get_session_factory()) as session:
+        yield session
 
 
 @asynccontextmanager
@@ -300,14 +302,8 @@ async def get_db_context() -> AsyncGenerator[AsyncSession, None]:
         async with get_db_context() as db:
             result = await db.execute(select(User))
     """
-    session_factory = get_session_factory()
-    async with session_factory() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
+    async with _committing_session(get_session_factory()) as session:
+        yield session
 
 
 def _get_dispatch_session_factory() -> async_sessionmaker[AsyncSession]:
@@ -337,13 +333,8 @@ def _get_dispatch_session_factory() -> async_sessionmaker[AsyncSession]:
 @asynccontextmanager
 async def get_dispatch_db_context() -> AsyncGenerator[AsyncSession, None]:
     """Session for accepting work from inside a request (separate pool)."""
-    async with _get_dispatch_session_factory()() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
+    async with _committing_session(_get_dispatch_session_factory()) as session:
+        yield session
 
 
 def _get_liveness_session_factory() -> async_sessionmaker[AsyncSession]:
@@ -373,13 +364,8 @@ def _get_liveness_session_factory() -> async_sessionmaker[AsyncSession]:
 @asynccontextmanager
 async def get_liveness_db_context() -> AsyncGenerator[AsyncSession, None]:
     """Session for an executor's heartbeat (its own single connection)."""
-    async with _get_liveness_session_factory()() as session:
-        try:
-            yield session
-            await session.commit()
-        except Exception:
-            await session.rollback()
-            raise
+    async with _committing_session(_get_liveness_session_factory()) as session:
+        yield session
 
 
 async def init_db() -> None:

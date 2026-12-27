@@ -1,14 +1,11 @@
 """CRUD endpoints for app embed secrets."""
 
-import logging
-import secrets
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, status
 from sqlalchemy import select
 
 from src.core.auth import Context, CurrentUser
-from src.core.security import encrypt_secret
 from src.models.contracts.applications import (
     EmbedSecretCreate,
     EmbedSecretCreatedResponse,
@@ -19,8 +16,11 @@ from src.models.orm.app_embed_secrets import AppEmbedSecret
 from src.models.orm.applications import Application
 from src.routers.applications import get_application_by_id_or_404
 from src.services.authorization.enforce import load_caller, require_named_permission
-
-logger = logging.getLogger(__name__)
+from src.services.embed_secrets import (
+    change_embed_secret,
+    describe_embed_secret,
+    store_embed_secret,
+)
 
 router = APIRouter(
     prefix="/api/applications/{app_id}/embed-secrets",
@@ -42,6 +42,19 @@ async def _require_embed_secret_permission(
     return app
 
 
+async def _get_embed_secret_or_404(ctx: Context, app_id: UUID, secret_id: UUID) -> AppEmbedSecret:
+    result = await ctx.db.execute(
+        select(AppEmbedSecret).where(
+            AppEmbedSecret.id == secret_id,
+            AppEmbedSecret.application_id == app_id,
+        )
+    )
+    record = result.scalar_one_or_none()
+    if not record:
+        raise HTTPException(status_code=404, detail="Embed secret not found")
+    return record
+
+
 @router.post(
     "",
     response_model=EmbedSecretCreatedResponse,
@@ -57,28 +70,8 @@ async def create_embed_secret(
     await _require_embed_secret_permission(ctx, app_id, "settings.readwrite")
     await _require_embed_secret_permission(ctx, app_id, "secrets.read")
 
-    raw_secret = body.secret or secrets.token_urlsafe(32)
-    encrypted = encrypt_secret(raw_secret)
-
-    record = AppEmbedSecret(
-        application_id=app_id,
-        name=body.name,
-        secret_encrypted=encrypted,
-        signed_field=body.signed_field,
-        created_by=current_user.user_id,
-    )
-    ctx.db.add(record)
-    await ctx.db.commit()
-    await ctx.db.refresh(record)
-
-    return EmbedSecretCreatedResponse(
-        id=str(record.id),
-        name=record.name,
-        is_active=record.is_active,
-        signed_field=record.signed_field,
-        created_at=record.created_at,
-        raw_secret=raw_secret,
-    )
+    record = AppEmbedSecret(application_id=app_id, created_by=current_user.user_id)
+    return await store_embed_secret(ctx.db, record, body)
 
 
 @router.get(
@@ -100,16 +93,7 @@ async def list_embed_secrets(
     )
     records = result.scalars().all()
 
-    return [
-        EmbedSecretResponse(
-            id=str(r.id),
-            name=r.name,
-            is_active=r.is_active,
-            signed_field=r.signed_field,
-            created_at=r.created_at,
-        )
-        for r in records
-    ]
+    return [describe_embed_secret(r) for r in records]
 
 
 @router.patch(
@@ -125,33 +109,8 @@ async def update_embed_secret(
     secret_id: UUID = Path(...),
 ):
     await _require_embed_secret_permission(ctx, app_id, "settings.readwrite")
-    result = await ctx.db.execute(
-        select(AppEmbedSecret).where(
-            AppEmbedSecret.id == secret_id,
-            AppEmbedSecret.application_id == app_id,
-        )
-    )
-    record = result.scalar_one_or_none()
-    if not record:
-        raise HTTPException(status_code=404, detail="Embed secret not found")
-
-    if body.is_active is not None:
-        record.is_active = body.is_active
-    if body.name is not None:
-        record.name = body.name
-    if "signed_field" in body.model_fields_set:
-        record.signed_field = body.signed_field
-
-    await ctx.db.commit()
-    await ctx.db.refresh(record)
-
-    return EmbedSecretResponse(
-        id=str(record.id),
-        name=record.name,
-        is_active=record.is_active,
-        signed_field=record.signed_field,
-        created_at=record.created_at,
-    )
+    record = await _get_embed_secret_or_404(ctx, app_id, secret_id)
+    return await change_embed_secret(ctx.db, record, body)
 
 
 @router.delete(
@@ -166,15 +125,6 @@ async def delete_embed_secret(
     secret_id: UUID = Path(...),
 ):
     await _require_embed_secret_permission(ctx, app_id, "settings.readwrite")
-    result = await ctx.db.execute(
-        select(AppEmbedSecret).where(
-            AppEmbedSecret.id == secret_id,
-            AppEmbedSecret.application_id == app_id,
-        )
-    )
-    record = result.scalar_one_or_none()
-    if not record:
-        raise HTTPException(status_code=404, detail="Embed secret not found")
-
+    record = await _get_embed_secret_or_404(ctx, app_id, secret_id)
     await ctx.db.delete(record)
     await ctx.db.commit()

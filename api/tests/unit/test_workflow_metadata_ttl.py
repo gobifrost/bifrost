@@ -1,4 +1,4 @@
-"""_convert_workflow_orm_to_schema must report a stored cache_ttl_seconds of 0
+"""convert_workflow_orm_to_schema must report a stored cache_ttl_seconds of 0
 verbatim rather than folding it into the 300s default.
 
 0 is a meaningful value, not "unset": PATCH /api/workflows/{id} documents and
@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
-import src.routers.workflows as wf
+from shared.sdk_execution_reads import convert_workflow_orm_to_schema
 from src.models.contracts.workflow_permissions import RequestedWorkflowPermissions, WorkflowPermissionMode
 from src.models.orm.solution_workflow_permission_requests import SolutionWorkflowPermissionRequest
 from src.services.workflow_permissions import request_digest
@@ -61,7 +61,7 @@ def _orm(**overrides):
 
 
 def _convert(workflow, default=WorkflowPermissionMode.FULL):
-    return wf._convert_workflow_orm_to_schema(workflow, default)
+    return convert_workflow_orm_to_schema(workflow, default)
 
 
 def test_zero_ttl_is_preserved_not_defaulted():
@@ -101,7 +101,7 @@ def test_metadata_reports_the_install_restriction_instead_of_the_full_default():
         approved_digest=None,
         status="pending",
     )
-    result = wf._convert_workflow_orm_to_schema(
+    result = convert_workflow_orm_to_schema(
         workflow, WorkflowPermissionMode.FULL, permission_request=request
     )
     assert result.permission_mode is WorkflowPermissionMode.RESTRICTED

@@ -29,6 +29,7 @@ from src.core.log_safety import log_safe
 from src.models.orm.agents import Agent, AgentTool
 from src.models.orm.forms import Form, FormField
 from src.models.orm.workflows import Workflow
+from src.services.file_storage.ast_parser import parse_decorator
 
 logger = logging.getLogger(__name__)
 
@@ -243,10 +244,6 @@ class WorkflowOrphanService:
 
         return replacements
 
-    async def _read_file(self, path: str) -> str | None:
-        """Load file content from storage (Redis→S3 cache chain)."""
-        return await self._get_code(path)
-
     async def replace_workflow(
         self,
         workflow_id: UUID,
@@ -272,12 +269,13 @@ class WorkflowOrphanService:
             raise ValueError(f"Workflow {workflow_id} is not orphaned")
 
         # Validate file exists and contains the decorated function.
-        code = await self._read_file(source_path)
+        code = await self._get_code(source_path)
         if not code:
             raise ValueError(
                 f"File {source_path} not found in storage"
             )
-        if not self.file_contains_workflow(code, function_name):
+        new_type = self._detect_type(code, function_name)
+        if new_type is None:
             raise ValueError(
                 f"Function '{function_name}' not found in {source_path} "
                 f"(must have a @workflow, @tool, or @data_provider decorator)"
@@ -303,13 +301,11 @@ class WorkflowOrphanService:
             )
 
         # Guard decorator-type changes unless explicitly allowed.
-        if not allow_type_change:
-            new_type = self._detect_type(code, function_name)
-            if new_type is not None and new_type != wf.type:
-                raise ValueError(
-                    f"Decorator type change detected: original type is '{wf.type}', "
-                    f"new function has '{new_type}'. Pass allow_type_change=True to override."
-                )
+        if not allow_type_change and new_type != wf.type:
+            raise ValueError(
+                f"Decorator type change detected: original type is '{wf.type}', "
+                f"new function has '{new_type}'. Pass allow_type_change=True to override."
+            )
 
         wf.path = source_path
         wf.function_name = function_name
@@ -336,9 +332,9 @@ class WorkflowOrphanService:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if node.name == function_name:
                     for decorator in node.decorator_list:
-                        dec_name = self._get_decorator_name(decorator)
-                        if dec_name in ("workflow", "tool", "data_provider", "service"):
-                            return dec_name
+                        parsed = parse_decorator(decorator)
+                        if parsed is not None:
+                            return parsed[0]
         return None
 
     async def recreate_file(self, workflow_id: UUID) -> RecreatedWorkflowSource:
@@ -539,7 +535,10 @@ class WorkflowOrphanService:
 
     async def _get_workflow_references(self, workflow_id: UUID) -> list[WorkflowReference]:
         """
-        Find all forms, apps, and agents that reference this workflow.
+        Find all forms and agents that reference this workflow.
+
+        Apps are not included: they reference workflows from their source
+        files, which the database does not track.
 
         Args:
             workflow_id: UUID of the workflow
@@ -589,10 +588,6 @@ class WorkflowOrphanService:
                         )
                     )
 
-        # Check apps (pages and components)
-        app_refs = await self._get_app_references(workflow_id)
-        refs.extend(app_refs)
-
         # Check agents (via agent_tools junction table)
         stmt = select(Agent).join(AgentTool).where(AgentTool.workflow_id == workflow_id)
         result = await self.db.execute(stmt)
@@ -606,58 +601,6 @@ class WorkflowOrphanService:
             )
 
         return refs
-
-    async def _get_app_references(self, workflow_id: UUID) -> list[WorkflowReference]:
-        """
-        Find all apps that reference this workflow.
-
-        Note: The component engine has been removed. Apps no longer reference
-        workflows through pages/components. Code engine apps reference workflows
-        through their code files, which is not tracked in the database.
-
-        This method now always returns an empty list.
-
-        Args:
-            workflow_id: UUID of the workflow
-
-        Returns:
-            Empty list (app workflow references are no longer tracked)
-        """
-        # Component engine removed - apps no longer have pages/components
-        # that reference workflows in a trackable way
-        return []
-
-    def _props_contain_workflow(self, obj: dict | list | str | None, workflow_id: str) -> bool:
-        """
-        Recursively check if props contain a workflow/data provider reference.
-
-        Args:
-            obj: The object to search (dict, list, or primitive)
-            workflow_id: The workflow ID string to find
-
-        Returns:
-            True if the workflow ID is found
-        """
-        if obj is None:
-            return False
-
-        if isinstance(obj, dict):
-            # Check workflowId and dataProviderId keys
-            if obj.get("workflowId") == workflow_id:
-                return True
-            if obj.get("dataProviderId") == workflow_id:
-                return True
-            # Recurse into values
-            for value in obj.values():
-                if self._props_contain_workflow(value, workflow_id):
-                    return True
-
-        elif isinstance(obj, list):
-            for item in obj:
-                if self._props_contain_workflow(item, workflow_id):
-                    return True
-
-        return False
 
     def _parse_function_signature(
         self, code: str, function_name: str
@@ -869,41 +812,3 @@ class WorkflowOrphanService:
                 return True
 
         return False
-
-    def file_contains_workflow(self, code: str, function_name: str) -> bool:
-        """
-        Check if a Python file contains a decorated workflow/tool/data_provider function.
-
-        Args:
-            code: Python source code
-            function_name: Function name to look for
-
-        Returns:
-            True if the function exists with a workflow/tool/data_provider decorator
-        """
-        try:
-            tree = ast.parse(code)
-        except SyntaxError:
-            return False
-
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if node.name == function_name:
-                    # Check for workflow/tool/data_provider/service decorator
-                    for decorator in node.decorator_list:
-                        dec_name = self._get_decorator_name(decorator)
-                        if dec_name in ("workflow", "tool", "data_provider", "service"):
-                            return True
-
-        return False
-
-    def _get_decorator_name(self, decorator: ast.AST) -> str | None:
-        """Extract decorator name from AST node."""
-        if isinstance(decorator, ast.Name):
-            return decorator.id
-        elif isinstance(decorator, ast.Call):
-            if isinstance(decorator.func, ast.Name):
-                return decorator.func.id
-            elif isinstance(decorator.func, ast.Attribute):
-                return decorator.func.attr
-        return None

@@ -41,7 +41,6 @@ def _make_processor(source=None, subscriptions=None):
         patch("src.services.events.processor.EventRepository"),
         patch("src.services.events.processor.EventSubscriptionRepository"),
         patch("src.services.events.processor.EventSourceRepository"),
-        patch("src.services.events.processor.WebhookSourceRepository"),
     ):
         from src.services.events.processor import EventProcessor
 
@@ -301,7 +300,6 @@ async def test_process_webhook_marks_non_matching_filter_delivery_skipped():
     session.flush = AsyncMock()
 
     result = await processor._process_delivery(
-        webhook_source=MagicMock(),
         event_source=source,
         deliver=Deliver(
             data={"priority": "low"},
@@ -426,3 +424,42 @@ async def test_emit_topic_payload_under_event_key():
         assert "_event" in params
         assert params["_event"]["body"] == payload
         assert params["_event"]["type"] == "user.invited"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", ["topic", "webhook"])
+async def test_only_subscriptions_with_a_target_get_a_delivery(entry):
+    """Topic and webhook events fan out the same way."""
+    source = _make_source("ticket.created")
+    matching = _make_workflow_subscription()
+    filtered = _make_workflow_subscription()
+    filtered.filter_expression = "$.priority == 'high'"
+    no_workflow = _make_workflow_subscription()
+    no_workflow.workflow = None
+    no_agent = _make_workflow_subscription()
+    no_agent.target_type = "agent"
+    processor, session = _make_processor(
+        source=source, subscriptions=[no_workflow, matching, no_agent, filtered]
+    )
+    processor._broadcast_event_update = AsyncMock()
+    added_objects = []
+    session.add = lambda obj: added_objects.append(obj)
+
+    if entry == "topic":
+        _, count = await processor.emit_topic(topic="ticket.created", data={"priority": "low"})
+        assert count == 1
+    else:
+        await processor._process_delivery(
+            event_source=source,
+            deliver=Deliver(data={"priority": "low"}, event_type="ticket.created"),
+            request=WebhookRequest("POST", "/hooks/example", {}, {}, b"{}"),
+        )
+
+    from src.models.enums import EventStatus
+
+    event, *deliveries = added_objects
+    assert event.status == EventStatus.PROCESSING
+    assert [(d.event_subscription_id, d.status) for d in deliveries] == [
+        (matching.id, EventDeliveryStatus.PENDING),
+        (filtered.id, EventDeliveryStatus.SKIPPED),
+    ]

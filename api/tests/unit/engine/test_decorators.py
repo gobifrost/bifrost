@@ -21,7 +21,40 @@ Unknown parameters are ignored with a warning for backwards compatibility.
 """
 
 
-from src.sdk.decorators import data_provider, workflow
+import pytest
+
+from src.sdk.decorators import data_provider, service, tool, workflow
+
+
+@pytest.mark.parametrize(
+    ("decorator", "executable_type"),
+    [
+        (workflow, "workflow"),
+        (tool, "tool"),
+        (data_provider, "data_provider"),
+        (service, "service"),
+    ],
+)
+def test_every_decorator_derives_identity_and_parameters(decorator, executable_type):
+    @decorator
+    def sample(user_email: str, limit: int = 5):
+        """
+        First docstring line.
+
+        More detail.
+        """
+
+    metadata = sample._executable_metadata
+    assert metadata.type == executable_type
+    assert metadata.name == "sample"
+    assert metadata.description == "First docstring line."
+    assert metadata.category == "General"
+    assert metadata.tags == []
+    assert metadata.source_file_path == __file__
+    assert [(p.name, p.type, p.label, p.required, p.default_value) for p in metadata.parameters] == [
+        ("user_email", "string", "User Email", True, None),
+        ("limit", "int", "Limit", False, 5),
+    ]
 
 
 class TestWorkflowDecorator:

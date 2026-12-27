@@ -537,12 +537,3 @@ class OrgScopedRepository(Generic[ModelT]):
         if self._memberships is None:
             self._memberships = await load_role_memberships(self.session, self.user_id)
         return self._memberships.all_role_ids
-
-    # =========================================================================
-    # Utility Properties
-    # =========================================================================
-
-    @property
-    def is_global_scope(self) -> bool:
-        """Check if repository is operating in global scope."""
-        return self.org_id is None

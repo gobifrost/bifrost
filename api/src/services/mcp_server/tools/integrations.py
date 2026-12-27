@@ -18,19 +18,14 @@ from typing import Any
 from src.services.mcp_server.tool_result import ToolResult
 
 from src.services.mcp_server.tool_result import error_result, success_result
-from src.services.mcp_server.tools._http_bridge import call_rest, rest_client
+from src.services.mcp_server.tools._http_bridge import (
+    call_rest,
+    ref_error_payload,
+    resolve_or_error,
+    rest_client,
+)
 
 logger = logging.getLogger(__name__)
-
-
-def _ref_error_payload(exc: Exception) -> dict[str, Any]:
-    from bifrost.refs import AmbiguousRefError, RefNotFoundError
-
-    if isinstance(exc, AmbiguousRefError):
-        return {"kind": exc.kind, "value": exc.value, "candidates": exc.candidates}
-    if isinstance(exc, RefNotFoundError):
-        return {"kind": exc.kind, "value": exc.value}
-    return {"detail": str(exc)}
 
 
 async def bifrost_integration_list(context: Any) -> ToolResult:
@@ -113,17 +108,10 @@ async def bifrost_integration_get(context: Any, integration_ref: str) -> ToolRes
     if not integration_ref:
         return error_result("integration_ref is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            integration_uuid = await resolver.resolve("integration", integration_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve integration {integration_ref!r}",
-                _ref_error_payload(exc),
-            )
+        integration_uuid = await resolve_or_error(http, "integration", integration_ref)
+    if isinstance(integration_uuid, ToolResult):
+        return integration_uuid
 
     status_code, body = await call_rest(
         context, "GET", f"/api/integrations/{integration_uuid}"
@@ -178,7 +166,7 @@ async def bifrost_integration_create(
             context, fields, model_name="IntegrationCreate"
         )
     except Exception as exc:
-        return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(
         context, "POST", "/api/integrations", json_body=body
@@ -224,17 +212,10 @@ async def bifrost_integration_update(
     if not integration_ref:
         return error_result("integration_ref is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            integration_uuid = await resolver.resolve("integration", integration_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve integration {integration_ref!r}",
-                _ref_error_payload(exc),
-            )
+        integration_uuid = await resolve_or_error(http, "integration", integration_ref)
+    if isinstance(integration_uuid, ToolResult):
+        return integration_uuid
 
     fields: dict[str, Any] = {
         "connection_fields": connection_fields,
@@ -255,7 +236,7 @@ async def bifrost_integration_update(
             context, fields, model_name="IntegrationUpdate"
         )
     except Exception as exc:
-        return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     url = f"/api/integrations/{integration_uuid}"
     if force_remove_keys:
@@ -278,17 +259,10 @@ async def bifrost_integration_instance_list(
     if not definition_ref:
         return error_result("definition_ref is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            definition_id = await resolver.resolve("integration", definition_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve integration {definition_ref!r}",
-                _ref_error_payload(exc),
-            )
+        definition_id = await resolve_or_error(http, "integration", definition_ref)
+    if isinstance(definition_id, ToolResult):
+        return definition_id
 
     status_code, body = await call_rest(
         context, "GET", f"/api/integrations/{definition_id}/instances"
@@ -316,17 +290,10 @@ async def bifrost_integration_instance_create(
     if not definition_ref:
         return error_result("definition_ref is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            definition_id = await resolver.resolve("integration", definition_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve integration {definition_ref!r}",
-                _ref_error_payload(exc),
-            )
+        definition_id = await resolve_or_error(http, "integration", definition_ref)
+    if isinstance(definition_id, ToolResult):
+        return definition_id
 
     try:
         body = await _assemble_integration_body(
@@ -335,7 +302,7 @@ async def bifrost_integration_instance_create(
             model_name="IntegrationInstanceCreate",
         )
     except Exception as exc:
-        return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(
         context,
@@ -367,17 +334,10 @@ async def bifrost_integration_instance_update(
     if not instance_id:
         return error_result("instance_id is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            definition_id = await resolver.resolve("integration", definition_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve integration {definition_ref!r}",
-                _ref_error_payload(exc),
-            )
+        definition_id = await resolve_or_error(http, "integration", definition_ref)
+    if isinstance(definition_id, ToolResult):
+        return definition_id
 
     try:
         body = await _assemble_integration_body(
@@ -386,7 +346,7 @@ async def bifrost_integration_instance_update(
             model_name="IntegrationInstanceUpdate",
         )
     except Exception as exc:
-        return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(
         context,
@@ -414,17 +374,10 @@ async def bifrost_integration_instance_delete(
     if not instance_id:
         return error_result("instance_id is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            definition_id = await resolver.resolve("integration", definition_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve integration {definition_ref!r}",
-                _ref_error_payload(exc),
-            )
+        definition_id = await resolve_or_error(http, "integration", definition_ref)
+    if isinstance(definition_id, ToolResult):
+        return definition_id
 
     status_code, resp = await call_rest(
         context,
@@ -464,17 +417,10 @@ async def bifrost_integration_mapping_create(
     if not entity_id:
         return error_result("entity_id is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            integration_uuid = await resolver.resolve("integration", integration_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve integration {integration_ref!r}",
-                _ref_error_payload(exc),
-            )
+        integration_uuid = await resolve_or_error(http, "integration", integration_ref)
+    if isinstance(integration_uuid, ToolResult):
+        return integration_uuid
 
     fields: dict[str, Any] = {
         "connection_field_overrides": connection_field_overrides,
@@ -488,7 +434,7 @@ async def bifrost_integration_mapping_create(
             context, fields, model_name="IntegrationMappingCreate"
         )
     except Exception as exc:
-        return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(
         context,
@@ -527,22 +473,15 @@ async def bifrost_integration_mapping_update(
 
     from uuid import UUID
 
-    from bifrost.refs import RefResolver
-
     try:
         UUID(mapping_id)
     except (TypeError, ValueError):
         return error_result(f"mapping_id must be a UUID, got {mapping_id!r}")
 
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            integration_uuid = await resolver.resolve("integration", integration_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve integration {integration_ref!r}",
-                _ref_error_payload(exc),
-            )
+        integration_uuid = await resolve_or_error(http, "integration", integration_ref)
+    if isinstance(integration_uuid, ToolResult):
+        return integration_uuid
 
     fields: dict[str, Any] = {
         "connection_field_overrides": connection_field_overrides,
@@ -555,7 +494,7 @@ async def bifrost_integration_mapping_update(
             context, fields, model_name="IntegrationMappingUpdate"
         )
     except Exception as exc:
-        return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(
         context,

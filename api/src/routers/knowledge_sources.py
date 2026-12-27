@@ -10,7 +10,7 @@ import logging
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import and_, or_, select, true
+from sqlalchemy import Select, and_, or_, select, true
 
 from shared.knowledge_images import (
     InvalidKnowledgeImage,
@@ -159,6 +159,39 @@ async def _authorize_knowledge_list(
     return _list_visibility_clause(caller)
 
 
+async def _list_document_summaries(
+    db: DbSession,
+    stmt: Select[tuple[KnowledgeStore]],
+    *,
+    search: str | None,
+    limit: int,
+    offset: int,
+) -> list[KnowledgeDocumentSummary]:
+    """Search and page an already authorized document query, newest first."""
+    if search:
+        stmt = stmt.where(
+            KnowledgeStore.content.ilike(f"%{search}%")
+            | KnowledgeStore.key.ilike(f"%{search}%")
+        )
+
+    stmt = stmt.order_by(KnowledgeStore.created_at.desc()).offset(offset).limit(limit)
+    result = await db.execute(stmt)
+    docs = result.scalars().all()
+
+    return [
+        KnowledgeDocumentSummary(
+            id=str(d.id),
+            namespace=d.namespace,
+            key=d.key,
+            content_preview=d.content[:200] if d.content else "",
+            metadata=d.doc_metadata or {},
+            organization_id=str(d.organization_id) if d.organization_id else None,
+            created_at=d.created_at,
+        )
+        for d in docs
+    ]
+
+
 # =============================================================================
 # Namespace Listing
 # =============================================================================
@@ -217,28 +250,7 @@ async def list_all_documents(
 
     if namespace:
         stmt = stmt.where(KnowledgeStore.namespace == namespace)
-    if search:
-        stmt = stmt.where(
-            KnowledgeStore.content.ilike(f"%{search}%")
-            | KnowledgeStore.key.ilike(f"%{search}%")
-        )
-
-    stmt = stmt.order_by(KnowledgeStore.created_at.desc()).offset(offset).limit(limit)
-    result = await db.execute(stmt)
-    docs = result.scalars().all()
-
-    return [
-        KnowledgeDocumentSummary(
-            id=str(d.id),
-            namespace=d.namespace,
-            key=d.key,
-            content_preview=d.content[:200] if d.content else "",
-            metadata=d.doc_metadata or {},
-            organization_id=str(d.organization_id) if d.organization_id else None,
-            created_at=d.created_at,
-        )
-        for d in docs
-    ]
+    return await _list_document_summaries(db, stmt, search=search, limit=limit, offset=offset)
 
 
 # =============================================================================
@@ -339,28 +351,7 @@ async def list_documents(
         visibility_clause,
     )
 
-    if search:
-        stmt = stmt.where(
-            KnowledgeStore.content.ilike(f"%{search}%")
-            | KnowledgeStore.key.ilike(f"%{search}%")
-        )
-
-    stmt = stmt.order_by(KnowledgeStore.created_at.desc()).offset(offset).limit(limit)
-    result = await db.execute(stmt)
-    docs = result.scalars().all()
-
-    return [
-        KnowledgeDocumentSummary(
-            id=str(d.id),
-            namespace=d.namespace,
-            key=d.key,
-            content_preview=d.content[:200] if d.content else "",
-            metadata=d.doc_metadata or {},
-            organization_id=str(d.organization_id) if d.organization_id else None,
-            created_at=d.created_at,
-        )
-        for d in docs
-    ]
+    return await _list_document_summaries(db, stmt, search=search, limit=limit, offset=offset)
 
 
 @router.post("/{namespace}/documents", status_code=status.HTTP_201_CREATED, **operation_route("knowledge.documents.create"))
@@ -442,8 +433,12 @@ async def get_document(
     # organization-scoped grant keep the existing 403 rather than treating
     # Global as a hidden organization. Foreign organization documents are
     # hidden before the persisted-target permission check.
-    if organization_id is not None and not reach.covers(organization_id):
-        raise HTTPException(404, f"Document {doc_id} not found in namespace {namespace}")
+    _conceal_document_outside_reach(
+        reach,
+        organization_id=organization_id,
+        doc_id=doc_id,
+        namespace=namespace,
+    )
 
     require_operation(
         caller,

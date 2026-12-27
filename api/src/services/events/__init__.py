@@ -7,8 +7,6 @@ from uuid import UUID, uuid4
 from src.services.events.processor import (
     EventProcessor,
     QueuedDeliveries,
-    resolve_webhook_source,
-    update_delivery_from_execution,
 )
 
 
@@ -68,6 +66,4 @@ async def emit_event(
 __all__ = [
     "EventProcessor",
     "emit_event",
-    "resolve_webhook_source",
-    "update_delivery_from_execution",
 ]

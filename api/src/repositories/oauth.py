@@ -192,23 +192,6 @@ class OAuthProviderRepository(OrgScopedRepository[OAuthProvider]):
         await self.session.flush()
         return True
 
-    async def update_status(
-        self,
-        connection_name: str,
-        status: str,
-        status_message: str | None = None,
-    ) -> bool:
-        """Update provider status."""
-        provider = await self.get_by_connection_name(connection_name)
-        if provider is None:
-            return False
-
-        provider.status = status
-        provider.status_message = status_message
-        provider.updated_at = datetime.now(timezone.utc)
-        await self.session.flush()
-        return True
-
     async def get_token(
         self, connection_name: str
     ) -> OAuthToken | None:
