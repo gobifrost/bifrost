@@ -28,6 +28,7 @@ from bifrost.client import (
     get_engine_socket_path,
 )
 from src.models.orm.audit import AuditLog
+from src.services.execution.virtual_import import remove_virtual_import_hook
 from src.services.execution.worker_sdk_http import (
     AGENT_RUN_ROUTE_METHODS,
     AI_ROUTE_METHODS,
@@ -61,7 +62,13 @@ from tests.helpers.human_tokens import human_claims
 
 @pytest.fixture(autouse=True)
 def _reset_engine_transport_globals():
-    """Keep the trusted-injection globals from leaking across tests."""
+    """Keep the trusted-injection globals from leaking across tests.
+
+    Importing the execution worker installs the virtual import hook. The worker
+    parent that runs this server never has it, and with it a route's first
+    import calls back into the same server and hangs.
+    """
+    remove_virtual_import_hook()
     yield
     _clear_engine_socket()
     _clear_client()

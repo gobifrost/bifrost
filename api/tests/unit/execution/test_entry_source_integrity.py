@@ -80,6 +80,43 @@ async def test_workflow_startup_logs_identify_source_read_and_module_load(
     assert result["logs"] == []
 
 
+async def test_a_failed_source_read_is_reported_as_a_load_error(monkeypatch):
+    monkeypatch.setattr(worker, "_clear_workspace_modules", lambda: None)
+    monkeypatch.setattr(worker, "_set_process_engine_credentials", lambda _: True)
+    monkeypatch.setattr(
+        "src.core.module_cache_sync.get_module_sync",
+        MagicMock(side_effect=ConnectionError("Redis connection refused")),
+    )
+
+    result = await worker.run_execution(str(uuid4()), {
+        "caller": {"user_id": str(uuid4()), "email": "test@example.com", "name": "Test"},
+        "name": "test", "function_name": "run", "file_path": "workflows/test.py",
+    })
+
+    assert result["status"] == "Failed"
+    assert result["error_type"] == "WorkflowLoadError"
+    assert "Redis connection refused" in result["error_message"]
+
+
+@pytest.mark.parametrize("missing", ["function_name", "file_path"])
+async def test_a_workflow_without_an_entry_point_is_reported_as_not_found(monkeypatch, missing):
+    read_source = MagicMock()
+    monkeypatch.setattr(worker, "_clear_workspace_modules", lambda: None)
+    monkeypatch.setattr(worker, "_set_process_engine_credentials", lambda _: True)
+    monkeypatch.setattr("src.core.module_cache_sync.get_module_sync", read_source)
+    context = {
+        "caller": {"user_id": str(uuid4()), "email": "test@example.com", "name": "Test"},
+        "name": "test", "function_name": "run", "file_path": "workflows/test.py",
+    }
+    context[missing] = None
+
+    result = await worker.run_execution(str(uuid4()), context)
+
+    assert result["status"] == "Failed"
+    assert result["error_type"] == "ExecutableNotFound"
+    read_source.assert_not_called()
+
+
 async def test_worker_reconstructs_thread_trigger_for_the_sdk(monkeypatch):
     monkeypatch.setattr(worker, "_set_process_engine_credentials", lambda _: True)
     trigger = {
