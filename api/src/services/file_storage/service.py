@@ -9,7 +9,6 @@ import ast
 import logging
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
-from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -28,10 +27,8 @@ from .models import (
     AvailableReplacementInfo,
 )
 from .object_storage import FileObjectStorage
-from .entity_detector import detect_platform_entity_type
-from .ast_parser import ASTMetadataParser
+from .ast_parser import parse_decorator
 from .diagnostics import DiagnosticsService
-from .entity_resolution import EntityResolutionService
 from .deactivation import DeactivationProtectionService
 from .file_ops import FileOperationsService
 from .folder_ops import FolderOperationsService
@@ -65,9 +62,7 @@ class FileStorageService:
         self._object_storage = FileObjectStorage(self.settings)
 
         # Initialize helper services
-        self._ast_parser = ASTMetadataParser()
         self._diagnostics = DiagnosticsService(db)
-        self._entity_resolution = EntityResolutionService(db)
         self._deactivation = DeactivationProtectionService(db)
 
         # Initialize indexers
@@ -82,7 +77,6 @@ class FileStorageService:
             deactivation=self._deactivation,
             file_hash_fn=FileObjectStorage.compute_hash,
             content_type_fn=FileObjectStorage.guess_content_type,
-            platform_entity_detector_fn=detect_platform_entity_type,
             extract_metadata_fn=self._extract_metadata_full,  # Full version for write ops
             remove_metadata_fn=self._remove_metadata,
         )
@@ -90,9 +84,6 @@ class FileStorageService:
         self._folder_ops = FolderOperationsService(
             db=db,
             settings=self.settings,
-            object_storage=self._object_storage,
-            remove_metadata_fn=self._remove_metadata,
-            write_file_fn=self._file_ops.write_file,
         )
 
     # ========================================================================
@@ -185,25 +176,12 @@ class FileStorageService:
     async def list_files(
         self,
         directory: str = "",
-        include_deleted: bool = False,
         recursive: bool = False,
     ) -> list:
         """List files and folders in a directory."""
         return await self._folder_ops.list_files(
             directory=directory,
-            include_deleted=include_deleted,
             recursive=recursive,
-        )
-
-    async def upload_from_directory(
-        self,
-        local_path: Path,
-        updated_by: str = "system",
-    ) -> int:
-        """Upload files from local directory to workspace."""
-        return await self._folder_ops.upload_from_directory(
-            local_path=local_path,
-            updated_by=updated_by,
         )
 
     # ========================================================================
@@ -523,7 +501,7 @@ class FileStorageService:
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             for decorator in node.decorator_list:
-                decorator_info = self._ast_parser.parse_decorator(decorator)
+                decorator_info = parse_decorator(decorator)
                 if not decorator_info:
                     continue
                 decorator_name, kwargs = decorator_info
@@ -577,25 +555,6 @@ class FileStorageService:
 
         return content, False, False, None, [], None, None
 
-    async def _extract_metadata(
-        self,
-        path: str,
-        content: bytes,
-        entity_type: str | None = None,
-    ):
-        """
-        Extract and index metadata from a file (simplified for reindex).
-
-        Routes to the workflow indexer for Python files. Form and agent
-        content is no longer driven by per-file YAML — it is imported from
-        the manifest by ``manifest_import``.
-        """
-        if entity_type is None and path.endswith(".py"):
-            entity_type = "workflow"
-
-        if entity_type == "workflow":
-            await self._workflow_indexer.index_python_file(path, content)
-
     async def _remove_metadata(self, path: str):
         """
         Remove metadata for a file.
@@ -615,44 +574,6 @@ class FileStorageService:
                 "Failed to clear diagnostic notification for deleted %s: %s",
                 log_safe(path), log_safe(exc),
             )
-
-    # ========================================================================
-    # Deactivation Protection (delegate to DeactivationProtectionService)
-    # These are exposed for backward compatibility with tests
-    # ========================================================================
-
-    def _compute_similarity(self, old_name: str, new_name: str) -> float:
-        """Compute similarity score between two function names."""
-        return self._deactivation.compute_similarity(old_name, new_name)
-
-    async def _find_affected_entities(
-        self,
-        workflow_id: str,
-    ) -> list[dict[str, str]]:
-        """Find entities that reference a workflow."""
-        return await self._deactivation.find_affected_entities(workflow_id)
-
-    async def _detect_pending_deactivations(
-        self,
-        path: str,
-        new_content: bytes,
-        existing_workflows: list,
-        existing_function_names: set[str],
-    ):
-        """Detect workflows that would be deactivated by a file save."""
-        return await self._deactivation.detect_pending_deactivations(
-            path=path,
-            new_content=new_content,
-            existing_workflows=existing_workflows,
-            existing_function_names=existing_function_names,
-        )
-
-    async def _apply_workflow_replacements(
-        self,
-        replacements: dict[str, str],
-    ) -> None:
-        """Apply workflow identity replacements."""
-        await self._deactivation.apply_workflow_replacements(replacements)
 
 
 def get_file_storage_service(db: AsyncSession) -> FileStorageService:
