@@ -139,16 +139,3 @@ async def list_tools(
             )
 
     return ToolsResponse(tools=tools)
-
-
-@router.get("/system")
-async def list_system_tools_endpoint(
-    user: CurrentActiveUser,
-) -> ToolsResponse:
-    """
-    List system tools only.
-
-    Convenience endpoint that returns only built-in platform tools.
-    Equivalent to GET /api/tools?type=system
-    """
-    return ToolsResponse(tools=get_system_tools())

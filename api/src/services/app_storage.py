@@ -9,8 +9,8 @@ Data flow:
 1. Git sync/import: copy from _repo/{app_path}/ to _apps/{app_id}/preview/
 2. Editor write: write to _apps/{app_id}/preview/
 3. Publish: copy preview → live
-4. Serve draft: read from preview (Redis cache → object storage fallback)
-5. Serve live: read from live (Redis cache → object storage fallback)
+4. Serve draft: read from preview
+5. Serve live: read from live
 """
 
 from __future__ import annotations
@@ -103,7 +103,7 @@ class AppStorageService:
             }
 
             # Read all source files and collect TS/TSX for compilation. No
-            # preview object or cache changes occur until this complete staged
+            # preview object changes occur until this complete staged
             # input compiles successfully.
             source_files: list[tuple[str, bytes]] = []  # (rel_path, content)
             for source_key in source_keys:
@@ -182,7 +182,6 @@ class AppStorageService:
                 f" ({len(compile_errors)} compile errors)"
             )
 
-        await self.invalidate_render_cache(app_id)
         return synced, compile_errors
 
     # -----------------------------------------------------------------
@@ -192,18 +191,16 @@ class AppStorageService:
     async def write_preview_file(
         self, app_id: str, relative_path: str, content: bytes
     ) -> None:
-        """Write a single file to _apps/{app_id}/preview/ and bust render cache."""
+        """Write a single file to _apps/{app_id}/preview/."""
         key = self._key(app_id, "preview", relative_path)
         async with self._get_store() as client:
             await client.write(key, content)
-        await self.invalidate_render_cache(app_id)
 
     async def delete_preview_file(self, app_id: str, relative_path: str) -> None:
-        """Delete a single file from _apps/{app_id}/preview/ and bust render cache."""
+        """Delete a single file from _apps/{app_id}/preview/."""
         key = self._key(app_id, "preview", relative_path)
         async with self._get_store() as client:
             await client.delete(key)
-        await self.invalidate_render_cache(app_id)
 
     async def read_file(
         self, app_id: str, mode: AppMode, relative_path: str
@@ -230,17 +227,6 @@ class AppStorageService:
         async with self._get_store() as client:
             keys = await self._list_keys(client, prefix)
             return [k[len(prefix):] for k in keys if k[len(prefix):]]
-
-    async def list_files_with_metadata(self, app_id: str, mode: AppMode) -> dict[str, int]:
-        """List App files with byte sizes before a caller reads their bodies."""
-        prefix = self._key(app_id, mode)
-        async with self._get_store() as client:
-            entries = await self._list_keys_with_sizes(client, prefix)
-        return {
-            key[len(prefix):]: size
-            for key, size in entries.items()
-            if key[len(prefix):]
-        }
 
     # -----------------------------------------------------------------
     # Publish: copy preview → live
@@ -362,7 +348,6 @@ class AppStorageService:
                 f"{len(stale_preview)} stale preview objects)"
             )
 
-        await self.invalidate_render_cache(app_id)
         return published
 
     @staticmethod
@@ -388,65 +373,6 @@ class AppStorageService:
     async def _delete_keys(self, client: ObjectStore, keys: Iterable[str]) -> None:
         """Let the provider batch cleanup without exposing native request shapes."""
         await client.delete_many(list(keys))
-
-    # -----------------------------------------------------------------
-    # Render cache (Redis → object storage fallback)
-    # -----------------------------------------------------------------
-
-    @staticmethod
-    def _render_cache_key(app_id: str, mode: AppMode) -> str:
-        return f"bifrost:app_render:{app_id}:{mode}"
-
-    async def get_render_cache(
-        self, app_id: str, mode: AppMode
-    ) -> dict[str, str] | None:
-        """Try to read cached render bundle from Redis.
-
-        Returns:
-            dict of {rel_path: code} or None on cache miss.
-        """
-        try:
-            from src.core.cache import get_shared_redis
-
-            r = await get_shared_redis()
-            data = await r.get(self._render_cache_key(app_id, mode))
-            if data:
-                return json.loads(data)
-        except Exception as e:
-            logger.warning(f"Render cache read failed for app {app_id} ({mode}): {e}")
-        return None
-
-    async def set_render_cache(
-        self, app_id: str, mode: AppMode, files: dict[str, str]
-    ) -> None:
-        """Write render bundle to Redis cache.
-
-        Args:
-            files: dict of {rel_path: code}
-        """
-        try:
-            from src.core.cache import get_shared_redis
-
-            r = await get_shared_redis()
-            await r.set(
-                self._render_cache_key(app_id, mode),
-                json.dumps(files),
-            )
-        except Exception as e:
-            logger.warning(f"Failed to set render cache for app {app_id} ({mode}): {e}")
-
-    async def invalidate_render_cache(self, app_id: str) -> None:
-        """Invalidate render cache for both draft and live modes."""
-        try:
-            from src.core.cache import get_shared_redis
-
-            r = await get_shared_redis()
-            await r.delete(
-                self._render_cache_key(app_id, "preview"),
-                self._render_cache_key(app_id, "live"),
-            )
-        except Exception as e:
-            logger.warning(f"Failed to invalidate render cache for app {log_safe(app_id)}: {log_safe(e)}")
 
     # -----------------------------------------------------------------
     # Helpers

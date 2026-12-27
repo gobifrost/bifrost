@@ -437,42 +437,6 @@ class TestMetrics:
         assert response.status_code == 401 or response.status_code == 403, \
             f"Unauthenticated request should fail: {response.status_code}"
 
-    def test_get_metrics_snapshot_superuser(self, e2e_client, platform_admin):
-        """Superuser can get full metrics snapshot."""
-        response = e2e_client.get(
-            "/api/metrics/snapshot",
-            headers=platform_admin.headers,
-        )
-        # May return 200 if snapshot exists, 404 if not yet created
-        assert response.status_code in [200, 404], \
-            f"Get snapshot failed: {response.status_code}"
-
-        if response.status_code == 200:
-            data = response.json()
-
-            # Verify expected fields
-            expected_fields = [
-                "workflow_count",
-                "form_count",
-                "data_provider_count",
-                "organization_count",
-                "user_count",
-                "total_executions",
-                "success_rate_all_time",
-                "refreshed_at",
-            ]
-            for field in expected_fields:
-                assert field in data, f"Missing field in snapshot: {field}"
-
-    def test_get_metrics_snapshot_org_user_denied(self, e2e_client, org1_user):
-        """Org user cannot access metrics snapshot (requires platform admin)."""
-        response = e2e_client.get(
-            "/api/metrics/snapshot",
-            headers=org1_user.headers,
-        )
-        assert response.status_code == 403, \
-            f"Org user should not access snapshot: {response.status_code}"
-
     def test_get_metrics_authenticated_hides_roi_from_regular_users(
         self, e2e_client, org1_user
     ):
@@ -546,76 +510,6 @@ class TestMetrics:
                 )
             )
             await db_session.commit()
-
-    def test_get_organization_metrics_superuser(self, e2e_client, platform_admin, org1):
-        """Superuser can get organization-specific metrics."""
-        response = e2e_client.get(
-            f"/api/metrics/organization/{org1['id']}",
-            headers=platform_admin.headers,
-        )
-        # May return 200 if endpoint exists, 404 if not implemented
-        assert response.status_code in [200, 404], \
-            f"Get org metrics failed: {response.status_code}"
-
-    def test_get_organization_metrics_org_user_denied(self, e2e_client, org1_user, org1):
-        """Org user cannot access organization-level metrics."""
-        response = e2e_client.get(
-            f"/api/metrics/organization/{org1['id']}",
-            headers=org1_user.headers,
-        )
-        # Should be denied (403) or not found (404)
-        assert response.status_code in [403, 404], \
-            f"Org user should not access org metrics: {response.status_code}"
-
-    def test_get_resource_metrics_superuser(self, e2e_client, platform_admin):
-        """Superuser can get resource usage metrics."""
-        response = e2e_client.get(
-            "/api/metrics/resources",
-            headers=platform_admin.headers,
-        )
-        # May return 200 if endpoint exists, 404 if not implemented
-        assert response.status_code in [200, 404], \
-            f"Get resource metrics failed: {response.status_code}"
-
-    def test_get_daily_metrics_superuser(self, e2e_client, platform_admin):
-        """Superuser can get daily metrics."""
-        response = e2e_client.get(
-            "/api/metrics/executions/daily",
-            headers=platform_admin.headers,
-            params={"days": 30},
-        )
-        assert response.status_code == 200, \
-            f"Get daily metrics failed: {response.status_code}"
-
-        data = response.json()
-
-        # Verify response structure
-        assert "days" in data
-        assert "total_days" in data
-        assert isinstance(data["days"], list)
-        assert isinstance(data["total_days"], int)
-
-        # If there are days, verify structure
-        if data["days"]:
-            day_entry = data["days"][0]
-            expected_fields = [
-                "date",
-                "execution_count",
-                "success_count",
-                "failed_count",
-            ]
-            for field in expected_fields:
-                assert field in day_entry, f"Missing field in day entry: {field}"
-
-    def test_get_daily_metrics_org_user_denied(self, e2e_client, org1_user):
-        """Org user cannot access daily metrics (requires platform admin)."""
-        response = e2e_client.get(
-            "/api/metrics/executions/daily",
-            headers=org1_user.headers,
-            params={"days": 30},
-        )
-        assert response.status_code == 403, \
-            f"Org user should not access daily metrics: {response.status_code}"
 
     @pytest.mark.asyncio
     async def test_execution_timeseries_is_complete_above_history_page_limit(

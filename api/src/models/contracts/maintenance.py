@@ -4,22 +4,7 @@ Maintenance Models
 Pydantic models for workspace maintenance operations.
 """
 
-from datetime import datetime
-
 from pydantic import BaseModel, Field
-
-
-class MaintenanceStatus(BaseModel):
-    """Current maintenance status of the workspace."""
-
-    total_files: int = Field(
-        default=0,
-        description="Total number of files in workspace",
-    )
-    last_reindex: datetime | None = Field(
-        default=None,
-        description="Timestamp of last reindex operation",
-    )
 
 
 class ReimportJobResponse(BaseModel):

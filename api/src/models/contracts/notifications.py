@@ -131,27 +131,4 @@ class NotificationListResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# =============================================================================
-# Lock Models
-# =============================================================================
-
-
-class UploadLockInfo(BaseModel):
-    """Information about an active upload lock."""
-
-    locked: bool = Field(..., description="Whether upload is currently locked")
-    owner_user_id: str | None = Field(
-        default=None, description="User ID holding the lock"
-    )
-    owner_email: str | None = Field(
-        default=None, description="Email of user holding the lock"
-    )
-    operation: str | None = Field(
-        default=None, description="Description of the operation"
-    )
-    locked_at: datetime | None = Field(
-        default=None, description="When lock was acquired"
-    )
-    expires_at: datetime | None = Field(default=None, description="When lock expires")
-
     model_config = ConfigDict(from_attributes=True)

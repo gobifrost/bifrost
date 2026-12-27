@@ -257,32 +257,6 @@ export function useRefreshOAuthToken() {
 }
 
 /**
- * Get OAuth refresh job status
- */
-export function useOAuthRefreshJobStatus() {
-	const query = $api.useQuery(
-		"get",
-		"/api/oauth/refresh_job_status",
-		{},
-		{ refetchInterval: 30000 }, // Refresh every 30 seconds
-	);
-
-	// Transform response to extract and enrich last_run data
-	return {
-		...query,
-		data:
-			query.data && "last_run" in query.data && query.data.last_run
-				? {
-						...query.data.last_run,
-						updated_at:
-							query.data.last_run.end_time ||
-							query.data.last_run.start_time,
-					}
-				: null,
-	};
-}
-
-/**
  * Handle OAuth callback (exchange authorization code for tokens)
  * Called from the UI callback page after OAuth provider redirects
  * This is a standalone async function used outside React hooks

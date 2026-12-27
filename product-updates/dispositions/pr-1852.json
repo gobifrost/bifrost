@@ -1,0 +1,12 @@
+{
+  "key": "pr:1852",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Maintainer-approved removal of unreachable client code and unused internal routes. Supported app, CLI, SDK, MCP and Worker flows are unchanged. The PR lists all retired paths for anyone using direct HTTP calls.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1852"
+    ]
+  }
+}

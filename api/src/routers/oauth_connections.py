@@ -30,13 +30,6 @@ from src.core.log_safety import log_safe
 from src.models import OAuthProvider, OAuthToken
 from src.models.orm.integrations import IntegrationMapping
 from src.models.orm.external_mcp import MCPConnection, UserMCPCredential
-from src.models.orm.platform_jobs import PlatformJob
-from src.models.contracts.platform_jobs import PlatformJobAccepted
-from src.jobs.platform.system_maintenance import (
-    OAUTH_REFRESH_DEFINITION,
-    OAuthRefreshPayload,
-)
-from src.services.platform_jobs import enqueue_platform_job, publish_platform_job_update
 from src.services.oauth_entity_id import extract_entity_id
 from src.services.oauth_client_metadata import integration_client_id
 from src.services.oauth_provider import (
@@ -142,27 +135,6 @@ class RefreshTokenResponse(BaseModel):
     success: bool
     message: str
     expires_at: str | None = None
-
-
-class RefreshJobRun(BaseModel):
-    """Details of a single refresh job run."""
-    status: str = Field(default="completed")
-    start_time: datetime | None = None
-    end_time: datetime | None = None
-    connections_checked: int = 0
-    refreshed_successfully: int = 0
-    refresh_failed: int = 0
-    needs_refresh: int = 0
-    total_connections: int = 0
-    error: str | None = None
-    errors: list[str | dict[str, Any]] = Field(default_factory=list)
-
-
-class RefreshJobStatusResponse(BaseModel):
-    """Response for refresh job status."""
-    enabled: bool = Field(default=True)
-    last_run: RefreshJobRun | None = None
-    next_run: datetime | None = None
 
 
 # =============================================================================
@@ -633,36 +605,6 @@ async def authorize_connection(
 
 
 @router.post(
-    "/connections/{connection_name}/cancel",
-    response_model=OAuthConnectionDetail,
-    summary="Cancel OAuth authorization",
-    description="Cancel pending OAuth authorization and reset to not_connected",
-)
-async def cancel_authorization(
-    connection_name: str,
-    ctx: Context,
-    user: CurrentActiveUser,
-) -> OAuthConnectionDetail:
-    """Cancel OAuth authorization and reset status."""
-    _, provider, repo = await _connection_for_caller(
-        ctx, user, connection_name, "integrations.readwrite"
-    )
-    await ctx.db.refresh(provider, with_for_update=True)
-    if provider.provider_metadata.get("assertion_source_id"):
-        raise HTTPException(status_code=409, detail="This connection now uses Workload JWT.")
-    await _set_provider_status(
-        ctx.db,
-        provider,
-        "not_connected",
-        "Authorization cancelled",
-    )
-
-    # Refresh provider to get updated data
-    await ctx.db.refresh(provider)
-    return await repo.to_detail(provider)
-
-
-@router.post(
     "/connections/{connection_name}/refresh",
     response_model=RefreshTokenResponse,
     summary="Refresh OAuth token",
@@ -807,8 +749,6 @@ async def refresh_token(
         message="Token acquired successfully" if provider.oauth_flow_type == "client_credentials" else "Token refreshed successfully",
         expires_at=expires_at_str,
     )
-
-
 async def _apply_callback_to_mapping(
     db: AsyncSession,
     mapping_id: UUID,
@@ -1198,91 +1138,3 @@ async def get_credentials(
         integration_id=str(provider.integration_id) if provider.integration_id else None,
         expires_at=expires_at_str,
     )
-
-
-@router.get(
-    "/refresh_job_status",
-    response_model=RefreshJobStatusResponse,
-    summary="Get OAuth refresh job status",
-    description="Get status of the background token refresh job",
-)
-async def get_refresh_job_status(
-    ctx: Context,
-    user: CurrentActiveUser,
-) -> RefreshJobStatusResponse:
-    """Get the latest durable OAuth refresh job."""
-    caller = await load_caller(ctx.db, user)
-    require_permission(caller, "platform.read", None)
-    job = (
-        await ctx.db.execute(
-            select(PlatformJob)
-            .where(PlatformJob.job_type == OAUTH_REFRESH_DEFINITION.job_type)
-            .order_by(PlatformJob.created_at.desc())
-            .limit(1)
-        )
-    ).scalar_one_or_none()
-    if job is None:
-        return RefreshJobStatusResponse(
-            enabled=True,
-            last_run=None,
-            next_run=None,
-        )
-    job_data = job.result or {}
-    last_run = RefreshJobRun(
-        status=job.status,
-        start_time=job.started_at,
-        end_time=job.completed_at,
-        connections_checked=job_data.get("total_connections", 0),
-        refreshed_successfully=job_data.get("refreshed_successfully", 0),
-        refresh_failed=job_data.get("refresh_failed", 0),
-        needs_refresh=job_data.get("needs_refresh", 0),
-        total_connections=job_data.get("total_connections", 0),
-        error=job.error_message,
-        errors=job_data.get("errors", []),
-    )
-
-    return RefreshJobStatusResponse(
-        enabled=True,
-        last_run=last_run,
-        next_run=None,  # Could calculate from scheduler if needed
-    )
-
-
-@router.post(
-    "/refresh_all",
-    response_model=PlatformJobAccepted,
-    summary="Trigger refresh of all OAuth tokens",
-    description="Manually trigger refresh of all OAuth tokens (Platform admin only)",
-)
-async def trigger_refresh_all(
-    ctx: Context,
-    user: CurrentActiveUser,
-) -> PlatformJobAccepted:
-    """Queue a manual refresh of all OAuth tokens."""
-    caller = await load_caller(ctx.db, user)
-    require_permission(caller, "platform.readwrite", None)
-
-    logger.info("Manually triggering OAuth refresh job", extra={"user_id": ctx.user.user_id})
-
-    job, reused = await enqueue_platform_job(
-        ctx.db,
-        OAUTH_REFRESH_DEFINITION,
-        OAuthRefreshPayload(
-            trigger_type="manual",
-            refresh_threshold_minutes=None,
-        ),
-        dedupe_key="manual",
-        resource_lock_key=OAUTH_REFRESH_DEFINITION.job_type,
-        priority=1000,
-        organization_id=None,
-        requested_by_user_id=user.user_id,
-        requested_by_email=user.email,
-        requested_by_name=user.name or user.email or "Unknown",
-        resource_type="system",
-        resource_id=OAUTH_REFRESH_DEFINITION.job_type,
-        title="Refresh all OAuth tokens",
-        action_url="/diagnostics",
-    )
-    await ctx.db.commit()
-    await publish_platform_job_update(job)
-    return PlatformJobAccepted(job_id=job.id, status=job.status, reused=reused)

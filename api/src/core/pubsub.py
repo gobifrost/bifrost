@@ -567,43 +567,6 @@ async def replay_chat_run_events(
 # - Published app users see a "New Version Available" indicator when republished
 
 
-async def publish_app_draft_update(
-    app_id: str,
-    user_id: str,
-    user_name: str,
-    entity_type: str,  # 'page' | 'component' | 'app'
-    entity_id: str,
-    page_id: str | None = None,
-) -> None:
-    """
-    Broadcast draft changes to app:draft:{app_id} channel.
-
-    Notifies draft mode viewers when pages, components, or app settings
-    are modified by MCP tools or the visual editor.
-
-    Args:
-        app_id: Application ID
-        user_id: User who made the change
-        user_name: Display name of the user
-        entity_type: Type of entity changed ('page', 'component', 'app')
-        entity_id: ID of the changed entity
-        page_id: Page ID (for component changes)
-    """
-
-    channel = f"app:draft:{app_id}"
-    message = {
-        "type": "app_draft_update",
-        "appId": app_id,
-        "entityType": entity_type,
-        "entityId": entity_id,
-        "pageId": page_id,
-        "userId": user_id,
-        "userName": user_name,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
-    await manager.broadcast(channel, message)
-
-
 async def publish_app_code_file_update(
     app_id: str,
     user_id: str,

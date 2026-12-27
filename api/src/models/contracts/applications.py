@@ -9,7 +9,6 @@ These models are designed to match the frontend TypeScript types exactly.
 """
 
 from datetime import datetime
-from typing import Any
 from uuid import UUID
 
 from pydantic import (
@@ -289,31 +288,6 @@ class ApplicationSdkUpdateBatchResponse(BaseModel):
     skipped: list[ApplicationSdkUpdateSkipped] = Field(default_factory=list)
 
 
-# ==================== DEFINITION MODELS ====================
-
-
-class ApplicationDefinition(BaseModel):
-    """Application definition (the complete app structure)."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    definition: dict[str, Any] | None = Field(
-        default=None,
-        description="Complete application definition (pages, components, etc.)",
-    )
-    version: int = Field(description="Version number of this definition")
-    is_live: bool = Field(description="Whether this is the live or draft version")
-
-
-class ApplicationDraftSave(BaseModel):
-    """Input for saving a draft definition."""
-
-    definition: dict[str, Any] = Field(
-        ...,
-        description="Complete application definition to save as draft",
-    )
-
-
 class ApplicationPublishRequest(BaseModel):
     """Request to publish draft to live."""
 
@@ -321,15 +295,6 @@ class ApplicationPublishRequest(BaseModel):
         default=None,
         max_length=500,
         description="Optional publish message for version history",
-    )
-
-
-class ApplicationRollbackRequest(BaseModel):
-    """Request to rollback to a previous version."""
-
-    version_id: UUID = Field(
-        ...,
-        description="UUID of the version to rollback to",
     )
 
 
@@ -376,28 +341,6 @@ class SimpleFileListResponse(BaseModel):
 
     files: list[SimpleFileResponse]
     total: int
-
-
-class RenderFileResponse(BaseModel):
-    """Single compiled file for rendering (no source)."""
-
-    path: str = Field(description="Relative file path within the app")
-    code: str = Field(description="Compiled JavaScript ready for execution")
-
-
-class AppRenderResponse(BaseModel):
-    """All compiled files needed to render an application."""
-
-    files: list[RenderFileResponse]
-    total: int
-    dependencies: dict[str, str] = Field(
-        default_factory=dict,
-        description="npm dependencies {name: version} for esm.sh loading",
-    )
-    styles: dict[str, str] = Field(
-        default_factory=dict,
-        description="CSS files {path: content} for style injection",
-    )
 
 
 # ==================== EMBED SECRET MODELS ====================

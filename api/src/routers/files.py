@@ -25,8 +25,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.auth import Context, CurrentActiveUser
 from src.core.principal import UserPrincipal
 from src.models.contracts.files import (
-    FilePullRequest,
-    FilePullResponse,
     WatchSessionRequest,
 )
 from src.models.contracts.policies import FileAction
@@ -1221,52 +1219,8 @@ async def get_signed_urls(
 
 
 # =============================================================================
-# Pull & Manifest Endpoints (CLI-focused)
+# Manifest Endpoint (CLI-focused)
 # =============================================================================
-
-
-@router.post("/pull", response_model=FilePullResponse, **operation_route("workspace.files.pull"))
-async def pull_files(
-    request: FilePullRequest,
-    ctx: Context,
-    user: CurrentActiveUser,
-    db: AsyncSession = Depends(get_db, scope="function"),
-) -> FilePullResponse:
-    """
-    Pull manifest files from server that differ from local state.
-
-    Only returns regenerated .bifrost/*.yaml from DB state.
-    Code file reconciliation is handled by git, not by this endpoint.
-    """
-    await authorize_operation(db, user, "workspace.files.pull", GLOBAL)
-    from src.services.manifest_generator import generate_manifest
-    from bifrost.manifest import serialize_manifest_dir
-
-    manifest_files: dict[str, str] = {}
-    try:
-        manifest = await generate_manifest(db)
-        all_manifest_files = serialize_manifest_dir(manifest)
-        for filename, content in all_manifest_files.items():
-            content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
-            local_hash = None
-            for key_candidate in [
-                f".bifrost/{filename}",
-                f"{request.prefix}/.bifrost/{filename}" if request.prefix else None,
-                f"{request.prefix.rstrip('/')}/.bifrost/{filename}" if request.prefix else None,
-            ]:
-                if key_candidate and key_candidate in request.local_hashes:
-                    local_hash = request.local_hashes[key_candidate]
-                    break
-            if local_hash != content_hash:
-                manifest_files[filename] = content
-    except Exception as e:
-        logger.warning(f"Error generating manifest: {e}")
-
-    return FilePullResponse(
-        files={},
-        deleted=[],
-        manifest_files=manifest_files,
-    )
 
 
 @router.get("/manifest", **operation_route("workspace.files.manifest"))

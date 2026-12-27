@@ -350,24 +350,6 @@ class MFAService:
         """
         return await self._generate_recovery_codes(user_id)
 
-    async def get_recovery_codes_count(self, user_id: UUID) -> dict:
-        """
-        Get count of recovery codes.
-
-        Args:
-            user_id: User ID
-
-        Returns:
-            Dictionary with total and remaining counts
-        """
-        total = await self._count_recovery_codes(user_id)
-        remaining = await self._count_unused_recovery_codes(user_id)
-
-        return {
-            "total": total,
-            "remaining": remaining,
-        }
-
     # ========================================================================
     # Trusted Devices
     # ========================================================================
@@ -604,14 +586,6 @@ class MFAService:
             .with_for_update()
         )
         return list(result.scalars().all())
-
-    async def _count_recovery_codes(self, user_id: UUID) -> int:
-        """Count total recovery codes for user."""
-        from sqlalchemy import func
-        result = await self.db.execute(
-            select(func.count()).where(MFARecoveryCode.user_id == user_id)
-        )
-        return result.scalar() or 0
 
     async def _count_unused_recovery_codes(self, user_id: UUID) -> int:
         """Count unused recovery codes for user."""

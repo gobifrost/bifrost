@@ -93,12 +93,6 @@ class RecoveryCodesResponse(BaseModel):
     count: int
 
 
-class RecoveryCodesCountResponse(BaseModel):
-    """Recovery codes count response."""
-    total: int
-    remaining: int
-
-
 class RegenerateRecoveryCodesRequest(BaseModel):
     """Request to regenerate recovery codes."""
     mfa_code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
@@ -346,23 +340,6 @@ async def regenerate_recovery_codes(
         recovery_codes=recovery_codes,
         count=len(recovery_codes),
     )
-
-
-@router.get("/recovery-codes/count", response_model=RecoveryCodesCountResponse)
-async def get_recovery_codes_count(
-    current_user: CurrentActiveUser,
-    db: DbSession = None,
-) -> RecoveryCodesCountResponse:
-    """
-    Get count of remaining unused recovery codes.
-
-    Returns:
-        Total and remaining recovery code counts
-    """
-    mfa_service = MFAService(db)
-    counts = await mfa_service.get_recovery_codes_count(current_user.user_id)
-
-    return RecoveryCodesCountResponse(**counts)
 
 
 # =============================================================================

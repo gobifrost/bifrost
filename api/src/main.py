@@ -41,7 +41,6 @@ from src.routers.claims import router as claims_router
 from src.routers.cli import install_router as cli_install_router
 from src.routers.cli import router as cli_router
 from src.routers.config import router as config_router
-from src.routers.decorator_properties import router as decorator_properties_router
 from src.routers.dependencies import router as dependencies_router
 from src.routers.docs import router as docs_router
 from src.routers.embed import router as embed_router
@@ -87,7 +86,6 @@ from src.routers.packages import router as packages_router
 from src.routers.passkeys import router as passkeys_router
 from src.routers.permissions import router as permissions_router
 from src.routers.platform import queue_router as platform_queue_router
-from src.routers.platform import stuck_router as platform_stuck_router
 from src.routers.platform.maintenance import router as instance_maintenance_router
 from src.routers.platform import workers_router as platform_workers_router
 from src.routers.platform_jobs import router as platform_jobs_router
@@ -524,7 +522,6 @@ def create_app() -> FastAPI:
     app.include_router(ai_models_router)
     app.include_router(model_catalog_router)
     app.include_router(integrations_router)
-    app.include_router(decorator_properties_router)
     app.include_router(maintenance_router)
     app.include_router(run_retention_router)
     app.include_router(identities_router)
@@ -557,7 +554,6 @@ def create_app() -> FastAPI:
     app.include_router(platform_workers_router)
     app.include_router(instance_maintenance_router)
     app.include_router(platform_queue_router)
-    app.include_router(platform_stuck_router)
     app.include_router(mcp_servers_router)
     app.include_router(mcp_connections_router)
     app.include_router(mcp_me_connections_router)

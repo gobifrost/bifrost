@@ -1148,13 +1148,6 @@ WORKSPACE_FILE_OPERATIONS = {
         None,
         True,
     ),
-    "workspace.files.pull": (
-        "POST",
-        "/api/files/pull",
-        None,
-        None,
-        False,
-    ),
     "workspace.files.manifest": (
         "GET",
         "/api/files/manifest",

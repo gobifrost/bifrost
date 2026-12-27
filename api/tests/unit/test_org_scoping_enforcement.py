@@ -85,10 +85,6 @@ ALLOW_LIST_INLINE_ORG: set[tuple[str, str, str]] = {
     ('routers/knowledge_sources.py', 'KnowledgeStore.organization_id == organization_id,', 'knowledge explicit organization selection is authorized by _authorize_knowledge_scope; shared Global fallback is intentionally expressed beside that exact predicate'),
     ('routers/knowledge_sources.py', 'KnowledgeStore.organization_id.is_(None),', 'knowledge selected-organization reads deliberately include the shared Global fallback after authorization of the selected target'),
     ('routers/knowledge_sources.py', 'return or_(allowed, KnowledgeStore.organization_id.is_(None))', 'knowledge collection visibility intersects original-user and knowledge.read reach, then conditionally adds Global only when that shared fallback is reachable'),
-    ('routers/metrics.py', 'query = query.where(ExecutionMetricsDaily.organization_id == org_uuid)', 'ExecutionMetricsDaily identity-entity filter (permanent)'),
-    ('routers/metrics.py', 'query = query.where(ExecutionMetricsDaily.organization_id.is_(None))', 'ExecutionMetricsDaily identity-entity filter (permanent)'),
-    ('routers/metrics.py', '.join(Organization, ExecutionMetricsDaily.organization_id == Organization.id)', 'ExecutionMetricsDaily identity-entity filter (permanent)'),
-    ('routers/metrics.py', '.where(ExecutionMetricsDaily.organization_id.is_(None))', 'ExecutionMetricsDaily identity-entity filter (permanent)'),
     # OAuthConnectionRepository deleted in the resumed phase 4/scope-cleanup pass.
     # All 5 OAuthProvider/Token inline-cascade entries in oauth_connections.py
     # disappeared with the class. The new OAuthProviderRepository in

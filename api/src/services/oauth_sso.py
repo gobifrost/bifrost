@@ -231,10 +231,6 @@ class OAuthService:
         else:
             raise OAuthError(f"Unknown OAuth provider: {provider}")
 
-    async def get_available_providers(self) -> list[str]:
-        """Get list of configured OAuth providers."""
-        return await self._config_service.get_available_providers()
-
     # ========================================================================
     # OAuth Flow
     # ========================================================================

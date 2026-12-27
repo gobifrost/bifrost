@@ -35,8 +35,6 @@ from src.services.solutions.guard import assert_entity_id_not_solution_managed
 from src.models.contracts.applications import (
     AppFileMoveRequest,
     AppFileUpdate,
-    AppRenderResponse,
-    RenderFileResponse,
     SimpleFileListResponse,
     SimpleFileResponse,
 )
@@ -501,108 +499,6 @@ async def delete_app_file(
 
 
 # =============================================================================
-# Render endpoint — compiled JS only, reads from S3 (_apps/)
-# =============================================================================
-
-@render_router.get(
-    "/render",
-    response_model=AppRenderResponse,
-    summary="Get all compiled files for rendering",
-)
-async def render_app(
-    app_id: UUID = Path(..., description="Application UUID"),
-    mode: FileMode = FileMode.draft,
-    *,
-    ctx: Context,
-    _user: CurrentUser,
-) -> AppRenderResponse:
-    """Return all files as compiled JS, ready for client-side execution.
-
-    Reads entirely from S3 (_apps/{app_id}/{mode}/). Compilation happens on
-    write in file_ops; this endpoint only serves what's there.
-
-    Unlike /files, this returns only `path` + `code` (no source).
-    """
-    app = await _get_application_by_id_or_404(ctx, app_id)
-    app_storage = AppStorageService()
-    storage_mode = "preview" if mode == FileMode.draft else "live"
-    app_id_str = str(app.id)
-
-    # Read dependencies from DB
-    dependencies: dict[str, str] = app.dependencies or {}
-
-    # 1. Try Redis cache first
-    cached = await app_storage.get_render_cache(app_id_str, storage_mode)
-    if cached:
-        cached_css: dict[str, str] = {}
-        cached_code: list[tuple[str, str]] = []
-        for p, c in sorted(cached.items()):
-            if p.endswith(".css"):
-                cached_css[p] = c
-            else:
-                cached_code.append((p, c))
-        files = [RenderFileResponse(path=p, code=c) for p, c in cached_code]
-        return AppRenderResponse(
-            files=files, total=len(files), dependencies=dependencies, styles=cached_css,
-        )
-
-    # 2. Cache miss — read compiled files from S3
-    file_metadata = await app_storage.list_files_with_metadata(app_id_str, storage_mode)
-    if not file_metadata:
-        return AppRenderResponse(files=[], total=0, dependencies=dependencies)
-
-    # Filter out non-renderable files (app.yaml, .bifrost-lock, editor turds).
-    # Only code (tsx/ts/jsx/js) and css are served to the runtime.
-    renderable = [
-        p for p in file_metadata
-        if p.endswith((".tsx", ".ts", ".jsx", ".js", ".mjs", ".css"))
-        and ".tmp." not in p
-    ]
-
-    from src.services.app_resource_limits import AppArtifactLimitError, validate_app_artifacts
-
-    try:
-        validate_app_artifacts({path: file_metadata[path] for path in renderable})
-    except AppArtifactLimitError as exc:
-        raise HTTPException(status_code=413, detail=str(exc)) from exc
-
-    # Read all files concurrently — serial was ~20ms * N on cold cache.
-    contents = await asyncio.gather(*[
-        app_storage.read_file(app_id_str, storage_mode, p) for p in renderable
-    ])
-
-    css_files: dict[str, str] = {}
-    code_files: dict[str, str] = {}
-    for rel_path, content_bytes in zip(renderable, contents):
-        content = content_bytes.decode("utf-8", errors="replace")
-        if rel_path.endswith(".css"):
-            css_files[rel_path] = content
-        else:
-            code_files[rel_path] = content
-
-    # 3. Generate Tailwind CSS from class candidates in compiled code
-    from src.services.app_compiler import AppTailwindService
-
-    tailwind_css = await AppTailwindService.generate_css(list(code_files.values()))
-    if tailwind_css:
-        css_files["_tailwind.css"] = tailwind_css
-
-    # 4. Warm the Redis cache (include CSS files so cache is complete)
-    all_files_for_cache = {**code_files, **css_files}
-    await app_storage.set_render_cache(app_id_str, storage_mode, all_files_for_cache)
-
-    # 5. Build response
-    files = [
-        RenderFileResponse(path=rel_path, code=code)
-        for rel_path, code in sorted(code_files.items())
-    ]
-
-    return AppRenderResponse(
-        files=files, total=len(files), dependencies=dependencies, styles=css_files,
-    )
-
-
-# =============================================================================
 # Bundle manifest + asset endpoints (esbuild-bundled path)
 # =============================================================================
 
@@ -973,9 +869,5 @@ async def put_dependencies(
         details={"dependencies": deps},
     )
     await ctx.db.commit()
-
-    # Invalidate render cache
-    app_storage = AppStorageService()
-    await app_storage.invalidate_render_cache(str(app.id))
 
     return deps

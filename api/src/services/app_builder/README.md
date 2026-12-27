@@ -1,4 +1,6 @@
-# App Builder
+# Original App Builder (historical)
+
+This document describes the retired drag-and-drop builder. For current app source operations, see [the file routes](../../routers/app_code_files.py) under `/api/applications/{app_id}/files`. Publish with `POST /api/applications/{app_id}/publish` in [the applications router](../../routers/applications.py). The original draft and rollback routes have been removed.
 
 Low-code application builder with drag-and-drop component composition, draft/live versioning, and dynamic expression binding.
 
@@ -205,7 +207,7 @@ Component-level CRUD:
 - `delete_component()`: Remove with cascade
 - `batch_update_props()`: Bulk property updates
 
-## API Endpoints
+## Historical API endpoints
 
 ### Applications
 - `POST /api/applications` - Create app

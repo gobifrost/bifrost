@@ -56,7 +56,6 @@ def _storage(client: _Store) -> AppStorageService:
     storage = object.__new__(AppStorageService)
     storage._settings = None
     storage._get_store = lambda: client
-    storage.invalidate_render_cache = AsyncMock()
     return storage
 
 
@@ -90,7 +89,6 @@ async def test_publish_promotes_only_manifest_outputs_and_copies_manifest_last()
     assert deleted == {"entry-old.js", "chunk-old.js"}
     assert progress[0] == (0, 3)
     assert progress[-1] == (3, 3)
-    storage.invalidate_render_cache.assert_awaited_once_with("app-1")
 
 
 async def _record(
@@ -133,4 +131,3 @@ async def test_cleanup_failure_does_not_turn_promoted_manifest_into_failed_publi
 
     assert published == 3
     assert client.copy_calls[-1][0].endswith("/manifest.json")
-    storage.invalidate_render_cache.assert_awaited_once_with("app-1")

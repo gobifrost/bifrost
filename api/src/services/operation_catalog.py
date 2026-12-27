@@ -695,7 +695,6 @@ OPERATION_CATALOG: tuple[OperationDefinition, ...] = (
         audit_event="app.dependencies.update",
         side_effects=(
             "replace dependency metadata",
-            "invalidate the Application render cache",
             "write manifest change through RepoSyncWriter",
         ),
         exclusions={"sdk": _APP_SDK_EXCLUSION},
@@ -3793,25 +3792,6 @@ OPERATION_CATALOG: tuple[OperationDefinition, ...] = (
             "cli": "A batch is an SDK primitive; the CLI moves one file with `files move`.",
             "mcp": _FILE_MOVE_MCP_EXCLUSION,
             "manifest": "Moving runtime files does not change portable manifest state.",
-        },
-    ),
-    OperationDefinition(
-        operation_id="workspace.files.pull",
-        summary="Pull changed source workspace state and regenerated manifests",
-        target_kind=OperationTargetKind.WORKSPACE,
-        rest=RestOperationBinding(
-            method="POST",
-            path="/api/files/pull",
-            request_model="FilePullRequest",
-            response_model="FilePullResponse",
-        ),
-        action_scopes=("repository.read",),
-        authorization_resolver="repository.read at the explicit Platform boundary",
-        exclusions={
-            "cli": "Workspace pull is an internal watch/sync transport and has no standalone CLI command.",
-            "manifest": "Source-workspace pull is transport output, not portable manifest reconciliation.",
-            "mcp": "Source-workspace pull is a CLI transport helper, not an MCP tool.",
-            "native_builder": "Source-workspace pull is not a coding target.",
         },
     ),
     OperationDefinition(
