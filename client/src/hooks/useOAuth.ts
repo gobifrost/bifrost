@@ -209,48 +209,6 @@ export function useAuthorizeOAuthConnection() {
 }
 
 /**
- * Cancel OAuth authorization (reset to not_connected status)
- * Organization context is handled automatically by the api client
- */
-export function useCancelOAuthAuthorization() {
-	const queryClient = useQueryClient();
-
-	return $api.useMutation(
-		"post",
-		"/api/oauth/connections/{connection_name}/cancel",
-		{
-			onSuccess: (_, variables) => {
-				const connectionName = variables.params?.path?.connection_name;
-				queryClient.invalidateQueries({
-					queryKey: ["get", "/api/integrations"],
-				});
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/oauth/connections/{connection_name}",
-						{
-							params: {
-								path: { connection_name: connectionName },
-							},
-						},
-					],
-				});
-				toast.success("Authorization canceled");
-			},
-			onError: (error) => {
-				const message =
-					typeof error === "object" &&
-					error !== null &&
-					"detail" in error
-						? String(error.detail)
-						: "Failed to cancel authorization";
-				toast.error(message);
-			},
-		},
-	);
-}
-
-/**
  * Manually refresh OAuth access token using refresh token
  * Organization context is handled automatically by the api client
  */
@@ -299,23 +257,6 @@ export function useRefreshOAuthToken() {
 }
 
 /**
- * Get OAuth credentials (for debugging/admin purposes)
- * Organization context is handled automatically by the api client
- */
-export function useOAuthCredentials(connectionName: string) {
-	return $api.useQuery(
-		"get",
-		"/api/oauth/credentials/{connection_name}",
-		{ params: { path: { connection_name: connectionName } } },
-		{
-			enabled: !!connectionName,
-			// Don't retry on error - credentials might not be available
-			retry: false,
-		},
-	);
-}
-
-/**
  * Get OAuth refresh job status
  */
 export function useOAuthRefreshJobStatus() {
@@ -339,33 +280,6 @@ export function useOAuthRefreshJobStatus() {
 					}
 				: null,
 	};
-}
-
-/**
- * Manually trigger the OAuth token refresh job
- */
-export function useTriggerOAuthRefreshJob() {
-	const queryClient = useQueryClient();
-
-	return $api.useMutation("post", "/api/oauth/refresh_all", {
-		onSuccess: (data) => {
-			// Invalidate all OAuth queries to refresh the UI
-			queryClient.invalidateQueries({
-				queryKey: ["get", "/api/integrations"],
-			});
-			queryClient.invalidateQueries({
-				queryKey: ["get", "/api/oauth/refresh_job_status"],
-			});
-			toast.success(
-				data.reused
-					? "An OAuth refresh job is already running"
-					: "OAuth refresh job queued",
-			);
-		},
-		onError: () => {
-			toast.error("Failed to trigger refresh job");
-		},
-	});
 }
 
 /**

@@ -8,7 +8,7 @@ export type RunRetentionStatus = components["schemas"]["RunRetentionStatus"];
 export type RunRetentionSettingsUpdate =
 	components["schemas"]["RunRetentionSettingsUpdate"];
 export type RunRetentionPreview = components["schemas"]["RunRetentionPreview"];
-export type RunRetentionPublic = components["schemas"]["RunRetentionPublic"];
+type RunRetentionPublic = components["schemas"]["RunRetentionPublic"];
 export type PlatformJobAccepted = components["schemas"]["PlatformJobAccepted"];
 export type PlatformJobPublic = components["schemas"]["PlatformJobPublic"];
 export type RunPayloadExportRequest =
@@ -101,7 +101,7 @@ export function createRunPayloadExport(
 	);
 }
 
-export function runPayloadExportDownloadPath(jobId: string): string {
+function runPayloadExportDownloadPath(jobId: string): string {
 	return `/api/maintenance/run-retention/export/${jobId}`;
 }
 

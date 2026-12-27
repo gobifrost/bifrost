@@ -7,9 +7,6 @@
 import { $api } from "@/lib/api-client";
 import type { components } from "@/lib/v1";
 
-// Re-export types for convenience
-export type GraphNode = components["schemas"]["GraphNodeResponse"];
-export type GraphEdge = components["schemas"]["GraphEdgeResponse"];
 export type DependencyGraph = components["schemas"]["DependencyGraphResponse"];
 export type EntityType = "workflow" | "form" | "app" | "agent";
 

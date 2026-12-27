@@ -8,15 +8,14 @@ import type { components } from "@/lib/v1";
 // Re-export types from generated schema
 export type MFAStatus = components["schemas"]["MFAStatusResponse"];
 export type MFASetupResponse = components["schemas"]["src__routers__mfa__MFASetupResponse"];
-export type MFAVerifyResponse = components["schemas"]["MFAVerifyResponse"];
-export type MFARemoveRequest = components["schemas"]["MFARemoveRequest"];
-export type RecoveryCodesResponse = components["schemas"]["RecoveryCodesResponse"];
-export type RecoveryCodesCountResponse = components["schemas"]["RecoveryCodesCountResponse"];
+type MFAVerifyResponse = components["schemas"]["MFAVerifyResponse"];
+type MFARemoveRequest = components["schemas"]["MFARemoveRequest"];
+type RecoveryCodesResponse = components["schemas"]["RecoveryCodesResponse"];
 
 /**
  * Get MFA status for current user
  */
-export async function getMFAStatus(): Promise<MFAStatus> {
+async function getMFAStatus(): Promise<MFAStatus> {
 	const response = await authFetch("/auth/mfa/status");
 	if (!response.ok) {
 		const error = await response.json().catch(() => ({}));
@@ -28,7 +27,7 @@ export async function getMFAStatus(): Promise<MFAStatus> {
 /**
  * Start TOTP setup
  */
-export async function setupTOTP(): Promise<MFASetupResponse> {
+async function setupTOTP(): Promise<MFASetupResponse> {
 	const response = await authFetch("/auth/mfa/totp/setup", {
 		method: "POST",
 	});
@@ -42,7 +41,7 @@ export async function setupTOTP(): Promise<MFASetupResponse> {
 /**
  * Verify TOTP setup with code
  */
-export async function verifyTOTPSetup(
+async function verifyTOTPSetup(
 	code: string,
 ): Promise<MFAVerifyResponse> {
 	const response = await authFetch("/auth/mfa/totp/verify", {
@@ -60,7 +59,7 @@ export async function verifyTOTPSetup(
 /**
  * Remove MFA
  */
-export async function removeMFA(params: MFARemoveRequest): Promise<void> {
+async function removeMFA(params: MFARemoveRequest): Promise<void> {
 	const response = await authFetch("/auth/mfa", {
 		method: "DELETE",
 		headers: { "Content-Type": "application/json" },
@@ -73,21 +72,9 @@ export async function removeMFA(params: MFARemoveRequest): Promise<void> {
 }
 
 /**
- * Get recovery codes count
- */
-export async function getRecoveryCodesCount(): Promise<RecoveryCodesCountResponse> {
-	const response = await authFetch("/auth/mfa/recovery-codes/count");
-	if (!response.ok) {
-		const error = await response.json().catch(() => ({}));
-		throw new Error(error.detail || "Failed to get recovery codes count");
-	}
-	return response.json();
-}
-
-/**
  * Regenerate recovery codes
  */
-export async function regenerateRecoveryCodes(
+async function regenerateRecoveryCodes(
 	mfaCode: string,
 ): Promise<RecoveryCodesResponse> {
 	const response = await authFetch("/auth/mfa/recovery-codes/regenerate", {
@@ -107,6 +94,5 @@ export const mfaService = {
 	setupTOTP,
 	verifyTOTPSetup,
 	removeMFA,
-	getRecoveryCodesCount,
 	regenerateRecoveryCodes,
 };

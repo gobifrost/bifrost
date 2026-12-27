@@ -5,107 +5,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { $api, apiClient } from "@/lib/api-client";
 import type { components } from "@/lib/v1";
-import type { FormSubmission } from "@/lib/client-types";
 
 import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/api-error";
 
 type FormCreate = components["schemas"]["FormCreate"];
-type FormUpdate = components["schemas"]["FormUpdate"];
-type FormPublic = components["schemas"]["FormPublic"];
-type FormRuntimeDefinition = components["schemas"]["FormRuntimeDefinition"];
 type FormStartupResponse = components["schemas"]["FormStartupResponse"];
-type FormSubmissionResponse =
-	| components["schemas"]["FormConfirmationResponse"]
-	| components["schemas"]["FormExecutionResponse"];
-
-/**
- * Get all forms
- */
-export async function getForms(): Promise<FormPublic[]> {
-	const { data, error } = await apiClient.GET("/api/forms");
-	if (error) throw new Error(getErrorMessage(error, "Failed to fetch forms"));
-	return data || [];
-}
-
-/**
- * Get a specific form by ID
- */
-export async function getForm(formId: string): Promise<FormPublic> {
-	const { data, error } = await apiClient.GET("/api/forms/{form_id}", {
-		params: { path: { form_id: formId } },
-	});
-	if (error) throw new Error(getErrorMessage(error, "Failed to fetch form"));
-	return data!;
-}
-
-export async function getFormRuntime(
-	formId: string,
-): Promise<FormRuntimeDefinition> {
-	const { data, error } = await apiClient.GET(
-		"/api/forms/{form_id}/runtime",
-		{
-			params: { path: { form_id: formId } },
-		},
-	);
-	if (error) throw new Error(getErrorMessage(error, "Failed to fetch form"));
-	return data!;
-}
-
-/**
- * Create a new form
- */
-export async function createForm(request: FormCreate): Promise<FormPublic> {
-	const { data, error } = await apiClient.POST("/api/forms", {
-		body: request,
-	});
-	if (error) throw new Error(getErrorMessage(error, "Failed to create form"));
-	return data!;
-}
-
-/**
- * Update a form
- */
-export async function updateForm(
-	formId: string,
-	request: FormUpdate,
-): Promise<FormPublic> {
-	const { data, error } = await apiClient.PATCH("/api/forms/{form_id}", {
-		params: { path: { form_id: formId } },
-		body: request,
-	});
-	if (error) throw new Error(getErrorMessage(error, "Failed to update form"));
-	return data!;
-}
-
-/**
- * Delete a form (soft delete - sets isActive=false)
- */
-export async function deleteForm(formId: string): Promise<void> {
-	const { error } = await apiClient.DELETE("/api/forms/{form_id}", {
-		params: { path: { form_id: formId } },
-	});
-	if (error) throw new Error(getErrorMessage(error, "Failed to delete form"));
-}
-
-/**
- * Execute a form to run workflow
- */
-export async function submitForm(
-	submission: FormSubmission,
-): Promise<FormSubmissionResponse> {
-	const { data, error } = await apiClient.POST(
-		"/api/forms/{form_id}/submissions",
-		{
-			params: { path: { form_id: submission.form_id } },
-			body: { form_data: submission.form_data, honeypot: "" },
-		},
-	);
-	if (error || !data) {
-		throw new Error(getErrorMessage(error, "Failed to submit form"));
-	}
-	return data as FormSubmissionResponse;
-}
 
 /**
  * Execute form startup workflow

@@ -1,0 +1,12 @@
+{
+  "key": "pr:1848",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: hooks, API wrappers and types that nothing imports are removed. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1848"
+    ]
+  }
+}

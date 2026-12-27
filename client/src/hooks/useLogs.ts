@@ -9,8 +9,6 @@ import type { components } from "@/lib/v1";
 
 // Re-export types for convenience
 export type LogListEntry = components["schemas"]["LogListEntry"];
-export type LogsListResponse = components["schemas"]["LogsListResponse"];
-
 export interface LogFilters {
 	workflow_id?: string;
 	global_only?: boolean;

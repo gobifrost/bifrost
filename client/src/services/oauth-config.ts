@@ -9,19 +9,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { $api } from "@/lib/api-client";
 import type { components } from "@/lib/v1";
 
-// Re-export types from OpenAPI spec (will be available after type generation)
+// Re-export types from OpenAPI spec
 export type OAuthProviderConfig =
 	components["schemas"]["OAuthProviderConfigResponse"];
-export type OAuthConfigList = components["schemas"]["OAuthConfigListResponse"];
-export type OAuthConfigTestResponse =
-	components["schemas"]["OAuthConfigTestResponse"];
 export type OAuthLoginPreference =
 	components["schemas"]["OAuthLoginPreference"];
-export type MicrosoftOAuthConfig =
-	components["schemas"]["MicrosoftOAuthConfigRequest"];
-export type GoogleOAuthConfig =
-	components["schemas"]["GoogleOAuthConfigRequest"];
-export type OIDCConfig = components["schemas"]["OIDCConfigRequest"];
 
 export type OAuthProvider = "microsoft" | "google" | "oidc";
 
@@ -53,15 +45,6 @@ export function useUpdateOAuthLoginPreference() {
 }
 
 /**
- * Hook to fetch a single OAuth provider configuration
- */
-export function useOAuthConfig(provider: OAuthProvider) {
-	return $api.useQuery("get", "/api/settings/oauth/{provider}", {
-		params: { path: { provider } },
-	});
-}
-
-/**
  * Hook to update Microsoft OAuth configuration
  */
 export function useUpdateMicrosoftConfig() {
@@ -72,9 +55,6 @@ export function useUpdateMicrosoftConfig() {
 			// Invalidate OAuth config queries
 			queryClient.invalidateQueries({
 				queryKey: ["get", "/api/settings/oauth"],
-			});
-			queryClient.invalidateQueries({
-				queryKey: ["get", "/api/settings/oauth/{provider}"],
 			});
 			// Also invalidate auth status (available providers)
 			queryClient.invalidateQueries({
@@ -96,9 +76,6 @@ export function useUpdateGoogleConfig() {
 				queryKey: ["get", "/api/settings/oauth"],
 			});
 			queryClient.invalidateQueries({
-				queryKey: ["get", "/api/settings/oauth/{provider}"],
-			});
-			queryClient.invalidateQueries({
 				queryKey: ["get", "/auth/status"],
 			});
 		},
@@ -117,9 +94,6 @@ export function useUpdateOIDCConfig() {
 				queryKey: ["get", "/api/settings/oauth"],
 			});
 			queryClient.invalidateQueries({
-				queryKey: ["get", "/api/settings/oauth/{provider}"],
-			});
-			queryClient.invalidateQueries({
 				queryKey: ["get", "/auth/status"],
 			});
 		},
@@ -136,9 +110,6 @@ export function useDeleteOAuthConfig() {
 		onSuccess: () => {
 			queryClient.invalidateQueries({
 				queryKey: ["get", "/api/settings/oauth"],
-			});
-			queryClient.invalidateQueries({
-				queryKey: ["get", "/api/settings/oauth/{provider}"],
 			});
 			queryClient.invalidateQueries({
 				queryKey: ["get", "/auth/status"],

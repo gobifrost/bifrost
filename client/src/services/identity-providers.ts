@@ -34,7 +34,7 @@ const DOMAINS_KEY = ["get", "/api/identity-providers/domains"];
 const USERS_KEY = ["get", "/api/users"];
 
 /** Tokens close to expiry are flagged this many days ahead. */
-export const EXPIRY_WARNING_DAYS = 14;
+const EXPIRY_WARNING_DAYS = 14;
 export const TOKEN_LIFETIMES: TokenLifetimeDays[] = [90, 180, 365, 730];
 
 const VENDOR_LABELS: Record<IdentityProviderVendor, string> = {

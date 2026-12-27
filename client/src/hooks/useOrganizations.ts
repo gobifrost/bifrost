@@ -32,22 +32,6 @@ export function useOrganizations(options?: {
 }
 
 /**
- * Fetch a specific organization by ID
- */
-export function useOrganization(orgId: string | undefined) {
-	return $api.useQuery(
-		"get",
-		"/api/organizations/{org_id}",
-		{
-			params: { path: { org_id: orgId! } },
-		},
-		{
-			enabled: !!orgId,
-		},
-	);
-}
-
-/**
  * Create a new organization
  */
 export function useCreateOrganization(options?: { toastOnError?: boolean }) {
@@ -82,20 +66,10 @@ export function useUpdateOrganization(options?: { toastOnError?: boolean }) {
 	const queryClient = useQueryClient();
 
 	return $api.useMutation("patch", "/api/organizations/{org_id}", {
-		onSuccess: (_data, variables) => {
-			const orgId = variables.params?.path?.org_id;
+		onSuccess: () => {
 			queryClient.invalidateQueries({
 				queryKey: ["get", "/api/organizations"],
 			});
-			if (orgId) {
-				queryClient.invalidateQueries({
-					queryKey: [
-						"get",
-						"/api/organizations/{org_id}",
-						{ params: { path: { org_id: orgId } } },
-					],
-				});
-			}
 			toast.success("Organization updated", {
 				description: "The organization has been successfully updated",
 			});

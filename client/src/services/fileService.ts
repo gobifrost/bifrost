@@ -9,16 +9,10 @@ import { ApiError } from "@/lib/api-error";
 
 // Auto-generated types from OpenAPI spec
 export type FileMetadata = components["schemas"]["FileMetadata"];
-export type FileContentRequest = components["schemas"]["FileContentRequest"];
+type FileContentRequest = components["schemas"]["FileContentRequest"];
 export type FileContentResponse = components["schemas"]["FileContentResponse"];
 export type FileConflictResponse =
 	components["schemas"]["FileConflictResponse"];
-
-// Deactivation protection types
-export type PendingDeactivation = components["schemas"]["PendingDeactivation"];
-export type AvailableReplacement =
-	components["schemas"]["AvailableReplacement"];
-export type AffectedEntity = components["schemas"]["AffectedEntity"];
 
 // Custom error for file conflicts
 export class FileConflictError extends Error {

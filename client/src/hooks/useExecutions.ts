@@ -6,10 +6,6 @@
 import { $api, apiClient } from "@/lib/api-client";
 import type { ExecutionFilters } from "@/lib/client-types";
 import { sameQueryParamsExcept } from "@/lib/paginated-query";
-import { useQueryClient } from "@tanstack/react-query";
-
-// Re-export types for convenience
-export type { ExecutionFilters };
 
 /**
  * Hook to fetch executions with optional organization filtering
@@ -171,46 +167,6 @@ export function useExecutionLogs(
 			staleTime: 30000,
 		},
 	);
-}
-
-/**
- * Progressive loading hook: Get only execution variables (admin only)
- */
-export function useExecutionVariables(
-	executionId: string | undefined,
-	enabled = true,
-) {
-	return $api.useQuery(
-		"get",
-		"/api/executions/{execution_id}/variables",
-		{ params: { path: { execution_id: executionId! } } },
-		{ enabled: !!executionId && enabled },
-	);
-}
-
-/**
- * Mutation hook for canceling an execution
- */
-export function useCancelExecution() {
-	const queryClient = useQueryClient();
-
-	return $api.useMutation("post", "/api/executions/{execution_id}/cancel", {
-		onSuccess: (_, variables) => {
-			const executionId = variables.params.path.execution_id;
-			// Invalidate the specific execution query
-			queryClient.invalidateQueries({
-				queryKey: [
-					"get",
-					"/api/executions/{execution_id}",
-					{ params: { path: { execution_id: executionId } } },
-				],
-			});
-			// Also invalidate the executions list
-			queryClient.invalidateQueries({
-				queryKey: ["get", "/api/executions"],
-			});
-		},
-	});
 }
 
 // ============================================================================

@@ -107,16 +107,6 @@ export function useUpdateWorkflow() {
 }
 
 /**
- * Fetch workflows that can be used as agent tools.
- * Uses the type="tool" query parameter for server-side filtering.
- */
-export function useToolWorkflows() {
-	return $api.useQuery("get", "/api/workflows", {
-		params: { query: { type: "tool" } },
-	});
-}
-
-/**
  * Fetch workflow metadata (includes all types: workflow, tool, data_provider).
  *
  * Note: Workflows are platform-wide resources (not org-scoped).
@@ -260,15 +250,7 @@ export async function registerWorkflow(
 	path: string,
 	functionName: string,
 	organizationId?: string | null,
-): Promise<{
-	id: string;
-	name: string;
-	function_name: string;
-	path: string;
-	type: string;
-	description?: string | null;
-	organization_id?: string | null;
-}> {
+): Promise<components["schemas"]["RegisterWorkflowResponse"]> {
 	const body: Record<string, string> = { path, function_name: functionName };
 	if (organizationId) {
 		body.organization_id = organizationId;
@@ -283,37 +265,6 @@ export async function registerWorkflow(
 		throw new Error(
 			error.detail || `Failed to register workflow: ${response.status}`,
 		);
-	}
-
-	return response.json();
-}
-
-/**
- * Run on-demand preflight validation.
- * Returns validation results including unregistered function warnings.
- */
-export async function runPreflight(): Promise<{
-	valid: boolean;
-	issues: Array<{
-		level: string;
-		category: string;
-		detail: string;
-		path?: string | null;
-	}>;
-	warnings: Array<{
-		level: string;
-		category: string;
-		detail: string;
-		path?: string | null;
-	}>;
-}> {
-	const response = await authFetch("/api/maintenance/preflight", {
-		method: "POST",
-	});
-
-	if (!response.ok) {
-		const error = await response.json().catch(() => ({}));
-		throw new Error(error.detail || `Preflight failed: ${response.status}`);
 	}
 
 	return response.json();

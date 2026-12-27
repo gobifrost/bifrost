@@ -29,7 +29,7 @@ export interface FilePolicyListResponse {
 	policies: FilePolicy[];
 }
 
-export interface FileAccessTestRequest {
+interface FileAccessTestRequest {
 	path: string;
 	location: string;
 	action: FilePolicyAction;
@@ -162,7 +162,7 @@ export async function deleteFilePolicy(policy: FilePolicy): Promise<void> {
 	await parseResponse<void>(response);
 }
 
-export async function testFileAccess(
+async function testFileAccess(
 	request: FileAccessTestRequest,
 ): Promise<FileAccessTestResult> {
 	const response = await authFetch(

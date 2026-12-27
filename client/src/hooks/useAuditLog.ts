@@ -3,8 +3,6 @@ import { sameQueryParamsExcept } from "@/lib/paginated-query";
 import type { components, paths } from "@/lib/v1";
 
 export type AuditLogEntry = components["schemas"]["AuditLogEntry"];
-export type AuditLogListResponse =
-	components["schemas"]["AuditLogListResponse"];
 export type AuditLogGroup = components["schemas"]["AuditLogGroup"];
 type AuditLogQuery = NonNullable<
 	paths["/api/audit"]["get"]["parameters"]["query"]

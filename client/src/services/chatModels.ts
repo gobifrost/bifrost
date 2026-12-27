@@ -1,7 +1,6 @@
 import { apiClient } from "@/lib/api-client";
 import type { components } from "@/lib/v1";
 
-export type ChatModelProfileCapabilities = components["schemas"]["ModelCapabilities"];
 export type ChatModelProfileOption = components["schemas"]["ChatModelProfilePublic"];
 export type ChatModelProfilesResponse = components["schemas"]["ChatModelProfilesResponse"];
 

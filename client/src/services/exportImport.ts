@@ -8,7 +8,7 @@ export interface ImportOptions {
 	targetOrganizationId?: string | null; // undefined=from file, null=Global, string=org UUID
 }
 
-export interface ImportResultItem {
+interface ImportResultItem {
 	name: string;
 	status: "created" | "updated" | "skipped" | "error";
 	error?: string;
@@ -24,13 +24,14 @@ export interface ImportResult {
 	details: ImportResultItem[];
 }
 
-export async function exportEntities(
-	type: EntityType,
-	ids: string[],
+async function downloadExport(
+	path: string,
+	body: object,
+	fallbackFilename: string,
 ): Promise<void> {
-	const response = await authFetch(`/api/export-import/export/${type}`, {
+	const response = await authFetch(path, {
 		method: "POST",
-		body: JSON.stringify({ ids }),
+		body: JSON.stringify(body),
 	});
 
 	if (!response.ok) {
@@ -40,7 +41,7 @@ export async function exportEntities(
 	const blob = await response.blob();
 	const disposition = response.headers.get("Content-Disposition");
 	const filename =
-		disposition?.match(/filename="(.+)"/)?.[1] || `${type}_export.json`;
+		disposition?.match(/filename="(.+)"/)?.[1] || fallbackFilename;
 
 	const url = URL.createObjectURL(blob);
 	const a = document.createElement("a");
@@ -48,6 +49,17 @@ export async function exportEntities(
 	a.download = filename;
 	a.click();
 	URL.revokeObjectURL(url);
+}
+
+export async function exportEntities(
+	type: EntityType,
+	ids: string[],
+): Promise<void> {
+	await downloadExport(
+		`/api/export-import/export/${type}`,
+		{ ids },
+		`${type}_export.json`,
+	);
 }
 
 export async function exportAll(ids: {
@@ -56,33 +68,18 @@ export async function exportAll(ids: {
 	config_ids?: string[];
 	integration_ids?: string[];
 }): Promise<void> {
-	const response = await authFetch("/api/export-import/export/all", {
-		method: "POST",
-		body: JSON.stringify(ids),
-	});
-
-	if (!response.ok) {
-		throw new Error(`Export failed: ${response.statusText}`);
-	}
-
-	const blob = await response.blob();
-	const disposition = response.headers.get("Content-Disposition");
-	const filename =
-		disposition?.match(/filename="(.+)"/)?.[1] || "bifrost_export.zip";
-
-	const url = URL.createObjectURL(blob);
-	const a = document.createElement("a");
-	a.href = url;
-	a.download = filename;
-	a.click();
-	URL.revokeObjectURL(url);
+	await downloadExport(
+		"/api/export-import/export/all",
+		ids,
+		"bifrost_export.zip",
+	);
 }
 
-export async function importEntities(
-	type: EntityType,
+async function postImport<T>(
+	path: string,
 	file: File,
 	options: ImportOptions,
-): Promise<ImportResult> {
+): Promise<T> {
 	const formData = new FormData();
 	formData.append("file", file);
 	formData.append("replace_existing", String(options.replaceExisting));
@@ -96,7 +93,7 @@ export async function importEntities(
 		);
 	}
 
-	const response = await authFetch(`/api/export-import/import/${type}`, {
+	const response = await authFetch(path, {
 		method: "POST",
 		body: formData,
 	});
@@ -111,35 +108,26 @@ export async function importEntities(
 	return response.json();
 }
 
+export async function importEntities(
+	type: EntityType,
+	file: File,
+	options: ImportOptions,
+): Promise<ImportResult> {
+	return postImport<ImportResult>(
+		`/api/export-import/import/${type}`,
+		file,
+		options,
+	);
+}
+
 export async function importAll(
 	file: File,
 	options: ImportOptions,
 ): Promise<ImportResult[]> {
-	const formData = new FormData();
-	formData.append("file", file);
-	formData.append("replace_existing", String(options.replaceExisting));
-	if (options.sourceSecretKey) {
-		formData.append("source_secret_key", options.sourceSecretKey);
-	}
-	if (options.targetOrganizationId !== undefined) {
-		formData.append(
-			"target_organization_id",
-			options.targetOrganizationId ?? "",
-		);
-	}
-
-	const response = await authFetch("/api/export-import/import/all", {
-		method: "POST",
-		body: formData,
-	});
-
-	if (!response.ok) {
-		const error = await response
-			.json()
-			.catch(() => ({ detail: response.statusText }));
-		throw new Error(error.detail || "Import failed");
-	}
-
-	const data = await response.json();
+	const data = await postImport<{ results: ImportResult[] }>(
+		"/api/export-import/import/all",
+		file,
+		options,
+	);
 	return data.results;
 }

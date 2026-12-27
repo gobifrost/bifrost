@@ -4,12 +4,8 @@
  */
 
 import { useQueryClient } from "@tanstack/react-query";
-import { $api, apiClient } from "@/lib/api-client";
-import type { components } from "@/lib/v1";
+import { $api } from "@/lib/api-client";
 import { toast } from "sonner";
-
-type SetConfigRequest = components["schemas"]["SetConfigRequest"];
-type Config = components["schemas"]["ConfigResponse"];
 
 /**
  * Hook to fetch all configs with optional organization filtering
@@ -40,27 +36,35 @@ export function useConfigs(filterScope?: string | null) {
 	});
 }
 
+function showConfigError(title: string, error: unknown) {
+	const errorMessage =
+		typeof error === "object" && error && "detail" in error
+			? String((error as Record<string, unknown>)["detail"])
+			: "Unknown error";
+	toast.error(title, { description: errorMessage });
+}
+
+function configSaved(
+	queryClient: ReturnType<typeof useQueryClient>,
+	key: string | null | undefined,
+) {
+	queryClient.invalidateQueries({ queryKey: ["get", "/api/config"] });
+	toast.success("Configuration saved", {
+		description: `Config key "${key}" has been updated`,
+	});
+}
+
 export function useSetConfig({
 	showErrorToast = true,
 }: { showErrorToast?: boolean } = {}) {
 	const queryClient = useQueryClient();
 
 	return $api.useMutation("post", "/api/config", {
-		onSuccess: (_, variables) => {
-			queryClient.invalidateQueries({ queryKey: ["get", "/api/config"] });
-			toast.success("Configuration saved", {
-				description: `Config key "${variables.body.key}" has been updated`,
-			});
-		},
+		onSuccess: (_, variables) =>
+			configSaved(queryClient, variables.body.key),
 		onError: (error) => {
-			if (!showErrorToast) return;
-			const errorMessage =
-				typeof error === "object" && error && "detail" in error
-					? String((error as Record<string, unknown>)["detail"])
-					: "Unknown error";
-			toast.error("Failed to save configuration", {
-				description: errorMessage,
-			});
+			if (showErrorToast)
+				showConfigError("Failed to save configuration", error);
 		},
 	});
 }
@@ -71,21 +75,11 @@ export function useUpdateConfig({
 	const queryClient = useQueryClient();
 
 	return $api.useMutation("put", "/api/config/{config_id}", {
-		onSuccess: (_, variables) => {
-			queryClient.invalidateQueries({ queryKey: ["get", "/api/config"] });
-			toast.success("Configuration saved", {
-				description: `Config key "${variables.body.key}" has been updated`,
-			});
-		},
+		onSuccess: (_, variables) =>
+			configSaved(queryClient, variables.body.key),
 		onError: (error) => {
-			if (!showErrorToast) return;
-			const errorMessage =
-				typeof error === "object" && error && "detail" in error
-					? String((error as Record<string, unknown>)["detail"])
-					: "Unknown error";
-			toast.error("Failed to save configuration", {
-				description: errorMessage,
-			});
+			if (showErrorToast)
+				showConfigError("Failed to save configuration", error);
 		},
 	});
 }
@@ -101,34 +95,8 @@ export function useDeleteConfig({
 			toast.success("Configuration deleted");
 		},
 		onError: (error) => {
-			if (!showErrorToast) return;
-			const errorMessage =
-				typeof error === "object" && error && "detail" in error
-					? String((error as Record<string, unknown>)["detail"])
-					: "Unknown error";
-			toast.error("Failed to delete configuration", {
-				description: errorMessage,
-			});
+			if (showErrorToast)
+				showConfigError("Failed to delete configuration", error);
 		},
 	});
-}
-
-/**
- * Standalone function for imperative config operations outside React hooks
- * Use when you need to set config without React Query machinery
- */
-export async function setConfigImperative(
-	request: SetConfigRequest,
-): Promise<Config> {
-	const { data, error } = await apiClient.POST("/api/config", {
-		body: request,
-	});
-	if (error) {
-		throw new Error(
-			typeof error === "object" && "message" in error
-				? String((error as Record<string, unknown>)["message"])
-				: JSON.stringify(error),
-		);
-	}
-	return data!;
 }
