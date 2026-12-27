@@ -27,6 +27,7 @@ import {
 import { ConnectionPrompt } from "@/components/connections/PersonalConnections";
 import { webSocketService } from "@/services/websocket";
 import { preloadHostedSdkFactory } from "@/lib/app-sdk/hosted-loader";
+import type { components } from "@/lib/v1";
 
 interface ConnectionRequest {
 	connectionId: string;
@@ -258,15 +259,6 @@ interface StandaloneAssets {
 	sdkBindingApiMajor: number | null;
 }
 
-interface StandaloneBundleManifest {
-	entry: string | null;
-	css: string | null;
-	base_url: string;
-	app_model?: "inline_v1" | "standalone_v2";
-	runtime_contract?: StandaloneV2RuntimeContract;
-	sdk_binding_api_major?: number | null;
-}
-
 function StandaloneV2Frame({ children }: { children: ReactNode }) {
 	return (
 		<div className="flex h-full w-full flex-col overflow-hidden">
@@ -452,7 +444,8 @@ export function StandaloneV2App({
 				if (!response.ok) {
 					throw new Error(getAppLoadErrorMessage(response.status));
 				}
-				const manifest = (await response.json()) as StandaloneBundleManifest;
+				const manifest: components["schemas"]["ApplicationBundleManifest"] =
+					await response.json();
 				if (manifest.app_model !== "standalone_v2" || !manifest.entry) {
 					throw new Error("The refreshed manifest is not a built standalone app.");
 				}

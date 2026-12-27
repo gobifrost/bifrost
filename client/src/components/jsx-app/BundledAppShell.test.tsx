@@ -50,11 +50,6 @@ vi.mock("@/services/websocket", () => ({
 	},
 }));
 
-// Platform scope is only used inside ensureImportMap; a no-op is fine.
-vi.mock("@/lib/app-code-runtime", () => ({
-	$: {},
-}));
-
 // Stub the app-builder store.
 vi.mock("@/stores/app-builder.store", () => ({
 	useAppBuilderStore: (selector: (state: unknown) => unknown) =>
@@ -218,6 +213,57 @@ describe("BundledAppShell — error path", () => {
 		await expect(
 			prepareAppBundle({ appId: "prepared-forbidden", isPreview: false }),
 		).rejects.toThrow("You do not have permission to open this app.");
+	});
+});
+
+describe("BundledAppShell — user dependencies", () => {
+	const importShim = vi.fn();
+
+	beforeEach(() => {
+		importShim.mockReset().mockResolvedValue({
+			default: () => <p>Margin report</p>,
+		});
+		vi.stubGlobal("importShim", importShim);
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		document
+			.querySelectorAll('script[type="importmap-shim"]')
+			.forEach((el) => el.remove());
+	});
+
+	function registeredImports(): Record<string, string> {
+		const script = document.querySelector('script[type="importmap-shim"]');
+		return JSON.parse(script?.textContent ?? "{}").imports;
+	}
+
+	it("mounts the app through es-module-shims with its dependencies mapped", async () => {
+		mockManifestOk({ dependencies: { recharts: "2.15.0" } });
+
+		await renderShell();
+
+		expect(await screen.findByText("Margin report")).toBeInTheDocument();
+		expect(importShim).toHaveBeenCalledWith(
+			"/api/applications/app-1/bundle-asset/entry.js?mode=draft",
+		);
+		expect(registeredImports()).toMatchObject({
+			react: "/__bifrost_modules/react.js",
+			recharts: expect.stringContaining("https://esm.sh/recharts@2.15.0"),
+		});
+	});
+
+	it("prepares the app through the same path", async () => {
+		mockManifestOk({ dependencies: { dayjs: "1.11.0" } });
+
+		await prepareAppBundle({ appId: "prepared-deps", isPreview: false });
+
+		expect(importShim).toHaveBeenCalledWith(
+			"/api/applications/app-1/bundle-asset/entry.js?mode=live",
+		);
+		expect(registeredImports().dayjs).toContain(
+			"https://esm.sh/dayjs@1.11.0",
+		);
 	});
 });
 

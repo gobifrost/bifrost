@@ -28,8 +28,6 @@ TS parser):
                          path, not by PLATFORM_EXPORT_NAMES.
    - `...createPlatformScope()` → parse the return-object literal of
                          `createPlatformScope` in scope.ts.
-   - `...reactRouterExports` → parse the object literal assigned to
-                         `reactRouterExports` in app-code-runtime.ts itself.
    - `...utils`         → parse `export` declarations in utils.ts.
    - `...XxxModule`     → resolve `import * as XxxModule from "<path>"`,
                          then parse `export { A, B }` blocks and
@@ -173,15 +171,6 @@ def _extract_return_object_keys(src: str, fn_name: str) -> set[str]:
         return set()
     obj_start = body_start + return_match.end()
     return _keys_from_object_literal(src, obj_start)
-
-
-def _find_const_object(src: str, const_name: str) -> int | None:
-    """Return the offset just past `const <name> = {` (opening brace), or None."""
-    m = re.search(
-        rf"(?:const|let|var)\s+{re.escape(const_name)}\s*(?::[^=]+)?=\s*\{{",
-        src,
-    )
-    return m.end() if m else None
 
 
 def _keys_from_object_literal(src: str, open_brace_end: int) -> set[str]:
@@ -360,7 +349,7 @@ def _resolve_registry_keys() -> set[str]:
     """Return every key present in the client's `$` registry.
 
     Walks the registry object literal; for each spread, resolves through
-    imports / local declarations per the rules in the module docstring.
+    imports per the rules in the module docstring.
     """
     assert _APP_CODE_RUNTIME.exists(), f"Missing: {_APP_CODE_RUNTIME}"
     runtime_src = _APP_CODE_RUNTIME.read_text(encoding="utf-8")
@@ -402,14 +391,7 @@ def _resolve_spread(name: str, runtime_src: str) -> set[str]:
             "createPlatformScope",
         )
 
-    # Case 2: local object literal constant — e.g. `reactRouterExports`.
-    open_end = _find_const_object(runtime_src, name)
-    if open_end is not None:
-        keys = _keys_from_object_literal(runtime_src, open_end)
-        # Strip spreads inside (none expected here).
-        return {k for k in keys if not k.startswith("...")}
-
-    # Case 3: namespace import — `import * as <name> from "..."`.
+    # Case 2: namespace import — `import * as <name> from "..."`.
     mod_path = _find_namespace_import(runtime_src, name)
     if mod_path is not None:
         resolved = _resolve_client_import(mod_path, _APP_CODE_RUNTIME)

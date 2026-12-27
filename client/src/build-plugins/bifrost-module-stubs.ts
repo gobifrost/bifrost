@@ -45,14 +45,14 @@ async function loadExports(specifier: string): Promise<string[]> {
 		.sort();
 }
 
-export interface StubManifest {
+interface StubManifest {
 	specifier: string;
 	globalKey: string;
 	url: string;
 	exports: string[];
 }
 
-export async function collectPlatformStubs(): Promise<StubManifest[]> {
+async function collectPlatformStubs(): Promise<StubManifest[]> {
 	const result: StubManifest[] = [];
 	for (const { specifier, globalKey } of PLATFORM_MODULES) {
 		const namedExports = await loadExports(specifier);

@@ -1,12 +1,10 @@
 /**
- * Bifrost runtime surface for bundled apps.
+ * Typed statement of what v1 apps can `import { X } from "bifrost"`.
  *
- * This module re-exports everything that user code can `import { X } from "bifrost"`.
- * BundledAppShell installs an import map entry pointing `"bifrost"` at a blob module
- * that re-exports all of these — so the bundler treats `"bifrost"` as an external
- * and the browser resolves it to this host-loaded module at runtime.
- *
- * Anything exported here is part of the public `bifrost` package surface.
+ * Nothing loads this module at runtime: apps receive these names from the `$`
+ * registry in `app-code-runtime.ts`. The platform-name drift test
+ * (`api/tests/unit/test_platform_names_match_runtime.py`) reads the React
+ * exports below.
  */
 
 // React primitives — re-exported so `import { useState, useEffect } from "bifrost"` works.

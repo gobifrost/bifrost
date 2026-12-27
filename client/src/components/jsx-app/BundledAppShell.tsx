@@ -123,7 +123,28 @@ function registerUserDepImportMap(dependencies: Record<string, string>): void {
 	document.head.appendChild(script);
 }
 
-export type BundleManifest = components["schemas"]["ApplicationBundleManifest"];
+/**
+ * Pick how to import an inline bundle. User-dep apps go through es-module-shims
+ * so that the user-dep importmap can be registered after page load. Apps with
+ * only platform externals use the native dynamic import, which resolves through
+ * the static map in index.html.
+ */
+async function resolveBundleImporter(
+	dependencies: Record<string, string>,
+): Promise<(url: string) => Promise<{ default?: unknown }>> {
+	if (Object.keys(dependencies).length === 0) {
+		return (url) => import(/* @vite-ignore */ url);
+	}
+	await ensureEsModuleShimsLoaded();
+	registerUserDepImportMap(dependencies);
+	const { importShim } = window as unknown as ImportShimWindow;
+	if (typeof importShim !== "function") {
+		throw new Error("es-module-shims loaded but importShim is undefined");
+	}
+	return (url) => importShim(url) as Promise<{ default?: unknown }>;
+}
+
+type BundleManifest = components["schemas"]["ApplicationBundleManifest"];
 
 interface BundledAppShellProps {
 	appId: string;
@@ -156,7 +177,7 @@ function invalidatePreparedAppBundle(appId: string, isPreview: boolean): void {
 	preparedBundles.delete(preparedBundleKey(appId, isPreview));
 }
 
-export function getPreparedAppBundle(
+function getPreparedAppBundle(
 	appId: string,
 	isPreview: boolean,
 ): PreparedAppBundle | undefined {
@@ -226,29 +247,10 @@ export function prepareAppBundle({
 			? `${manifest.base_url}/${manifest.css}?mode=${mode}`
 			: null;
 		const dependencies = manifest.dependencies ?? {};
-		const hasUserDependencies = Object.keys(dependencies).length > 0;
-		let dynamicImport: (url: string) => Promise<{ default?: unknown }>;
-		if (hasUserDependencies) {
-			await ensureEsModuleShimsLoaded();
-			registerUserDepImportMap(dependencies);
-			const runtime = window as unknown as ImportShimWindow;
-			if (typeof runtime.importShim !== "function") {
-				throw new Error(
-					"es-module-shims loaded but importShim is undefined",
-				);
-			}
-			const importShim = runtime.importShim;
-			dynamicImport = (url) =>
-				importShim(url) as Promise<{ default?: unknown }>;
-		} else {
-			dynamicImport = (url) =>
-				import(/* @vite-ignore */ url) as Promise<{
-					default?: unknown;
-				}>;
-		}
+		const importBundle = await resolveBundleImporter(dependencies);
 
 		const [module] = await Promise.all([
-			dynamicImport(entryUrl),
+			importBundle(entryUrl),
 			cssHref ? preloadStylesheet(cssHref, signal) : Promise.resolve(),
 		]);
 		if (typeof module.default !== "function") {
@@ -516,38 +518,13 @@ export function BundledAppShell({
 					? `${baseUrl}/${css}?mode=${mode}`
 					: null;
 
-				// User-dep apps go through es-module-shims so that the user-dep
-				// importmap can be registered after page load. Apps with only
-				// platform externals use the native dynamic import, which
-				// resolves through the static map in index.html.
-				const hasUserDeps = Object.keys(dependencies).length > 0;
-				let dynamicImport: (
-					url: string,
-				) => Promise<{ default?: unknown }>;
-				if (hasUserDeps) {
-					await ensureEsModuleShimsLoaded();
-					registerUserDepImportMap(dependencies);
-					const w = window as unknown as ImportShimWindow;
-					if (typeof w.importShim !== "function") {
-						throw new Error(
-							"es-module-shims loaded but importShim is undefined",
-						);
-					}
-					const importShim = w.importShim;
-					dynamicImport = (url) =>
-						importShim(url) as Promise<{ default?: unknown }>;
-				} else {
-					dynamicImport = (url) =>
-						import(/* @vite-ignore */ url) as Promise<{
-							default?: unknown;
-						}>;
-				}
+				const importBundle = await resolveBundleImporter(dependencies);
 
 				// Load JS and CSS in parallel, but don't commit either until
 				// BOTH have resolved — otherwise the component renders for a
 				// tick before the <link> attaches and we get a FOUC.
 				const [module] = await Promise.all([
-					dynamicImport(entryUrl),
+					importBundle(entryUrl),
 					nextCssHref
 						? preloadStylesheet(nextCssHref, controller.signal)
 						: Promise.resolve(),

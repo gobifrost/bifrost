@@ -19,30 +19,20 @@ interface AppCodeStateStore {
 
 	/** Set a single state value */
 	setState: (key: string, value: unknown) => void;
-
-	/** Get a state value */
-	getState: (key: string) => unknown;
-
-	/** Reset all state (called when app changes) */
-	reset: () => void;
 }
 
 /**
  * Zustand store for app state
  * Uses subscribeWithSelector for granular re-renders
  */
-export const appCodeStateStore = create<AppCodeStateStore>()(
-	subscribeWithSelector((set, get) => ({
+const appCodeStateStore = create<AppCodeStateStore>()(
+	subscribeWithSelector((set) => ({
 		state: {},
 
 		setState: (key, value) =>
 			set((prev) => ({
 				state: { ...prev.state, [key]: value },
 			})),
-
-		getState: (key) => get().state[key],
-
-		reset: () => set({ state: {} }),
 	})),
 );
 
@@ -99,13 +89,4 @@ export function useAppState<T>(
 	);
 
 	return [value, setValue];
-}
-
-/**
- * Reset all app state
- * Called when switching between apps or on app unmount
- * @internal
- */
-export function resetAppCodeState(): void {
-	appCodeStateStore.getState().reset();
 }
