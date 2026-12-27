@@ -1,0 +1,12 @@
+{
+  "key": "pr:1854",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Tests only: worker tests run the real worker instead of a copy of its logic, and one no longer hangs in some orders. No product change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1854"
+    ]
+  }
+}
