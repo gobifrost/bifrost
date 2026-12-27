@@ -12021,7 +12021,7 @@
   "counts": {
     "cli": 217,
     "manifest": 16,
-    "mcp": 110,
+    "mcp": 111,
     "rest": 849,
     "sdk": 22
   },
@@ -13272,6 +13272,12 @@
       {
         "hidden": false,
         "name": "bifrost_mcp_connection_fields_update",
+        "reason": "MCP tool has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "hidden": false,
+        "name": "create_knowledge",
         "reason": "MCP tool has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

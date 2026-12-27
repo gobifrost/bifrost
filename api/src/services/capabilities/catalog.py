@@ -107,6 +107,16 @@ def resolve_capability_route(
         )
 
     system_tools = getattr(agent, "system_tools", None) or []
+    if name == "create_knowledge":
+        if name not in system_tools or not getattr(
+            agent, "knowledge_write_destinations", None
+        ):
+            return None
+        return CapabilityRoute(
+            source="system",
+            source_identity=f"system:{name}",
+        )
+
     if name == "search_knowledge" and (
         getattr(agent, "knowledge_sources", None) or name in system_tools
     ):

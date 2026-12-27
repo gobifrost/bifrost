@@ -195,6 +195,8 @@ Agents are AI-powered assistants with access to workflows as tools, knowledge ba
 - `tool_ids`: List of workflow UUIDs this agent can call as tools
 - `delegated_agent_ids`: Other agent UUIDs it can delegate to
 - `knowledge_sources`: Knowledge namespace names for RAG search
+- `knowledge_write_destinations`: Namespaces where the `create_knowledge` system tool can add source-attributed documents. Enable that tool separately. Search access does not grant writes.
+- `allow_knowledge_namespace_creation`: Allow the first document to create a listed destination. The caller needs `knowledge.readwrite` in the active organization.
 - `system_tools`: Built-in tools (`http`, etc.)
 - `max_iterations`: Optional maximum LLM requests for a run (unset means no request limit)
 - `max_token_budget`: Optional cumulative token budget for a run (unset means no token limit)

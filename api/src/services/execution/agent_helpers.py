@@ -155,10 +155,20 @@ async def resolve_agent_tools(
         for tool_id in system_tool_ids:
             if tool_id in tool_map:
                 t = tool_map[tool_id]
+                parameters = deepcopy(t["parameters"])
+                if tool_id == "create_knowledge":
+                    destinations = list(agent.knowledge_write_destinations or [])
+                    if not destinations:
+                        continue
+                    parameters["properties"]["namespace"]["enum"] = destinations
+                    parameters["properties"]["namespace"]["description"] = (
+                        "Configured knowledge write destination. "
+                        "Use only one of the listed namespaces."
+                    )
                 td = ToolDefinition(
                     name=t["id"],
                     description=t["description"],
-                    parameters=t["parameters"],
+                    parameters=parameters,
                     return_schema=bifrost_adapter_return_schema(),
                 )
                 seen_names[td.name] = f"system tool '{td.name}'"

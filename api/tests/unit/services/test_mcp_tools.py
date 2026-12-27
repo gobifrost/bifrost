@@ -31,7 +31,7 @@ from src.core.principal import UserPrincipal
 from src.services.authorization.context import AuthorizationContext
 from src.services.authorization.enforce import Caller
 from src.services.mcp_server.server import MCPContext
-from src.services.mcp_server.tools.knowledge import search_knowledge
+from src.services.mcp_server.tools.knowledge import create_knowledge, search_knowledge
 
 
 # ==================== Fixtures ====================
@@ -42,7 +42,7 @@ def _mcp_caller(monkeypatch):
     async def load(_db, context):
         return Caller(
             UserPrincipal(user_id=context.user_id, email=context.user_email, organization_id=context.org_id),
-            AuthorizationContext(user_id=context.user_id, home_organization_id=context.org_id, base_role_id=uuid4(), is_external=False, base_permissions=frozenset({"knowledge.read"})),
+            AuthorizationContext(user_id=context.user_id, home_organization_id=context.org_id, base_role_id=uuid4(), is_external=False, base_permissions=frozenset({"knowledge.read", "knowledge.readwrite"})),
         )
 
     monkeypatch.setattr("src.services.mcp_server.authorization.load_mcp_caller", AsyncMock(side_effect=load))
@@ -238,6 +238,124 @@ class TestSearchKnowledge:
         data = result.structured_content
         assert "error" in data
         assert "Error searching knowledge" in data["error"]
+
+
+class TestCreateKnowledge:
+    """Tests for the explicitly configured knowledge write tool."""
+
+    @pytest.mark.asyncio
+    async def test_stores_in_configured_destination_with_current_actor(
+        self, org_user_context
+    ):
+        org_user_context.knowledge_write_destinations = ["run-notes"]
+
+        with patch("src.core.database.get_db_context") as mock_db_ctx:
+            mock_session = AsyncMock()
+            mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_session)
+            mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=None)
+
+            with patch(
+                "shared.sdk_knowledge.get_knowledge_write_embedder",
+                new_callable=AsyncMock,
+            ) as get_embedder, patch(
+                "src.repositories.knowledge.KnowledgeRepository"
+            ) as repo_cls:
+                repo = MagicMock()
+                repo.namespace_exists = AsyncMock(return_value=True)
+                repo.store_new_chunked = AsyncMock(return_value=["doc-123"])
+                repo_cls.return_value = repo
+
+                result = await create_knowledge(
+                    org_user_context,
+                    content="Resolved the customer issue.",
+                    namespace="run-notes",
+                    key="ticket-42",
+                    source="Ticket #42",
+                    metadata={"category": "resolution"},
+                )
+
+        assert result.structured_content == {
+            "id": "doc-123",
+            "namespace": "run-notes",
+            "key": "ticket-42",
+        }
+        repo.store_new_chunked.assert_awaited_once_with(
+            content="Resolved the customer issue.",
+            namespace="run-notes",
+            key="ticket-42",
+            metadata={"category": "resolution", "source": "Ticket #42"},
+            org_id=org_user_context.org_id,
+            created_by=org_user_context.user_id,
+            embedder=get_embedder.return_value,
+        )
+        mock_session.commit.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_rejects_unconfigured_namespace_creation(self, org_user_context):
+        result = await create_knowledge(
+            org_user_context,
+            content="Do not store this.",
+            namespace="new-notes",
+            source="Ticket #43",
+        )
+
+        assert result.structured_content is not None
+        assert result.structured_content["error"] == (
+            "Access denied: namespace 'new-notes' is not an enabled knowledge write destination."
+        )
+
+    @pytest.mark.asyncio
+    async def test_requires_new_namespace_creation_to_be_enabled(self, org_user_context):
+        org_user_context.knowledge_write_destinations = ["future-notes"]
+        org_user_context.allow_knowledge_namespace_creation = False
+
+        with patch("src.core.database.get_db_context") as mock_db_ctx:
+            mock_session = AsyncMock()
+            mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_session)
+            mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=None)
+            with patch("src.repositories.knowledge.KnowledgeRepository") as repo_cls:
+                repo_cls.return_value.namespace_exists = AsyncMock(return_value=False)
+                result = await create_knowledge(
+                    org_user_context,
+                    content="Draft procedure.",
+                    namespace="future-notes",
+                    source="Operator note",
+                )
+
+        assert result.structured_content is not None
+        assert result.structured_content["error"] == (
+            "Access denied: creating knowledge namespace 'future-notes' is not enabled."
+        )
+
+    @pytest.mark.asyncio
+    async def test_never_overwrites_a_conflicting_key(self, org_user_context):
+        org_user_context.knowledge_write_destinations = ["run-notes"]
+
+        with patch("src.core.database.get_db_context") as mock_db_ctx:
+            mock_session = AsyncMock()
+            mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_session)
+            mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=None)
+            with patch(
+                "shared.sdk_knowledge.get_knowledge_write_embedder",
+                new_callable=AsyncMock,
+            ), patch("src.repositories.knowledge.KnowledgeRepository") as repo_cls:
+                repo = MagicMock()
+                repo.namespace_exists = AsyncMock(return_value=True)
+                repo.store_new_chunked = AsyncMock(return_value=None)
+                repo_cls.return_value = repo
+                result = await create_knowledge(
+                    org_user_context,
+                    content="Replacement text.",
+                    namespace="run-notes",
+                    key="ticket-42",
+                    source="Ticket #42",
+                )
+
+        assert result.structured_content is not None
+        assert result.structured_content["error"] == (
+            "A knowledge document with key 'ticket-42' already exists in namespace 'run-notes'."
+        )
+        mock_session.rollback.assert_not_awaited()
 
 
 # ==================== BifrostMCPServer Tests ====================

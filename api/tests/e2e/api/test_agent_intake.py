@@ -737,3 +737,184 @@ async def {name}(
             assert poll_until(partial(is_settled, run_id), max_wait=30, interval=0.2)
         for path in paths:
             e2e_client.delete(f"/api/files/editor?path={path}", headers=headers).raise_for_status()
+
+
+@pytest_asyncio.fixture
+async def interactive_memory(e2e_client, platform_admin, addressed_model):
+    headers = platform_admin.headers
+    settings_path = "/api/admin/memory/settings"
+    embeddings_path = "/api/admin/llm/embedding-config"
+    profiles = e2e_client.get("/api/admin/ai/profiles", headers=headers)
+    profiles.raise_for_status()
+    profile = next(item for item in profiles.json() if item["id"] == addressed_model)
+    e2e_client.post(embeddings_path, headers=headers, json={
+        "connection_id": profile["connection_id"], "model": "fixture-embedding",
+    }).raise_for_status()
+    e2e_client.put(settings_path, headers=headers, json={"enabled": True}).raise_for_status()
+    try:
+        yield
+    finally:
+        e2e_client.delete(embeddings_path, headers=headers).raise_for_status()
+        e2e_client.put(settings_path, headers=headers, json={"enabled": False}).raise_for_status()
+
+
+async def test_owner_chat_can_save_personal_memory(
+    e2e_client, platform_admin, alice_user, db_session, interactive_memory,
+):
+    """The real Chat Worker uses its durable owner audience to save via a native tool."""
+    headers = platform_admin.headers
+    user_headers = alice_user.headers
+    conversation_id = None
+    memory_id = None
+
+    try:
+        conversation = e2e_client.post("/api/chat/conversations", headers=user_headers, json={"channel": "chat"})
+        conversation.raise_for_status()
+        conversation_id = conversation.json()["id"]
+        result = e2e_client.post(
+            f"/api/chat/conversations/{conversation_id}/messages", headers=user_headers,
+            json={"message": "[fixture:remember] Remember my personal briefing preference."},
+        )
+        result.raise_for_status()
+        entries = e2e_client.get("/api/memory", headers=user_headers).json()["entries"]
+        saved = next(entry for entry in entries if entry["content"] == "My briefing starts with open appointments.")
+        memory_id = saved["id"]
+        assert e2e_client.get(f"/api/chat/conversations/{conversation_id}/messages", headers=headers).status_code == 404
+    finally:
+        if memory_id is not None:
+            e2e_client.delete(f"/api/memory/{memory_id}", headers=user_headers).raise_for_status()
+        if conversation_id is not None:
+            await db_session.execute(delete(Conversation).where(Conversation.id == UUID(conversation_id)))
+            await db_session.commit()
+
+
+async def test_private_teams_memory_uses_verified_sender(
+    e2e_client, platform_admin, alice_user, bob_user, org1, db_session, interactive_memory, addressed_relay,
+):
+    """The same connector and author can save in a DM but never in a channel."""
+    headers = platform_admin.headers
+    threads = []
+    memory_ids = []
+
+    def submit(subject, user, external_id):
+        job = execute_workflow_sync(
+            e2e_client, headers, addressed_relay["intake_workflow_id"], org_id=org1["id"],
+            input_data={
+                "address": {
+                    "subject": subject, "tenant_id": "entra-tenant-b", "external_conversation_id": "4488",
+                    **({"root_message_id": "root-1"} if subject == "teams.channel" else {}),
+                },
+                "external_message_id": external_id,
+                "verified_sender_id": str(user.user_id),
+                "content": "[fixture:remember] Remember my personal briefing preference.",
+                "reply_workflow_id": addressed_relay["reply_workflow_id"],
+            },
+        )
+        assert job["status"] in {"Success", "Completed"}, job.get("error")
+        return job["result"]
+
+    try:
+        for subject in ("teams.channel", "teams.dm"):
+            receipt = submit(subject, alice_user, "42")
+            threads.append(UUID(receipt["thread_id"]))
+            _wait_for_delivery(
+                e2e_client, headers, addressed_relay["sources"]["agents.reply"],
+                lambda event: event["data"]["receipt_id"] == receipt["receipt_id"],
+            )
+            entries = e2e_client.get("/api/memory", headers=alice_user.headers).json()["entries"]
+            memory_ids.extend(item["id"] for item in entries if item["content"] == "My briefing starts with open appointments.")
+            assert len(memory_ids) == int(subject == "teams.dm")
+        run_path = f"/api/agent-runs/{receipt['run_id']}"
+        assert e2e_client.get(run_path, headers=headers).status_code == 404
+        assert e2e_client.get(run_path, headers=bob_user.headers).status_code == 404
+        assert submit("teams.dm", bob_user, "43")["status_code"] == 409
+    finally:
+        for memory_id in memory_ids:
+            e2e_client.delete(f"/api/memory/{memory_id}", headers=alice_user.headers).raise_for_status()
+        await db_session.execute(delete(Conversation).where(Conversation.id.in_(threads)))
+        await db_session.commit()
+
+
+async def test_private_sdk_thread_stays_private_after_opt_out(
+    e2e_client, alice_user, bob_user, org1, db_session, interactive_memory,
+):
+    headers = alice_user.headers
+    message = e2e_client.post("/api/threads/append", headers=headers, json={
+        "address": {"subject": "personal", "tenant_id": "fixture", "external_conversation_id": str(uuid4())},
+        "organization_id": org1["id"], "external_message_id": "1",
+        "content": "[fixture:remember] Remember my personal briefing preference.",
+    })
+    message.raise_for_status()
+    thread_id = message.json()["thread_id"]
+    try:
+        response = e2e_client.post("/api/agent-runs/enqueue", headers=headers, json={
+            "message_id": message.json()["message_id"],
+        })
+        response.raise_for_status()
+        run_id = response.json()["run_id"]
+
+        def completed():
+            run = e2e_client.get(f"/api/agent-runs/{run_id}", headers=headers)
+            run.raise_for_status()
+            return run.json()["status"] == "completed"
+
+        assert poll_until(completed, max_wait=30, interval=0.2)
+        entries = e2e_client.get("/api/memory", headers=headers).json()["entries"]
+        saved = next(entry for entry in entries if entry["content"] == "My briefing starts with open appointments.")
+        e2e_client.delete(f"/api/memory/{saved['id']}", headers=headers).raise_for_status()
+        e2e_client.put("/api/memory/settings", headers=headers, json={"enabled": False}).raise_for_status()
+        shared = e2e_client.post(
+            f"/api/threads/{thread_id}/share", headers=headers, json={"user_ids": [str(bob_user.user_id)]},
+        )
+        assert shared.status_code == 409, shared.text
+        assert e2e_client.get(f"/api/threads/{thread_id}", headers=bob_user.headers).status_code == 404
+    finally:
+        e2e_client.put("/api/memory/settings", headers=headers, json={"enabled": True}).raise_for_status()
+        await db_session.execute(delete(Conversation).where(Conversation.id == UUID(thread_id)))
+        await db_session.commit()
+
+
+async def test_agent_creates_knowledge_in_selected_destination(
+    e2e_client, platform_admin, db_session, interactive_memory,
+):
+    """Exercise the real agent tool bridge and organization-scoped document store."""
+    from src.models.orm.knowledge import KnowledgeStore
+
+    headers = platform_admin.headers
+    namespace = "fixture-ticketing-standards"
+    agent = e2e_client.post("/api/agents", headers=headers, json={
+        "name": f"Knowledge writer {uuid4().hex[:8]}",
+        "description": "Test a scoped ticketing knowledge destination",
+        "system_prompt": "Document verified fixes.",
+        "access_level": "authenticated",
+        "system_tools": ["create_knowledge"],
+        "knowledge_sources": ["fixture-company-standards"],
+        "knowledge_write_destinations": [namespace],
+        "allow_knowledge_namespace_creation": True,
+    })
+    agent.raise_for_status()
+    agent_id = agent.json()["id"]
+    conversation_id = None
+    try:
+        assert agent.json()["knowledge_write_destinations"] == [namespace]
+        conversation = e2e_client.post("/api/chat/conversations", headers=headers, json={
+            "channel": "chat", "agent_id": agent_id,
+        })
+        conversation.raise_for_status()
+        conversation_id = conversation.json()["id"]
+        response = e2e_client.post(
+            f"/api/chat/conversations/{conversation_id}/messages", headers=headers,
+            json={"message": "[fixture:knowledge] Document the verified fix."},
+        )
+        response.raise_for_status()
+        doc = await db_session.scalar(select(KnowledgeStore).where(KnowledgeStore.namespace == namespace))
+        assert doc is not None, response.text
+        assert doc.key == "disk-replacement"
+        assert doc.doc_metadata["source"] == "fixture-ticket-42"
+        assert doc.created_by == platform_admin.user_id
+    finally:
+        await db_session.execute(delete(KnowledgeStore).where(KnowledgeStore.namespace == namespace))
+        if conversation_id is not None:
+            await db_session.execute(delete(Conversation).where(Conversation.id == UUID(conversation_id)))
+        await db_session.commit()
+        e2e_client.delete(f"/api/agents/{agent_id}", headers=headers).raise_for_status()

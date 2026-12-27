@@ -45,3 +45,16 @@ def test_personal_owner_can_edit_description_without_changing_configuration(pers
     enforce_personal_agent_update(personal_agent, update)
 
     assert update.description == "Updated description"
+
+
+@pytest.mark.parametrize("changes", [
+    {"knowledge_write_destinations": ["standards"]},
+    {"knowledge_write_destinations": []},
+    {"allow_knowledge_namespace_creation": True},
+    {"allow_knowledge_namespace_creation": False},
+])
+def test_personal_owner_cannot_change_knowledge_write_policy(personal_agent, changes):
+    with pytest.raises(HTTPException) as denied:
+        enforce_personal_agent_update(personal_agent, AgentUpdate.model_validate(changes))
+    assert denied.value.status_code == 403
+    assert next(iter(changes)) in denied.value.detail

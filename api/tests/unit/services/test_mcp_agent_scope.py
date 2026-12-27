@@ -164,7 +164,9 @@ class TestGetToolsForAgent:
         agent = MagicMock()
         agent.id = uuid4()
         agent.access_level = AgentAccessLevel.AUTHENTICATED
-        agent.system_tools = ["bifrost_workflow_execute", "bifrost_workflow_list"]
+        agent.system_tools = ["bifrost_workflow_execute", "bifrost_workflow_list", "create_knowledge"]
+        agent.knowledge_write_destinations = ["tickets"]
+        agent.allow_knowledge_namespace_creation = True
         agent.tools = []
         agent.knowledge_sources = ["docs", "wiki"]
         agent.is_active = True
@@ -185,8 +187,10 @@ class TestGetToolsForAgent:
 
         assert result is not None
         assert result.accessible_namespaces == ["docs", "wiki"]
+        assert result.knowledge_write_destinations == ["tickets"]
+        assert result.allow_knowledge_namespace_creation is True
         assert {tool.id for tool in result.tools} == {
-            "bifrost_workflow_execute", "bifrost_workflow_list", "search_knowledge"
+            "bifrost_workflow_execute", "bifrost_workflow_list", "search_knowledge", "create_knowledge"
         }
         can_read.assert_awaited_once_with(session, caller, agent)
 

@@ -380,7 +380,8 @@ class ManifestAgent(EntityCodec, BaseModel):
 
     Import is INDEXER-ONLY (to_orm_values returns only indexer_content):
     - indexer_content: id, name (always), + description/system_prompt/channels/
-      tool_ids/delegated_agent_ids/knowledge_sources/system_tools/mcp_connection_ids/
+      tool_ids/delegated_agent_ids/knowledge_sources/knowledge_write_destinations/
+      allow_knowledge_namespace_creation/system_tools/mcp_connection_ids/
       llm_profile/llm_max_tokens (non-empty lists only, drop-none scalars) — fed to AgentIndexer.
     The importers resolve id/name/system_prompt on the metadata row and re-stamp
     access_level/max_iterations/max_token_budget (+ the max_run_timeout transport
@@ -415,6 +416,8 @@ class ManifestAgent(EntityCodec, BaseModel):
     tool_ids: list[str] = Field(default_factory=list, description="Workflow UUIDs exposed as tools", **classify(FieldClass.REFERENCE, import_owner="indexer"))
     delegated_agent_ids: list[str] = Field(default_factory=list, description="Agent UUIDs this agent can delegate to", **classify(FieldClass.REFERENCE, import_owner="indexer"))
     knowledge_sources: list[str] = Field(default_factory=list, description="Knowledge namespaces searchable via RAG", **classify(FieldClass.CONTENT, import_owner="indexer", install_view="keep_empty_list"))
+    knowledge_write_destinations: list[str] = Field(default_factory=list, description="Knowledge namespaces the agent may write", **classify(FieldClass.CONTENT, import_owner="indexer", install_view="keep_empty_list"))
+    allow_knowledge_namespace_creation: bool = Field(default=False, description="Allow creation of an approved write namespace", **classify(FieldClass.CONTENT, import_owner="indexer"))
     system_tools: list[str] = Field(default_factory=list, description="System tool names enabled (e.g. 'execute_workflow')", **classify(FieldClass.CONTENT, import_owner="indexer", install_view="keep_empty_list"))
     mcp_connection_ids: list[str] = Field(
         default_factory=list,
@@ -471,6 +474,8 @@ class ManifestAgent(EntityCodec, BaseModel):
             tool_ids=[str(t) for t in (tool_ids or [])],
             delegated_agent_ids=[str(d) for d in (delegated_agent_ids or [])],
             knowledge_sources=list(agent.knowledge_sources) if agent.knowledge_sources else [],
+            knowledge_write_destinations=list(agent.knowledge_write_destinations) if agent.knowledge_write_destinations else [],
+            allow_knowledge_namespace_creation=agent.allow_knowledge_namespace_creation,
             system_tools=list(agent.system_tools) if agent.system_tools else [],
             mcp_connection_ids=[str(m) for m in (mcp_connection_ids or [])],
             llm_profile=llm_profile,
@@ -506,6 +511,11 @@ class ManifestAgent(EntityCodec, BaseModel):
             indexer["delegated_agent_ids"] = list(self.delegated_agent_ids)
         if self.knowledge_sources:
             indexer["knowledge_sources"] = list(self.knowledge_sources)
+        if self.knowledge_write_destinations:
+            indexer["knowledge_write_destinations"] = list(self.knowledge_write_destinations)
+        indexer["allow_knowledge_namespace_creation"] = (
+            self.allow_knowledge_namespace_creation
+        )
         if self.system_tools:
             indexer["system_tools"] = list(self.system_tools)
         if self.mcp_connection_ids:

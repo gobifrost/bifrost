@@ -194,6 +194,12 @@ Options:
   --role-ids TEXT                 role_ids (repeat for multiple; comma-split
                                   also accepted).
   --knowledge-sources TEXT        knowledge_sources (repeat for multiple).
+  --knowledge-write-destinations TEXT
+                                  knowledge_write_destinations (repeat for
+                                  multiple).
+  --allow-knowledge-namespace-creation / --no-allow-knowledge-namespace-creation
+                                  allow_knowledge_namespace_creation (tri-
+                                  state; omit to leave unchanged).
   --system-tools TEXT             system_tools (repeat for multiple).
   --mcp-connection-ids TEXT       mcp_connection_ids (repeat for multiple;
                                   comma-split also accepted).
@@ -281,6 +287,12 @@ Options:
   --role-ids TEXT                 role_ids (repeat for multiple; comma-split
                                   also accepted).
   --knowledge-sources TEXT        knowledge_sources (repeat for multiple).
+  --knowledge-write-destinations TEXT
+                                  knowledge_write_destinations (repeat for
+                                  multiple).
+  --allow-knowledge-namespace-creation / --no-allow-knowledge-namespace-creation
+                                  allow_knowledge_namespace_creation (tri-
+                                  state; omit to leave unchanged).
   --system-tools TEXT             system_tools (repeat for multiple).
   --mcp-connection-ids TEXT       mcp_connection_ids (repeat for multiple;
                                   comma-split also accepted).

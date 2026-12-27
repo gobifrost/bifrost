@@ -1840,6 +1840,12 @@ class AutonomousAgentExecutor:
                 context = context_from_principal(self._caller.principal)
                 context.session = db
                 context.accessible_namespaces = list(agent.knowledge_sources or [])
+                context.knowledge_write_destinations = list(
+                    agent.knowledge_write_destinations or []
+                )
+                context.allow_knowledge_namespace_creation = (
+                    agent.allow_knowledge_namespace_creation
+                )
 
                 result = await func(context, **tool_call.arguments)
                 await db.commit()

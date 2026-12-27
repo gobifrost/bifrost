@@ -69,6 +69,14 @@ class Agent(Base):
     knowledge_sources: Mapped[list[str]] = mapped_column(
         ARRAY(String), nullable=False, default=list, server_default='{}'
     )
+    # Namespaces an agent may write with create_knowledge. Read sources never
+    # imply write authority; creation of a new namespace has its own opt-in.
+    knowledge_write_destinations: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, default=list, server_default='{}'
+    )
+    allow_knowledge_namespace_creation: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     # System tools enabled for this agent (e.g., ["execute_workflow", "search_knowledge"])
     system_tools: Mapped[list[str]] = mapped_column(
         ARRAY(String), nullable=False, default=list, server_default='{}'

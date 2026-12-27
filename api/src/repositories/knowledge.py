@@ -12,6 +12,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 
 from shared.knowledge_images import document_images, prepare_document_images, referenced_images
 from shared.models import KnowledgeImageInputs
@@ -303,6 +304,58 @@ class KnowledgeRepository(OrgScopedRepository[KnowledgeStore]):
         self.session.add_all(rows)
         await self.session.flush()
         return [str(row.id) for row in rows]
+
+    async def store_new_chunked(
+        self,
+        *,
+        content: str,
+        namespace: str,
+        key: str,
+        metadata: dict[str, Any] | None,
+        org_id: UUID | None,
+        created_by: UUID | None,
+        embedder: BaseEmbeddingClient,
+    ) -> list[str] | None:
+        """Create a new keyed document without replacing an existing one.
+
+        The general store path intentionally upserts keyed source documents.
+        Agent-authored knowledge is append-only instead: a conflicting key
+        returns ``None`` and leaves the existing document untouched.
+        """
+        chunks, embeddings = await self.embed_chunks(content, embedder)
+        rows = self._build_chunk_rows(
+            chunks,
+            embeddings,
+            namespace=namespace,
+            key=key,
+            metadata=metadata,
+            organization_id=org_id,
+            created_by=created_by,
+        )
+        try:
+            async with self.session.begin_nested():
+                self.session.add_all(rows)
+                await self.session.flush()
+        except IntegrityError as exc:
+            constraint = getattr(exc.orig, "constraint_name", None) or getattr(
+                getattr(exc.orig, "__cause__", None), "constraint_name", None
+            )
+            if constraint == "uq_knowledge_ns_org_key_chunk":
+                return None
+            raise
+        return [str(row.id) for row in rows]
+
+    async def namespace_exists(
+        self, namespace: str, org_id: UUID | None
+    ) -> bool:
+        """Whether this exact storage scope already has the namespace."""
+        stmt = select(KnowledgeStore.id).where(
+            KnowledgeStore.namespace == namespace,
+            KnowledgeStore.organization_id == org_id
+            if org_id is not None
+            else KnowledgeStore.organization_id.is_(None),
+        ).limit(1)
+        return (await self.session.execute(stmt)).scalar_one_or_none() is not None
 
     async def replace_chunked(
         self,

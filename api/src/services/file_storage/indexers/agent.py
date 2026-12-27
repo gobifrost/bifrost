@@ -109,6 +109,12 @@ class AgentIndexer:
         knowledge_sources = agent_data.get("knowledge_sources", [])
         if not isinstance(knowledge_sources, list):
             knowledge_sources = []
+        knowledge_write_destinations = agent_data.get("knowledge_write_destinations", [])
+        if not isinstance(knowledge_write_destinations, list):
+            knowledge_write_destinations = []
+        allow_knowledge_namespace_creation = bool(
+            agent_data.get("allow_knowledge_namespace_creation", False)
+        )
 
         llm_profile_id: UUID | None = None
         llm_profile = agent_data.get("llm_profile")
@@ -136,6 +142,8 @@ class AgentIndexer:
             system_prompt=system_prompt,
             channels=channels,
             knowledge_sources=knowledge_sources,
+            knowledge_write_destinations=knowledge_write_destinations,
+            allow_knowledge_namespace_creation=allow_knowledge_namespace_creation,
             is_active=agent_data.get("is_active", True),
             llm_profile_id=llm_profile_id,
             llm_max_tokens=agent_data.get("llm_max_tokens"),
@@ -164,6 +172,8 @@ class AgentIndexer:
                 "system_prompt": system_prompt,
                 "channels": channels,
                 "knowledge_sources": knowledge_sources,
+                "knowledge_write_destinations": knowledge_write_destinations,
+                "allow_knowledge_namespace_creation": allow_knowledge_namespace_creation,
                 "is_active": agent_data.get("is_active", True),
                 "llm_profile_id": llm_profile_id,
                 "llm_max_tokens": agent_data.get("llm_max_tokens"),

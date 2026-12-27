@@ -1,0 +1,13 @@
+{
+  "key": "pr:1612",
+  "classification": "other",
+  "entry_ids": [],
+  "summary": "Your existing personal memory now works in private agent conversations in Bifrost Chat and Teams. You can also let agents save knowledge to selected knowledge bases.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1612",
+      "Jack approved this exact wording in the implementation thread."
+    ]
+  }
+}

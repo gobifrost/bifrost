@@ -14616,6 +14616,17 @@ export interface components {
              */
             knowledge_sources?: string[];
             /**
+             * Knowledge Write Destinations
+             * @description List of knowledge namespaces this agent may write
+             */
+            knowledge_write_destinations?: string[];
+            /**
+             * Allow Knowledge Namespace Creation
+             * @description Whether this agent may create an approved write destination when it does not exist
+             * @default false
+             */
+            allow_knowledge_namespace_creation: boolean;
+            /**
              * System Tools
              * @description List of system tool names enabled for this agent
              */
@@ -14711,6 +14722,13 @@ export interface components {
             role_ids?: string[];
             /** Knowledge Sources */
             knowledge_sources?: string[];
+            /** Knowledge Write Destinations */
+            knowledge_write_destinations?: string[];
+            /**
+             * Allow Knowledge Namespace Creation
+             * @default false
+             */
+            allow_knowledge_namespace_creation: boolean;
             /** System Tools */
             system_tools?: string[];
             /**
@@ -15273,6 +15291,16 @@ export interface components {
              * @description List of knowledge namespaces this agent can search
              */
             knowledge_sources?: string[] | null;
+            /**
+             * Knowledge Write Destinations
+             * @description List of knowledge namespaces this agent may write
+             */
+            knowledge_write_destinations?: string[] | null;
+            /**
+             * Allow Knowledge Namespace Creation
+             * @description Whether this agent may create an approved write destination when it does not exist
+             */
+            allow_knowledge_namespace_creation?: boolean | null;
             /**
              * System Tools
              * @description List of system tool names enabled for this agent

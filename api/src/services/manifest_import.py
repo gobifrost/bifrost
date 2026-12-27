@@ -433,6 +433,8 @@ def _agent_has_inline_content(magent) -> bool:
             "tool_ids",
             "delegated_agent_ids",
             "knowledge_sources",
+            "knowledge_write_destinations",
+            "allow_knowledge_namespace_creation",
             "system_tools",
             "mcp_connection_ids",
             "llm_profile",

@@ -1145,6 +1145,9 @@ class MCPAgentGatewayService:
             caller = await self._caller(db)
         context = context_from_principal(caller.principal)
         context.accessible_namespaces = list(agent.knowledge_sources or [])
+        if tool.definition.name == "create_knowledge":
+            context.knowledge_write_destinations = list(agent.knowledge_write_destinations or [])
+            context.allow_knowledge_namespace_creation = agent.allow_knowledge_namespace_creation
         result = await func(context, **arguments)
         structured = getattr(result, "structured_content", None)
         if isinstance(structured, dict) and structured.get("error"):

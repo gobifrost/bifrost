@@ -35,6 +35,8 @@ class AgentScopedToolResult:
 
     tools: list[ToolInfo]
     accessible_namespaces: list[str]
+    knowledge_write_destinations: list[str]
+    allow_knowledge_namespace_creation: bool
 
 
 class MCPToolAccessService:
@@ -106,8 +108,12 @@ class MCPToolAccessService:
             )
         )
         config = await MCPConfigService(self.session).get_config()
+        filtered = self._apply_config_filters(tools, config)
+        writer = any(tool.id == "create_knowledge" for tool in filtered)
         return AgentScopedToolResult(
-            tools=self._apply_config_filters(tools, config),
+            tools=filtered,
+            knowledge_write_destinations=list(agent.knowledge_write_destinations or []) if writer else [],
+            allow_knowledge_namespace_creation=writer and agent.allow_knowledge_namespace_creation,
             accessible_namespaces=list(agent.knowledge_sources or []),
         )
 
@@ -170,6 +176,8 @@ class MCPToolAccessService:
     def _effective_system_tool_ids(agent: Agent) -> list[str]:
         """Match the native executor's automatic knowledge-search tool."""
         ids = list(agent.system_tools or [])
+        if "create_knowledge" in ids and not agent.knowledge_write_destinations:
+            ids.remove("create_knowledge")
         if agent.knowledge_sources and "search_knowledge" not in ids:
             ids.append("search_knowledge")
         return ids

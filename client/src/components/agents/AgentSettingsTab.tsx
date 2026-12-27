@@ -114,6 +114,8 @@ const formSchema = z.object({
 	delegated_agent_ids: z.array(z.string()),
 	role_ids: z.array(z.string()),
 	knowledge_sources: z.array(z.string()),
+	knowledge_write_destinations: z.array(z.string().trim().min(1).max(255)),
+	allow_knowledge_namespace_creation: z.boolean(),
 	mcp_connection_ids: z.array(z.string()),
 	llm_profile_id: z.string().nullable(),
 	llm_max_tokens: z.number().min(1).max(200_000).nullable(),
@@ -263,6 +265,10 @@ export function AgentSettingsTab({
 				delegated_agent_ids: a.delegated_agent_ids ?? [],
 				role_ids: a.role_ids ?? [],
 				knowledge_sources: a.knowledge_sources ?? [],
+				knowledge_write_destinations:
+					a.knowledge_write_destinations ?? [],
+				allow_knowledge_namespace_creation:
+					a.allow_knowledge_namespace_creation ?? false,
 				mcp_connection_ids: a.mcp_connection_ids ?? [],
 				llm_profile_id: a.llm_profile_id ?? null,
 				llm_max_tokens: a.llm_max_tokens ?? null,
@@ -283,6 +289,8 @@ export function AgentSettingsTab({
 			delegated_agent_ids: [],
 			role_ids: [],
 			knowledge_sources: [],
+			knowledge_write_destinations: [],
+			allow_knowledge_namespace_creation: false,
 			mcp_connection_ids: [],
 			llm_profile_id: null,
 			llm_max_tokens: null,
@@ -343,6 +351,15 @@ export function AgentSettingsTab({
 	const systemTools = useWatch({
 		control: form.control,
 		name: "system_tools",
+	});
+	const writeDestinations = useWatch({
+		control: form.control,
+		name: "knowledge_write_destinations",
+	});
+	const [newDestination, setNewDestination] = useState("");
+	const canCreateNamespace = useWatch({
+		control: form.control,
+		name: "allow_knowledge_namespace_creation",
 	});
 	const toolIds = useWatch({ control: form.control, name: "tool_ids" });
 	const modelProfileId = useWatch({
@@ -491,6 +508,13 @@ export function AgentSettingsTab({
 								? []
 								: values.role_ids,
 						knowledge_sources: values.knowledge_sources,
+						knowledge_write_destinations:
+							values.system_tools.includes("create_knowledge")
+								? values.knowledge_write_destinations
+								: [],
+						allow_knowledge_namespace_creation:
+							values.system_tools.includes("create_knowledge") &&
+							values.allow_knowledge_namespace_creation,
 						mcp_connection_ids: values.mcp_connection_ids,
 						llm_max_tokens: values.llm_max_tokens,
 						max_iterations: values.max_iterations,
@@ -1511,7 +1535,17 @@ export function AgentSettingsTab({
 														label: ns.namespace,
 														description: `${ns.scopes.total} documents`,
 													})),
-													...(field.value ?? [])
+													...Array.from(
+														new Set([
+															...field.value,
+															...(canCreateNamespace &&
+															systemTools.includes(
+																"create_knowledge",
+															)
+																? writeDestinations
+																: []),
+														]),
+													)
 														.filter(
 															(value) =>
 																!(
@@ -1527,7 +1561,11 @@ export function AgentSettingsTab({
 															value,
 															label: value,
 															description:
-																"Saved namespace",
+																field.value.includes(
+																	value,
+																)
+																	? "Saved namespace"
+																	: "New write destination",
 														})),
 												]}
 												value={field.value ?? []}
@@ -1564,6 +1602,146 @@ export function AgentSettingsTab({
 								)}
 							/>
 						) : null}
+						{canManageConfiguration &&
+							systemTools.includes("create_knowledge") && (
+								<>
+									<FormField
+										control={form.control}
+										name="knowledge_write_destinations"
+										render={({ field }) => {
+											const options = Array.from(
+												new Set([
+													...(
+														knowledgeNamespaces ??
+														[]
+													).map((ns) => ns.namespace),
+													...field.value,
+												]),
+											);
+											const name = newDestination.trim();
+											const add = () => {
+												if (
+													!name ||
+													field.value.includes(name)
+												)
+													return;
+												field.onChange([
+													...field.value,
+													name,
+												]);
+												setNewDestination("");
+											};
+											return (
+												<FormItem>
+													<FormLabel>
+														Knowledge write
+														destinations
+													</FormLabel>
+													<FormControl>
+														<MultiCombobox
+															options={options.map(
+																(value) => ({
+																	value,
+																	label: value,
+																}),
+															)}
+															value={field.value}
+															onValueChange={
+																field.onChange
+															}
+															placeholder="Select destinations…"
+															searchPlaceholder="Search destinations…"
+															isLoading={
+																knowledgeLoading
+															}
+														/>
+													</FormControl>
+													<FormDescription>
+														The agent can add
+														documents only to these
+														namespaces. Select a
+														namespace under
+														Knowledge sources if the
+														agent should also search
+														it.
+													</FormDescription>
+													{canCreateNamespace && (
+														<div className="flex gap-2">
+															<Input
+																aria-label="New namespace name"
+																placeholder="New namespace name"
+																maxLength={255}
+																value={
+																	newDestination
+																}
+																onChange={(e) =>
+																	setNewDestination(
+																		e.target
+																			.value,
+																	)
+																}
+																onKeyDown={(
+																	e,
+																) => {
+																	if (
+																		e.key ===
+																		"Enter"
+																	) {
+																		e.preventDefault();
+																		add();
+																	}
+																}}
+															/>
+															<Button
+																type="button"
+																variant="outline"
+																disabled={
+																	!name ||
+																	field.value.includes(
+																		name,
+																	)
+																}
+																onClick={add}
+															>
+																Add destination
+															</Button>
+														</div>
+													)}
+													<FormMessage />
+												</FormItem>
+											);
+										}}
+									/>
+									<FormField
+										control={form.control}
+										name="allow_knowledge_namespace_creation"
+										render={({ field }) => (
+											<FormItem>
+												<div className="flex items-center gap-3">
+													<FormControl>
+														<Switch
+															checked={
+																field.value
+															}
+															onCheckedChange={
+																field.onChange
+															}
+														/>
+													</FormControl>
+													<FormLabel>
+														Allow new namespaces
+													</FormLabel>
+												</div>
+												<FormDescription>
+													The first document creates
+													the named destination in the
+													active organization.
+												</FormDescription>
+											</FormItem>
+										)}
+									/>
+								</>
+							)}
 					</FormSection>
 
 					{/* Model + Budgets */}
