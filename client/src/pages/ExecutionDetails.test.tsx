@@ -74,7 +74,6 @@ vi.mock("@/stores/editorStore", () => ({
 			openFileInTab: vi.fn(),
 			openEditor: vi.fn(),
 			setSidebarPanel: vi.fn(),
-			minimizeEditor: vi.fn(),
 		}),
 }));
 
@@ -113,9 +112,6 @@ vi.mock("@/components/execution", async () => ({
 	ExecutionRerunDialog: (
 		await import("@/components/execution/ExecutionDialogs")
 	).ExecutionRerunDialog,
-	ExecutionMetadataBar: ({ workflowName }: { workflowName: string }) => (
-		<div>{workflowName}</div>
-	),
 	ExecutionActivityTrace: () => <div>Live stream idle</div>,
 	RunStatusBadge: ({ status }: { status: string }) => <span>{status}</span>,
 	PrettyInputDisplay: () => <div>Input</div>,

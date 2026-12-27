@@ -1,10 +1,5 @@
-// Execution display components
 export { ExecutionLogsPanel } from "./ExecutionLogsPanel";
-export type {
-	ExecutionStatus,
-	ExecutionLogPublic,
-	LogEntry,
-} from "./ExecutionLogsPanel";
+export type { LogEntry } from "./ExecutionLogsPanel";
 
 export { ExecutionResultPanel } from "./ExecutionResultPanel";
 
@@ -17,8 +12,5 @@ export {
 	ExecutionRerunDialog,
 } from "./ExecutionDialogs";
 
-// Existing components
 export { PrettyInputDisplay } from "./PrettyInputDisplay";
-export { SafeHTMLRenderer } from "./SafeHTMLRenderer";
-export { ExecutionMetadataBar } from "./ExecutionMetadataBar";
 export { ExecutionActivityTrace } from "./ExecutionActivityTrace";

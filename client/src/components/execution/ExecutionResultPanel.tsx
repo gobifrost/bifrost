@@ -1,7 +1,5 @@
 import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
-import { cn } from "@/lib/utils";
 import { TextExecutionResult } from "./TextExecutionResult";
-import { Skeleton } from "@/components/ui/skeleton";
 import { PrettyInputDisplay } from "./PrettyInputDisplay";
 import { SafeHTMLRenderer } from "./SafeHTMLRenderer";
 
@@ -12,18 +10,12 @@ interface ExecutionResultPanelProps {
 	resultType?: string | null;
 	/** Workflow name for HTML title */
 	workflowName?: string;
-	/** Whether the result is still loading */
-	isLoading?: boolean;
-	/** Optional className for the section */
-	className?: string;
 }
 
 export function ExecutionResultPanel({
 	result,
 	resultType,
 	workflowName,
-	isLoading = false,
-	className,
 }: ExecutionResultPanelProps) {
 	const reduceMotion = useReducedMotion();
 	const fadeTransition = reduceMotion ? { duration: 0 } : { duration: 0.2 };
@@ -93,22 +85,7 @@ export function ExecutionResultPanel({
 
 	const body = (
 		<AnimatePresence mode="wait">
-			{isLoading ? (
-				<motion.div
-					key="loading"
-					role="status"
-					aria-label="Loading execution result"
-					initial={reduceMotion ? false : { opacity: 0 }}
-					animate={{ opacity: 1 }}
-					exit={{ opacity: 0 }}
-					transition={fadeTransition}
-					className="space-y-3"
-				>
-					<Skeleton className="h-4 w-full" />
-					<Skeleton className="h-4 w-3/4" />
-					<Skeleton className="h-4 w-5/6" />
-				</motion.div>
-			) : result === null || result === undefined ? (
+			{result === null || result === undefined ? (
 				<motion.div
 					key="empty"
 					initial={reduceMotion ? false : { opacity: 0 }}
@@ -133,5 +110,5 @@ export function ExecutionResultPanel({
 		</AnimatePresence>
 	);
 
-	return <section className={cn("min-w-0", className)}>{body}</section>;
+	return <section className="min-w-0">{body}</section>;
 }

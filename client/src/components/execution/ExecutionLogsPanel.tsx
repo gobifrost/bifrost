@@ -16,10 +16,8 @@ import {
 	Search,
 	X,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
 import { endOfDay, startOfDay } from "date-fns";
@@ -36,10 +34,9 @@ import { toast } from "sonner";
 import type { components } from "@/lib/v1";
 import type { StreamingLog } from "@/stores/executionStreamStore";
 
-// Re-export from generated types
-export type ExecutionStatus =
+type ExecutionStatus =
 	components["schemas"]["ExecutionStatus"] | "Cancelling" | "Cancelled";
-export type ExecutionLogPublic = components["schemas"]["ExecutionLogPublic"];
+type ExecutionLogPublic = components["schemas"]["ExecutionLogPublic"];
 
 // Union type that handles both API logs and streaming logs
 export type LogEntry = ExecutionLogPublic | StreamingLog;
@@ -51,16 +48,8 @@ interface ExecutionLogsPanelProps {
 	status?: ExecutionStatus;
 	/** Whether the WebSocket connection is active */
 	isConnected?: boolean;
-	/** Whether logs are still loading from API */
-	isLoading?: boolean;
 	/** Whether the user is a platform admin (shows DEBUG logs) */
 	canReadDiagnostics?: boolean;
-	/** Optional className for the panel */
-	className?: string;
-	/** Maximum height for the logs container */
-	maxHeight?: string;
-	/** Larger, page-primary rendering with full controls. */
-	variant?: "default" | "primary";
 	/**
 	 * Optional date-range window (day granularity). Rendered as a native
 	 * picker beside the level filter when `showDateFilter` is set; applied
@@ -131,11 +120,7 @@ export function ExecutionLogsPanel({
 	logs = [],
 	status,
 	isConnected,
-	isLoading = false,
 	canReadDiagnostics = false,
-	className,
-	maxHeight = "600px",
-	variant = "default",
 	dateRange,
 	onDateRangeChange,
 	showDateFilter = false,
@@ -345,7 +330,7 @@ export function ExecutionLogsPanel({
 			role="region"
 			tabIndex={0}
 			style={{
-				maxHeight: `var(--execution-log-max-height, ${maxHeight})`,
+				maxHeight: "var(--execution-log-max-height, min(60vh, 42rem))",
 			}}
 		>
 			{renderItems.map(renderItem)}
@@ -369,23 +354,13 @@ export function ExecutionLogsPanel({
 	// Inspector panel: one step-1 surface framed by a hairline ring, with a
 	// step-2 header band — same idiom in the drawer and the details page.
 	const logsContent =
-		logs.length === 0 && !isLoading ? (
+		logs.length === 0 ? (
 			<div className="text-center text-sm text-muted-foreground py-8">
 				{isRunning
 					? "Waiting for logs..."
 					: isComplete
 						? "No logs captured"
 						: "No execution in progress"}
-			</div>
-		) : isLoading && logs.length === 0 ? (
-			<div
-				role="status"
-				aria-label="Loading execution logs"
-				className="space-y-2 p-4"
-			>
-				<Skeleton className="h-3 w-full" />
-				<Skeleton className="h-3 w-5/6" />
-				<Skeleton className="h-3 w-4/5" />
 			</div>
 		) : visibleLogs.length === 0 ? (
 			<div className="space-y-3 px-4 py-8 text-center text-sm text-muted-foreground">
@@ -407,14 +382,7 @@ export function ExecutionLogsPanel({
 		);
 
 	return (
-		<div
-			className={cn(
-				"@container relative min-w-0 overflow-hidden rounded-[var(--bf-radius-surface)] border border-border bg-muted/50",
-				variant === "primary" &&
-					"bg-background xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:[--execution-log-max-height:none]",
-				className,
-			)}
-		>
+		<div className="@container relative min-w-0 overflow-hidden rounded-[var(--bf-radius-surface)] border border-border bg-background xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:[--execution-log-max-height:none]">
 			{/* Header band (step-2) */}
 			<div className="shrink-0 space-y-3 border-b border-border/50 bg-muted px-3 py-3">
 				<div className="flex items-center justify-between gap-3">

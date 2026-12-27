@@ -25,8 +25,7 @@ import { useAuthorization } from "@/services/authorization";
 import { GLOBAL_TARGET, orgTarget } from "@/lib/authorization";
 import { executeWorkflowWithContext } from "@/hooks/useWorkflows";
 import { useWorkflowsMetadata } from "@/hooks/useWorkflows";
-import { useEditorStore } from "@/stores/editorStore";
-import { fileService } from "@/services/fileService";
+import { useOpenWorkflowSource } from "@/components/workflows/useOpenWorkflowSource";
 import { toast } from "sonner";
 import { useExecutionStream } from "@/hooks/useExecutionStream";
 import { useExecutionStreamStore } from "@/stores/executionStreamStore";
@@ -61,16 +60,8 @@ import {
 type ExecutionStatus =
 	components["schemas"]["ExecutionStatus"] | "Cancelling" | "Cancelled";
 type WorkflowExecution = components["schemas"]["WorkflowExecution"];
-type WorkflowMetadata = components["schemas"]["WorkflowMetadata"];
-type FileMetadata = components["schemas"]["FileMetadata"];
 type WorkflowExecutionResponse =
 	components["schemas"]["WorkflowExecutionResponse"];
-
-// Type for metadata response from useWorkflowsMetadata hook
-interface WorkflowsMetadataResponse {
-	workflows: WorkflowMetadata[];
-	dataProviders: unknown[];
-}
 
 // Stable empty array so the merged-logs memo doesn't recompute every
 // render while no stream is attached.
@@ -252,11 +243,7 @@ export function ExecutionDetails({
 		setSelectedContentState({ executionId, tab });
 	};
 
-	// Editor store actions
-	const openFileInTab = useEditorStore((state) => state.openFileInTab);
-	const openEditor = useEditorStore((state) => state.openEditor);
-	const setSidebarPanel = useEditorStore((state) => state.setSidebarPanel);
-	const minimizeEditor = useEditorStore((state) => state.minimizeEditor);
+	const openWorkflowSource = useOpenWorkflowSource();
 
 	// Wrap onComplete in useCallback to prevent infinite loop
 	const handleStreamComplete = useCallback(() => {
@@ -308,10 +295,9 @@ export function ExecutionDetails({
 
 	// Source navigation needs metadata; rerunning uses the persisted workflow ID
 	// from the execution so it requires no repository-discovery permission.
-	const { data: metadataData } = useWorkflowsMetadata({
+	const { data: metadata } = useWorkflowsMetadata({
 		enabled: canOpenSource,
 	});
-	const metadata = metadataData as WorkflowsMetadataResponse | undefined;
 
 	// Execution status and completion check
 	const executionStatus = execution?.status as ExecutionStatus | undefined;
@@ -343,17 +329,7 @@ export function ExecutionDetails({
 		</Badge>
 	) : null;
 
-	// Data now comes from single API call - create adapter variables for compatibility
-	const resultData = execution
-		? { result: execution.result, result_type: execution.result_type }
-		: undefined;
 	const logsData = execution?.logs as ExecutionLogEntry[] | undefined;
-	const variablesData = execution?.variables as
-		Record<string, unknown> | undefined;
-
-	// Loading states - all data comes at once now
-	const isLoadingResult = isLoading;
-	const isLoadingLogs = isLoading;
 
 	// Drive `signalrEnabled` directly from current props/state during render.
 	// Three rules, in order:
@@ -409,13 +385,8 @@ export function ExecutionDetails({
 				`Cancellation requested for ${execution.workflow_name}`,
 			);
 			setShowCancelDialog(false);
-			// Refetch to show updated status - use openapi-react-query's query key format
 			queryClient.invalidateQueries({
-				queryKey: [
-					"get",
-					"/api/executions/{execution_id}",
-					{ params: { path: { execution_id: executionId } } },
-				],
+				queryKey: executionQueryKey,
 			});
 		} catch {
 			setCancelError("Couldn't request cancellation. Try again.");
@@ -486,81 +457,23 @@ export function ExecutionDetails({
 	const handleOpenInEditor = async () => {
 		if (!execution) return;
 
-		// Find the workflow's relative file path from metadata
-		const workflow = metadata?.workflows?.find(
-			(w: WorkflowMetadata) => w.name === execution.workflow_name,
+		const workflow = metadata.workflows.find(
+			(w) => w.name === execution.workflow_name,
 		);
-		const relativeFilePath = workflow?.relative_file_path;
-
-		if (!relativeFilePath) {
-			toast.error("Cannot open in editor: source file not found");
-			return;
-		}
-
 		setIsOpeningInEditor(true);
-		try {
-			// Read the file using the relative path directly
-			const fileResponse = await fileService.readFile(relativeFilePath);
-
-			// Get file name from path
-			const fileName =
-				relativeFilePath.split("/").pop() || relativeFilePath;
-			const extension = fileName.includes(".")
-				? fileName.split(".").pop()!
-				: null;
-
-			// Create a minimal FileMetadata object for the tab
-			const fileMetadata: FileMetadata = {
-				name: fileName,
-				path: relativeFilePath,
-				type: "file",
-				size: 0,
-				extension,
-				modified: new Date().toISOString(),
-				entity_type: null,
-				entity_id: null,
-			};
-
-			// Minimize the current details page
-			minimizeEditor();
-
-			// Open editor
-			openEditor();
-
-			// Open file in a new tab
-			openFileInTab(
-				fileMetadata,
-				fileResponse.content,
-				fileResponse.encoding as "utf-8" | "base64",
-				fileResponse.etag,
-			);
-
-			// Switch to run panel to show the terminal
-			setSidebarPanel("run");
-
-			toast.success("Opened in editor");
-		} catch (error) {
-			console.error("Failed to open in editor:", error);
-			toast.error("Failed to open file in editor");
-		} finally {
-			setIsOpeningInEditor(false);
-		}
+		await openWorkflowSource(workflow?.relative_file_path);
+		setIsOpeningInEditor(false);
 	};
 
 	// Merged logs for the logs panel — memoized so ExecutionLogsPanel's
 	// traceback-coalescing memo keeps a stable input (rebuilding this array
 	// every render made coalescing O(n²) while streaming).
 	const mergedLogs = useMemo(() => {
-		const existingLogs = (logsData as ExecutionLogEntry[]) || [];
-		if (
-			executionStatus === "Running" ||
-			executionStatus === "Pending" ||
-			executionStatus === "Cancelling"
-		) {
-			return mergeLogsWithDedup(existingLogs, streamingLogs);
-		}
-		return existingLogs;
-	}, [logsData, streamingLogs, executionStatus]);
+		const existingLogs = logsData ?? [];
+		return isActive
+			? mergeLogsWithDedup(existingLogs, streamingLogs)
+			: existingLogs;
+	}, [logsData, streamingLogs, isActive]);
 
 	// Skeleton mirroring the drawer layout: identity header, a content
 	// block, and log lines — holds the layout instead of collapsing to a
@@ -664,10 +577,9 @@ export function ExecutionDetails({
 		isComplete &&
 		(execution.result != null || executionStatus === "Success") ? (
 			<ExecutionResultPanel
-				result={resultData?.result}
-				resultType={resultData?.result_type}
+				result={execution.result}
+				resultType={execution.result_type}
 				workflowName={execution.workflow_name}
-				isLoading={isLoadingResult}
 			/>
 		) : isComplete ? (
 			<p className="py-4 text-sm text-muted-foreground">
@@ -703,75 +615,66 @@ export function ExecutionDetails({
 			logs={mergedLogs as LogEntry[]}
 			status={executionStatus}
 			isConnected={isConnected}
-			isLoading={isLoadingLogs}
 			canReadDiagnostics={canReadDiagnostics}
-			maxHeight="min(60vh, 42rem)"
-			variant="primary"
 		/>
 	);
 
-	const renderExtraDetails = (triggerClassName?: string) => {
-		const aiUsageList = execution.ai_usage as
-			| {
-					provider: string;
-					model: string;
-					input_tokens: number;
-					output_tokens: number;
-					cost?: string | number | null;
-			  }[]
-			| undefined;
-		const hasAiUsage = aiUsageList && aiUsageList.length > 0;
-		const hasMetrics =
-			canReadDiagnostics &&
+	const hasExtraDetails =
+		(execution.ai_usage?.length ?? 0) > 0 ||
+		(canReadDiagnostics &&
 			(execution.peak_memory_bytes != null ||
-				execution.cpu_total_seconds != null);
-		const hasVariables =
-			canReadDiagnostics &&
-			isComplete &&
-			variablesData &&
-			Object.keys(variablesData).length > 0;
-		const hasExecutionContext =
-			canReadDiagnostics && !!execution.execution_context;
-		const hasExtras =
-			hasAiUsage || hasMetrics || hasVariables || hasExecutionContext;
-
-		if (!isComplete || !hasExtras) return null;
-
-		return (
+				execution.cpu_total_seconds != null ||
+				Object.keys(execution.variables ?? {}).length > 0 ||
+				!!execution.execution_context));
+	const extraDetails =
+		isComplete && hasExtraDetails ? (
 			<Collapsible>
-				<CollapsibleTrigger
-					className={
-						triggerClassName ??
-						"flex min-h-11 items-center gap-2 rounded-[var(--bf-radius-control)] px-2 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [&[data-state=open]>svg]:rotate-180"
-					}
-				>
+				<CollapsibleTrigger className="flex min-h-11 items-center gap-2 rounded-[var(--bf-radius-control)] px-2 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [&[data-state=open]>svg]:rotate-180">
 					<ChevronDown className="h-4 w-4 transition-transform duration-[var(--bf-motion-disclosure)] motion-reduce:transition-none" />
 					More details
 				</CollapsibleTrigger>
 				<CollapsibleContent className="space-y-4 pt-3">
 					<ExecutionSidebar
-						executedByName={execution.executed_by_name}
-						orgName={execution.org_name}
-						scheduledAt={execution.scheduled_at}
-						startedAt={execution.started_at}
-						completedAt={execution.completed_at}
-						inputData={execution.input_data}
-						isComplete={isComplete}
 						canReadDiagnostics={canReadDiagnostics}
-						isLoading={isLoading}
-						variablesData={variablesData}
+						variablesData={execution.variables ?? undefined}
 						peakMemoryBytes={execution.peak_memory_bytes}
 						cpuTotalSeconds={execution.cpu_total_seconds}
-						durationMs={execution.duration_ms}
 						aiUsage={execution.ai_usage}
 						aiTotals={execution.ai_totals}
 						executionContext={execution.execution_context}
-						extrasOnly
 					/>
 				</CollapsibleContent>
 			</Collapsible>
-		);
-	};
+		) : null;
+
+	const dialogs = (
+		<>
+			<ExecutionCancelDialog
+				open={showCancelDialog}
+				onOpenChange={setShowCancelDialog}
+				workflowName={execution.workflow_name}
+				isCancelling={isCancelling}
+				error={cancelError}
+				onConfirm={handleCancelExecution}
+			/>
+
+			{/* Review previous inputs before starting a new execution. */}
+			{showRerunDialog && (
+				<ExecutionRerunDialog
+					open={showRerunDialog}
+					onOpenChange={setShowRerunDialog}
+					workflowName={execution.workflow_name}
+					workflowId={execution.workflow_id ?? null}
+					inputData={
+						(execution.input_data as Record<string, unknown>) ?? {}
+					}
+					isRerunning={isRerunning}
+					error={rerunError}
+					onConfirm={handleRerunExecution}
+				/>
+			)}
+		</>
+	);
 
 	// Embedded mode — single-column layout for slideout drawer
 	if (embedded) {
@@ -843,7 +746,6 @@ export function ExecutionDetails({
 						orgName={execution.org_name}
 						isConnected={isConnected}
 						isStreamingEnabled={signalrEnabled}
-						showProgressLine={false}
 					/>
 
 					{/* Error message — the triage answer; loud, copyable */}
@@ -898,37 +800,12 @@ export function ExecutionDetails({
 							result={resultContent}
 							input={inputContent}
 							logs={logsContent}
-							summary={renderExtraDetails(
-								"flex min-h-11 items-center gap-2 rounded-[var(--bf-radius-control)] px-2 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none [&[data-state=open]>svg]:rotate-180",
-							)}
+							summary={extraDetails}
 						/>
 					</div>
 				</div>
 
-				<ExecutionCancelDialog
-					open={showCancelDialog}
-					onOpenChange={setShowCancelDialog}
-					workflowName={execution.workflow_name}
-					isCancelling={isCancelling}
-					error={cancelError}
-					onConfirm={handleCancelExecution}
-				/>
-
-				{showRerunDialog && (
-					<ExecutionRerunDialog
-						open={showRerunDialog}
-						onOpenChange={setShowRerunDialog}
-						workflowName={execution.workflow_name}
-						workflowId={execution.workflow_id ?? null}
-						inputData={
-							(execution.input_data as Record<string, unknown>) ??
-							{}
-						}
-						isRerunning={isRerunning}
-						error={rerunError}
-						onConfirm={handleRerunExecution}
-					/>
-				)}
+				{dialogs}
 			</div>
 		);
 	}
@@ -961,8 +838,8 @@ export function ExecutionDetails({
 					}
 					onOpenEditor={
 						canOpenSource &&
-						metadata?.workflows?.find(
-							(workflow: WorkflowMetadata) =>
+						metadata.workflows.find(
+							(workflow) =>
 								workflow.name === execution.workflow_name,
 						)?.source_file_path
 							? handleOpenInEditor
@@ -1016,7 +893,6 @@ export function ExecutionDetails({
 						orgName={execution.org_name}
 						isConnected={isConnected}
 						isStreamingEnabled={signalrEnabled}
-						showProgressLine={false}
 					/>
 					{execution.error_message && (
 						<motion.div
@@ -1094,38 +970,14 @@ export function ExecutionDetails({
 								result={resultContent}
 								input={inputContent}
 								logs={logsContent}
-								summary={renderExtraDetails()}
+								summary={extraDetails}
 							/>
 						</motion.div>
 					</div>
 				</div>
 			</div>
 
-			{/* Cancel Confirmation Dialog */}
-			<ExecutionCancelDialog
-				open={showCancelDialog}
-				onOpenChange={setShowCancelDialog}
-				workflowName={execution.workflow_name}
-				isCancelling={isCancelling}
-				error={cancelError}
-				onConfirm={handleCancelExecution}
-			/>
-
-			{/* Review previous inputs before starting a new execution. */}
-			{showRerunDialog && (
-				<ExecutionRerunDialog
-					open={showRerunDialog}
-					onOpenChange={setShowRerunDialog}
-					workflowName={execution.workflow_name}
-					workflowId={execution.workflow_id ?? null}
-					inputData={
-						(execution.input_data as Record<string, unknown>) ?? {}
-					}
-					isRerunning={isRerunning}
-					error={rerunError}
-					onConfirm={handleRerunExecution}
-				/>
-			)}
+			{dialogs}
 		</div>
 	);
 }

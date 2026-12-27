@@ -96,7 +96,6 @@ const storeSelectors = {
 	streamingMessageIds: {} as Record<string, string | null>,
 	projectionsByConversation: {} as Record<string, unknown>,
 	todos: [] as unknown[],
-	getToolExecution: vi.fn(() => undefined),
 	setMessages: vi.fn(),
 };
 

@@ -73,8 +73,6 @@ interface MessageWithToolCardsProps {
 	toolResultMessages: Map<string, MessagePublic>;
 	/** Map of tool_call_id -> tool call message (its recorded outcome) */
 	toolCallMessages: Map<string, MessagePublic>;
-	/** Conversation ID for retrieving saved tool execution state */
-	conversationId: string;
 	isStreaming?: boolean;
 }
 
@@ -82,54 +80,36 @@ function MessageWithToolCards({
 	message,
 	toolResultMessages,
 	toolCallMessages,
-	conversationId,
 	isStreaming,
 }: MessageWithToolCardsProps) {
-	// Get saved tool executions for this conversation
-	const getToolExecution = useChatStore((state) => state.getToolExecution);
-
 	// Check if this message has tool calls
 	const hasToolCalls = message.tool_calls && message.tool_calls.length > 0;
 	if (!hasToolCalls) {
 		return <ChatMessage message={message} isStreaming={isStreaming} />;
 	}
 
-	// Determine if these are SDK tools (no workflow execution) or workflow tools
-	// SDK tools don't have execution_id that maps to workflow executions
 	const toolsInfo = message.tool_calls!.map((tc) => {
 		const resultMsg = toolResultMessages.get(tc.id);
 		const executionId =
 			(resultMsg as { execution_id?: string | null } | undefined)
 				?.execution_id ?? undefined;
-		const savedExecution = getToolExecution(conversationId, tc.id);
-
-		// SDK tool if: no execution_id OR we have saved streaming state
-		// (saved state means it came from streaming, not workflow execution)
-		const isSDKTool = !executionId || !!savedExecution;
-
-		return { tc, resultMsg, executionId, savedExecution, isSDKTool };
+		return { tc, resultMsg, executionId };
 	});
 
-	// Check if all tools are SDK tools (use compact badges) or mixed/workflow (use cards)
-	const allSDKTools = toolsInfo.every((t) => t.isSDKTool);
+	// SDK tools have no workflow execution. Use compact badges when every tool
+	// is one, and full cards otherwise.
+	const allSDKTools = toolsInfo.every((t) => !t.executionId);
 
 	return (
 		<div className="space-y-1">
 			{/* SDK Tools - compact badges with vertical connecting line */}
 			{allSDKTools ? (
 				<ToolExecutionGroup>
-					{toolsInfo.map(({ tc, savedExecution, resultMsg }) => (
+					{toolsInfo.map(({ tc, resultMsg }) => (
 						<ToolExecutionBadge
 							key={tc.id}
 							toolCall={tc}
-							status={
-								savedExecution?.status ??
-								(resultMsg ? "success" : "pending")
-							}
-							result={savedExecution?.result}
-							error={savedExecution?.error}
-							durationMs={savedExecution?.durationMs}
-							logs={savedExecution?.logs}
+							status={resultMsg ? "success" : "pending"}
 						/>
 					))}
 				</ToolExecutionGroup>
@@ -137,25 +117,15 @@ function MessageWithToolCards({
 				/* Workflow Tools - full cards with vertical connecting line */
 				<ToolExecutionGroup>
 					<div className="space-y-2 w-full">
-						{toolsInfo.map(
-							({
-								tc,
-								executionId,
-								savedExecution,
-								resultMsg,
-							}) => (
-								<ToolExecutionCard
-									key={tc.id}
-									executionId={executionId}
-									toolCall={tc}
-									execution={savedExecution}
-									hasResultMessage={!!resultMsg}
-									toolCallMessage={toolCallMessages.get(
-										tc.id,
-									)}
-								/>
-							),
-						)}
+						{toolsInfo.map(({ tc, executionId, resultMsg }) => (
+							<ToolExecutionCard
+								key={tc.id}
+								executionId={executionId}
+								toolCall={tc}
+								hasResultMessage={!!resultMsg}
+								toolCallMessage={toolCallMessages.get(tc.id)}
+							/>
+						))}
 					</div>
 				</ToolExecutionGroup>
 			)}
@@ -251,7 +221,6 @@ export function ChatWindow({
 	);
 	const setActiveAgent = useChatStore((state) => state.setActiveAgent);
 	const setMessages = useChatStore((state) => state.setMessages);
-	const getToolExecution = useChatStore((state) => state.getToolExecution);
 	const createConversation = useCreateConversation();
 	const { data: modelProfileData } = useChatModelProfiles();
 	const [selectedModelProfileId, setSelectedModelProfileId] =
@@ -726,7 +695,6 @@ export function ChatWindow({
 				for (const tool of item.data.tool_calls ?? []) {
 					collect(
 						tool.name,
-						getToolExecution(conversationId, tool.id)?.result ??
 						toolCallMessages.get(tool.id)?.tool_result ??
 						toolResultMessages.get(tool.id)?.tool_result,
 					);
@@ -819,7 +787,6 @@ export function ChatWindow({
 				message={msg}
 				toolResultMessages={toolResultMessages}
 				toolCallMessages={toolCallMessages}
-				conversationId={conversationId}
 				isStreaming={
 					(msg as ChatRuntimeMessage).is_streaming ||
 					msg.id === streamingMessageId

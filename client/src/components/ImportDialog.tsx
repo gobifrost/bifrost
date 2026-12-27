@@ -346,7 +346,8 @@ export function ImportDialog({
 			if (entityType === "all") {
 				// ZIP - pass through as-is
 				importResult = await importAll(file, options);
-			} else if (previewSection) {
+			} else {
+				if (!previewSection || selectedItems.size === 0) return;
 				// JSON - filter to selected items
 				const filtered = filterEntityData(
 					previewSection,
@@ -363,9 +364,6 @@ export function ImportDialog({
 					filteredFile,
 					options,
 				);
-			} else {
-				// Fallback - send original file
-				importResult = await importEntities(entityType, file, options);
 			}
 			setResult(importResult);
 			toast.success("Import completed");

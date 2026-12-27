@@ -126,22 +126,4 @@ describe("ToolExecutionBadge — inline details", () => {
 		expect(await screen.findByText("boom")).toBeInTheDocument();
 		expect(screen.queryByText(/result/i)).not.toBeInTheDocument();
 	});
-
-	it("renders log messages by level when provided", async () => {
-		const { user } = renderWithProviders(
-			<ToolExecutionBadge
-				toolCall={makeToolCall()}
-				status="success"
-				result={{}}
-				logs={[
-					{ level: "info", message: "starting" },
-					{ level: "error", message: "oh no" },
-				]}
-			/>,
-		);
-		await user.click(screen.getByText("read_file"));
-
-		expect(await screen.findByText("starting")).toBeInTheDocument();
-		expect(await screen.findByText("oh no")).toBeInTheDocument();
-	});
 });
