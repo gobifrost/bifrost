@@ -134,15 +134,7 @@ class MicrosoftGraphAdapter(WebhookAdapter):
             )
 
             if response.status_code != 200:
-                error_msg = response.text
-                try:
-                    error_data = response.json()
-                    if "error" in error_data:
-                        error_msg = error_data["error"].get("message", error_msg)
-                except (ValueError, KeyError) as e:
-                    # Response wasn't JSON or didn't have expected shape — fall back to raw text
-                    logger.debug(f"could not parse Graph error response as JSON: {e}")
-                raise ValueError(f"Failed to fetch users: {error_msg}")
+                raise ValueError(f"Failed to fetch users: {self._error_message(response)}")
 
             data = response.json()
             users = data.get("value", [])
