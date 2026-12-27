@@ -268,13 +268,6 @@ class DocumentBatchCreateResponse(BaseModel):
     )
 
 
-class DocumentBatchUpsertResponse(BaseModel):
-    """Response for a batch upsert."""
-
-    upserted: int
-    errors: list[dict[str, Any]] = Field(default_factory=list)
-
-
 class DocumentBatchDeleteRequest(BaseModel):
     """Input for deleting multiple documents by ID."""
 
@@ -527,36 +520,6 @@ class DocumentCountResponse(BaseModel):
 
 class DocumentFilteredCountResponse(DocumentCountResponse):
     table_id: UUID
-
-
-# ==================== SDK REQUEST MODELS ====================
-
-
-class SDKTableCreateRequest(BaseModel):
-    """SDK request for creating a table."""
-
-    name: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
-    table_schema: dict[str, Any] | None = None
-    description: str | None = None
-    scope: str | None = Field(
-        default=None,
-        description="Scope: None=context org, 'global'=global, UUID=specific org",
-    )
-    app: str | None = Field(
-        default=None,
-        description="Application UUID to scope table to an app",
-    )
-
-
-class SDKTableListRequest(BaseModel):
-    """SDK request for listing tables."""
-
-    scope: str | None = None
-    app: str | None = Field(
-        default=None,
-        description="Filter by application UUID",
-    )
-
 
 
 # Resolve forward reference (DocumentBatchCreateResponse → DocumentPublic).

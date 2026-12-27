@@ -4,11 +4,10 @@ Execution contract models for Bifrost.
 
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
-from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from src.models.enums import ExecutionModel, ExecutionStatus
+from src.models.enums import ExecutionStatus
 
 if TYPE_CHECKING:
     pass
@@ -227,63 +226,3 @@ class CleanupTriggeredResponse(BaseModel):
     pending: int = Field(..., description="Number of pending executions timed out")
     running: int = Field(..., description="Number of running executions timed out")
     failed: int = Field(..., description="Number of executions that failed to clean up")
-
-
-# CRUD Pattern Models for Execution
-class ExecutionBase(BaseModel):
-    """Shared execution fields."""
-    workflow_name: str = Field(max_length=255)
-    workflow_version: str | None = Field(default=None, max_length=50)
-    status: ExecutionStatus = Field(default=ExecutionStatus.PENDING)
-    parameters: dict = Field(default_factory=dict)
-    result: dict | None = Field(default=None)
-    result_type: str | None = Field(default=None, max_length=50)
-    variables: dict | None = Field(default=None)
-    error_message: str | None = Field(default=None)
-
-
-class ExecutionCreate(BaseModel):
-    """Input for creating an execution."""
-    workflow_name: str
-    workflow_version: str | None = None
-    parameters: dict = Field(default_factory=dict)
-    form_id: UUID | None = None
-
-
-class ExecutionUpdate(BaseModel):
-    """Input for updating an execution (typically status updates)."""
-    status: ExecutionStatus | None = None
-    result: dict | None = None
-    result_type: str | None = None
-    variables: dict | None = None
-    error_message: str | None = None
-    started_at: datetime | None = None
-    completed_at: datetime | None = None
-    duration_ms: int | None = None
-    execution_model: ExecutionModel | None = Field(
-        default=None,
-        description="Execution model used: 'process' (legacy) or 'thread' (new thread pool)"
-    )
-
-
-class ExecutionPublic(ExecutionBase):
-    """Execution output for API responses."""
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    started_at: datetime | None
-    completed_at: datetime | None
-    duration_ms: int | None
-    executed_by: UUID
-    executed_by_name: str
-    organization_id: UUID | None
-    form_id: UUID | None
-    created_at: datetime
-    execution_model: str | None = Field(
-        default=None,
-        description="Execution model used: 'process' (legacy) or 'thread' (new thread pool)"
-    )
-
-    @field_serializer("created_at", "started_at", "completed_at")
-    def serialize_dt(self, dt: datetime | None) -> str | None:
-        return dt.isoformat() if dt else None

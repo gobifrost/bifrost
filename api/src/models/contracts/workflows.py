@@ -2,7 +2,7 @@
 Workflow metadata and validation contract models for Bifrost.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
@@ -10,7 +10,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 from shared.models import WorkflowConversionSolutionRequestSummary
 
-from src.models.enums import FormAccessLevel
 from src.models.contracts.base import RetryPolicy
 from src.models.contracts.workflow_permissions import WorkflowPermissionMode
 
@@ -161,28 +160,6 @@ class DataProviderMetadata(BaseModel):
     relative_file_path: str | None = Field(default=None, description="Workspace-relative file path with /workspace/ prefix (e.g., '/workspace/data_providers/my_provider.py')")
 
 
-class FormDiscoveryMetadata(BaseModel):
-    """Lightweight form metadata for discovery endpoint"""
-    id: str
-    name: str
-    workflow_id: str | None = None
-    org_id: str
-    is_active: bool
-    is_global: bool
-    access_level: FormAccessLevel | str | None = None
-    created_at: datetime
-    updated_at: datetime
-
-
-class MetadataResponse(BaseModel):
-    """Response model for /admin/workflow endpoint"""
-    workflows: list[WorkflowMetadata] = Field(default_factory=list)
-    data_providers: list[DataProviderMetadata] = Field(default_factory=list)
-    forms: list[FormDiscoveryMetadata] = Field(default_factory=list)
-
-    model_config = ConfigDict(populate_by_name=True)
-
-
 # ==================== WORKFLOW REGISTRATION ====================
 
 
@@ -246,22 +223,6 @@ class WorkflowValidationResponse(BaseModel):
 
 
 # ==================== WORKFLOW API KEYS ====================
-
-
-class WorkflowKey(BaseModel):
-    """Workflow API Key for HTTP access without user authentication"""
-    id: str = Field(default_factory=lambda: str(__import__('uuid').uuid4()), description="Unique key ID")
-    hashed_key: str = Field(..., description="SHA-256 hash of the API key")
-    workflow_id: str | None = Field(default=None, description="Workflow-specific key, or None for global access")
-    created_by: str = Field(..., description="User email who created the key")
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    last_used_at: datetime | None = None
-    revoked: bool = Field(default=False)
-    revoked_at: datetime | None = None
-    revoked_by: str | None = None
-    expires_at: datetime | None = Field(default=None, description="Optional expiration timestamp")
-    description: str | None = Field(default=None, description="Optional key description")
-    disable_global_key: bool = Field(default=False, description="If true, workflow opts out of global API keys")
 
 
 class WorkflowKeyCreateRequest(BaseModel):

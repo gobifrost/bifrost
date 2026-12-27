@@ -53,9 +53,6 @@ class DryRunTurn(BaseModel):
     at: datetime = Field(default_factory=_utcnow)
 
 
-FlagConversationMessage = UserTurn | AssistantTurn | ProposalTurn | DryRunTurn
-
-
 class FlagConversationResponse(BaseModel):
     id: UUID
     run_id: UUID

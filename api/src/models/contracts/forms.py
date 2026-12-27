@@ -25,14 +25,6 @@ if TYPE_CHECKING:
 # ==================== FORM MODELS ====================
 
 
-class FormFieldValidation(BaseModel):
-    """Form field validation rules"""
-    pattern: str | None = None
-    min: float | None = None
-    max: float | None = None
-    message: str | None = None
-
-
 class DataProviderInputConfig(BaseModel):
     """Configuration for a single data provider input parameter (T006)"""
     mode: DataProviderInputMode = Field(
@@ -232,73 +224,6 @@ class FormSchema(BaseModel):
                 "Form layout must place every field: " + ", ".join(sorted(missing_fields))
             )
         return self
-
-
-class Form(BaseModel):
-    """Form entity (response model)"""
-    id: str
-    org_id: str = Field(..., description="Organization ID or 'GLOBAL'")
-    name: str = Field(..., min_length=1, max_length=200)
-    description: str | None = None
-    confirmation_markdown: str = Field(
-        default=DEFAULT_FORM_CONFIRMATION_MARKDOWN,
-        max_length=MAX_FORM_CONFIRMATION_MARKDOWN_LENGTH,
-    )
-    workflow_id: str | None = Field(default=None, description="Workflow ID (UUID) to execute when form is submitted")
-    form_schema: FormSchema
-    is_active: bool = Field(default=True)
-    is_global: bool = Field(default=False)
-    access_level: FormAccessLevel | None = Field(
-        default=None, description="Access control level. Defaults to 'role_based' if not set.")
-    created_by: str
-    created_at: datetime
-    updated_at: datetime
-
-    # Optional launch params
-    allowed_query_params: list[str] | None = Field(
-        default=None, description="List of allowed query parameter names to inject into form context")
-    default_launch_params: dict[str, Any] | None = Field(
-        default=None, description="Default parameter values for workflow execution")
-
-
-class CreateFormRequest(BaseModel):
-    """Request model for creating a form"""
-    name: str = Field(..., min_length=1, max_length=200)
-    description: str | None = None
-    confirmation_markdown: str = Field(
-        default=DEFAULT_FORM_CONFIRMATION_MARKDOWN,
-        max_length=MAX_FORM_CONFIRMATION_MARKDOWN_LENGTH,
-    )
-    workflow_id: str = Field(..., description="Workflow ID (UUID) to execute when form is submitted")
-    form_schema: FormSchema
-    is_global: bool = Field(default=False)
-    access_level: FormAccessLevel = Field(
-        default=FormAccessLevel.ROLE_BASED, description="Access control level")
-
-    # Optional launch params
-    allowed_query_params: list[str] | None = Field(
-        default=None, description="List of allowed query parameter names to inject into form context")
-    default_launch_params: dict[str, Any] | None = Field(
-        default=None, description="Default parameter values for workflow execution")
-
-
-class UpdateFormRequest(BaseModel):
-    """Request model for updating a form"""
-    name: str | None = Field(default=None, min_length=1, max_length=200)
-    description: str | None = None
-    confirmation_markdown: str | None = Field(
-        default=None, max_length=MAX_FORM_CONFIRMATION_MARKDOWN_LENGTH
-    )
-    workflow_id: str | None = Field(default=None, description="Workflow ID (UUID) to execute when form is submitted")
-    form_schema: FormSchema | None = None
-    is_active: bool | None = None
-    access_level: FormAccessLevel | None = None
-
-    # Optional launch params
-    allowed_query_params: list[str] | None = Field(
-        default=None, description="List of allowed query parameter names to inject into form context")
-    default_launch_params: dict[str, Any] | None = Field(
-        default=None, description="Default parameter values for workflow execution")
 
 
 class FormSubmissionRequest(BaseModel):

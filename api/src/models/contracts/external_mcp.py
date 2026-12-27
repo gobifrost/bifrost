@@ -201,60 +201,6 @@ class MCPServerPublic(BaseModel):
 # ==================== MCP CONNECTION ====================
 
 
-class MCPConnectionCreate(BaseModel):
-    """Request model for creating an OAuth client under a server template."""
-
-    connection_field_overrides: FieldValues = Field(default_factory=dict)
-    server_id: UUID = Field(..., description="Parent server template UUID")
-    organization_id: UUID | None = Field(
-        ..., description="Organization UUID, or null for the template’s private client"
-    )
-    client_id: str = Field(
-        ...,
-        min_length=1,
-        max_length=512,
-        description="OAuth client ID for this connection",
-    )
-    encrypted_client_secret: str = Field(
-        ...,
-        min_length=1,
-        description="Encrypted OAuth client_secret (envelope-encrypted at rest)",
-    )
-    server_url_override: str | None = Field(
-        default=None, max_length=2048,
-        description="Optional server URL override for regional/sovereign deployments",
-    )
-    available_in_chat: bool = Field(
-        default=False,
-        description=(
-            "If true, chat users without a personal credential fall back to "
-            "the shared service token"
-        ),
-    )
-    available_to_autonomous: bool = Field(
-        default=False,
-        description=(
-            "If true, autonomous (non-chat) agent runs may invoke this "
-            "connection's tools using the shared service token"
-        ),
-    )
-    service_oauth_token_id: UUID | None = Field(
-        default=None, description="FK to oauth_tokens for the shared service token"
-    )
-
-
-class MCPConnectionUpdate(BaseModel):
-    """Request model for updating an MCP connection."""
-
-    connection_field_overrides: FieldValues = Field(default_factory=dict)
-    client_id: str | None = Field(default=None, min_length=1, max_length=512)
-    encrypted_client_secret: str | None = Field(default=None, min_length=1)
-    server_url_override: str | None = Field(default=None, max_length=2048)
-    available_in_chat: bool | None = Field(default=None)
-    available_to_autonomous: bool | None = Field(default=None)
-    service_oauth_token_id: UUID | None = Field(default=None)
-
-
 class MCPConnectionSummary(BaseModel):
     """Lightweight connection summary; omits encrypted secret."""
 
@@ -303,32 +249,6 @@ class MCPConnectionPublic(BaseModel):
 # ==================== MCP CONNECTION TOOL ====================
 
 
-class MCPConnectionToolCreate(BaseModel):
-    """Request model for creating/upserting a tool catalog row."""
-
-    connection_id: UUID = Field(...)
-    tool_name: str = Field(..., min_length=1, max_length=255)
-    tool_schema: dict[str, Any] = Field(
-        ...,
-        description="JSON schema for the tool, as returned by the vendor's tools/list",
-    )
-    enabled: bool = Field(default=True)
-    disabled_reason: str | None = Field(default=None)
-    last_seen_at: datetime | None = Field(
-        default=None,
-        description="When the vendor last published this tool (defaults to now)",
-    )
-
-
-class MCPConnectionToolUpdate(BaseModel):
-    """Request model for partial tool catalog updates."""
-
-    tool_schema: dict[str, Any] | None = Field(default=None)
-    enabled: bool | None = Field(default=None)
-    disabled_reason: str | None = Field(default=None)
-    last_seen_at: datetime | None = Field(default=None)
-
-
 class MCPConnectionToolPublic(BaseModel):
     """Tool catalog response."""
 
@@ -346,28 +266,6 @@ class MCPConnectionToolPublic(BaseModel):
 
 
 # ==================== USER MCP CREDENTIAL ====================
-
-
-class UserMCPCredentialCreate(BaseModel):
-    """Request model for creating a per-user delegated credential row."""
-
-    user_id: UUID = Field(...)
-    connection_id: UUID = Field(...)
-    oauth_token_id: UUID = Field(
-        ..., description="FK to the oauth_tokens row created by the OAuth callback"
-    )
-    consent_granted_at: datetime | None = Field(
-        default=None,
-        description="When the user granted consent (defaults to now if absent)",
-    )
-    consent_expires_at: datetime | None = Field(
-        default=None,
-        description="Vendor-stated consent expiration (e.g. M365 90-day offline_access)",
-    )
-    granted_scopes: list[str] = Field(
-        default_factory=list,
-        description="Scopes the user agreed to at consent time",
-    )
 
 
 class UserMCPCredentialPublic(BaseModel):
