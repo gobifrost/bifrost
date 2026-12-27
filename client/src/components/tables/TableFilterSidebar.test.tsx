@@ -1,11 +1,11 @@
 /**
  * Component tests for TableFilterSidebar.
  *
- * Mostly the same where-clause builder as DocumentQueryPanel but with a
- * different layout. We test:
+ * We test:
  * - initial render shows "No filters applied"
- * - Add Filter creates a condition row
+ * - Add Filter creates a condition row and its remove button drops it
  * - submit payload wraps non-eq operators under their operator key
+ * - conditions without a field name are left out of the payload
  * - onClose button fires the onClose callback
  * - Clear button appears when hasActiveFilters and fires onClearFilters
  */
@@ -68,7 +68,31 @@ describe("TableFilterSidebar", () => {
 		expect(onApplyFilters).toHaveBeenCalledWith({ status: "open" });
 	});
 
-	it("defaults boolean operators to true when the value is not set", async () => {
+	it("skips conditions with an empty field name", async () => {
+		const { user, onApplyFilters } = renderSidebar();
+
+		await user.click(screen.getByRole("button", { name: /add filter/i }));
+		await user.type(screen.getByPlaceholderText(/value/i), "open");
+		await user.click(screen.getByRole("button", { name: /apply filters/i }));
+
+		expect(onApplyFilters).toHaveBeenCalledWith({});
+	});
+
+	it("drops a condition row when its remove button is clicked", async () => {
+		const { user } = renderSidebar();
+
+		await user.click(screen.getByRole("button", { name: /add filter/i }));
+		await user.click(
+			screen.getByRole("button", { name: /remove filter 1/i }),
+		);
+
+		expect(screen.getByText(/no filters applied/i)).toBeInTheDocument();
+	});
+
+	it.each([
+		["is null", "is_null"],
+		["has field", "has_key"],
+	])("defaults %s to true when the value is not set", async (label, key) => {
 		const { user, onApplyFilters } = renderSidebar();
 
 		await user.click(screen.getByRole("button", { name: /add filter/i }));
@@ -76,12 +100,12 @@ describe("TableFilterSidebar", () => {
 		await user.click(
 			screen.getByRole("combobox", { name: /filter operator 1/i }),
 		);
-		await user.click(screen.getByRole("option", { name: /is null/i }));
+		await user.click(screen.getByRole("option", { name: label }));
 
 		await user.click(screen.getByRole("button", { name: /apply filters/i }));
 
 		expect(onApplyFilters).toHaveBeenCalledWith({
-			deleted: { is_null: true },
+			deleted: { [key]: true },
 		});
 	});
 

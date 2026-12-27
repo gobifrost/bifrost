@@ -38,13 +38,12 @@ import { NotificationCenter } from "@/components/layout/NotificationCenter";
 import { PasskeySetupBadge } from "@/components/PasskeySetupBadge";
 import { HeaderStatusIndicators } from "./HeaderStatusIndicators";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { useProfile } from "@/hooks/useProfile";
-import { profileService } from "@/services/profile";
 import {
 	BifrostRunMenu,
 	useBifrostRunInfo,
 } from "@/components/layout/BifrostRunMenu";
 import { HelpMenu } from "./HelpMenu";
+import { useSignedInAccount } from "./useSignedInAccount";
 import { lazyWithReload } from "@/lib/lazy-with-reload";
 
 const ProductUpdatesDialog = lazyWithReload(() =>
@@ -88,36 +87,7 @@ export function Header({
 		(state) => state.openQuickAccess,
 	);
 
-	// Profile data via React Query (cached)
-	// dataUpdatedAt provides a stable timestamp for cache-busting avatar URLs
-	const { data: profile, dataUpdatedAt } = useProfile();
-	const userEmail = profile?.email || user?.email || "Loading...";
-	const userName = profile
-		? profile.name || profile.email.split("@")[0]
-		: user?.name || user?.email?.split("@")[0] || "User";
-
-	// Compute avatar URL with cache-busting timestamp from React Query
-	// Using dataUpdatedAt avoids calling Date.now() during render
-	const avatarUrl =
-		profile?.has_avatar && dataUpdatedAt
-			? `${profileService.getAvatarUrl()}?t=${dataUpdatedAt}`
-			: null;
-
-	// Get initials for avatar fallback
-	const getInitials = () => {
-		if (profile?.name) {
-			return profile.name
-				.split(" ")
-				.map((n) => n[0])
-				.join("")
-				.toUpperCase()
-				.slice(0, 2);
-		}
-		if (profile?.email || userEmail) {
-			return (profile?.email || userEmail)[0].toUpperCase();
-		}
-		return "U";
-	};
+	const account = useSignedInAccount();
 
 	return (
 		<header
@@ -224,9 +194,9 @@ export function Header({
 								data-pii-avatar
 								className="h-6 w-6"
 							>
-								<AvatarImage src={avatarUrl || undefined} />
+								<AvatarImage src={account.avatarUrl || undefined} />
 								<AvatarFallback className="text-xs">
-									{getInitials()}
+									{account.initials}
 								</AvatarFallback>
 							</Avatar>
 						<span
@@ -237,7 +207,7 @@ export function Header({
 									: "hidden max-w-48 truncate xl:inline-block"
 							}
 							>
-								{userName}
+								{account.name}
 							</span>
 						<ChevronDown
 							className={compact ? "sr-only" : "hidden h-4 w-4 sm:block"}
@@ -245,10 +215,10 @@ export function Header({
 						</Button>
 					</DropdownMenuTrigger>
 					<AccountMenuContent
-						name={userName}
-						email={userEmail}
-						initials={getInitials()}
-						avatarUrl={avatarUrl}
+						name={account.name}
+						email={account.email}
+						initials={account.initials}
+						avatarUrl={account.avatarUrl}
 						onSettings={() => navigate("/user-settings")}
 						onLogout={logout}
 						showVersion

@@ -130,30 +130,17 @@ type FormValues = z.infer<typeof formSchema>;
  * Profile.default_max_tokens > provider default (Anthropic requires 16,384).
  * There is NO generic harness default: empty means inherit, and a null
  * resolution renders the "Inherit" placeholder.
- *
- * @deprecated Kept for backward compatibility only. It is no longer used as
- * the default — do not reintroduce it into the inherit chain.
  */
-export const HARNESS_DEFAULT_MAX_TOKENS = 8000;
-export const ANTHROPIC_REQUIRED_MAX_TOKENS = 16384;
+const ANTHROPIC_REQUIRED_MAX_TOKENS = 16384;
 
-export type InheritedMaxTokensSource = "profile" | "default" | "Anthropic";
-export interface InheritedMaxTokens {
+interface InheritedMaxTokens {
 	value: number;
-	source: InheritedMaxTokensSource;
+	source: "profile" | "Anthropic";
 }
 
-/** Profile shape with the parallel-backend `default_max_tokens` field. */
-export type ModelProfileWithMaxTokens = AIModelProfile & {
-	default_max_tokens?: number | null;
-};
-
 export function resolveInheritedMaxTokens(
-	profile: ModelProfileWithMaxTokens | null | undefined,
-	opts?: { harnessDefault?: number | null },
+	profile: AIModelProfile | null | undefined,
 ): InheritedMaxTokens | null {
-	const harnessDefault =
-		opts && "harnessDefault" in opts ? opts.harnessDefault : null;
 	const profileDefault = profile?.default_max_tokens ?? null;
 	if (profileDefault != null) {
 		return { value: profileDefault, source: "profile" };
@@ -165,13 +152,10 @@ export function resolveInheritedMaxTokens(
 			source: "Anthropic",
 		};
 	}
-	if (harnessDefault != null) {
-		return { value: harnessDefault, source: "default" };
-	}
 	return null;
 }
 
-export function formatInheritedMaxTokensPlaceholder(
+function formatInheritedMaxTokensPlaceholder(
 	inherited: InheritedMaxTokens | null,
 ): string | undefined {
 	if (!inherited) return undefined;
@@ -414,9 +398,8 @@ export function AgentSettingsTab({
 	});
 	const selectedModelProfile = useMemo(
 		() =>
-			(modelProfiles as ModelProfileWithMaxTokens[] | undefined)?.find(
-				(profile) => profile.id === modelProfileId,
-			) ?? null,
+			modelProfiles?.find((profile) => profile.id === modelProfileId) ??
+			null,
 		[modelProfiles, modelProfileId],
 	);
 	const inheritedMaxTokens = useMemo(

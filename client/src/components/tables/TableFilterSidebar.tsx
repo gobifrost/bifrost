@@ -401,5 +401,3 @@ export function TableFilterSidebar({
 		</div>
 	);
 }
-
-export default TableFilterSidebar;
