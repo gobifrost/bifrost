@@ -161,6 +161,28 @@ def test_git_operations_enqueue_platform_jobs_and_use_terminal_results(
     assert expected_output in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("args", [["sync"], ["resolve", "workflows/run.py=keep_local"]])
+@pytest.mark.parametrize(
+    ("result", "exit_code"),
+    [
+        ({"status": "conflict", "conflicts": [{"path": "workflows/run.py"}]}, 1),
+        ({"status": "failed", "error": "remote rejected"}, 2),
+    ],
+)
+def test_git_sync_and_resolve_exit_codes_match_the_result(
+    monkeypatch, args: list[str], result: dict[str, object], exit_code: int
+) -> None:
+    monkeypatch.setattr(
+        "bifrost.client.BifrostClient.get_instance", lambda **_: mock.MagicMock()
+    )
+    monkeypatch.setattr(
+        "bifrost.git_commands._post_platform_job",
+        lambda *_, **__: {"status": "succeeded", "result": result},
+    )
+
+    assert cli.handle_git(args) == exit_code
+
+
 def test_git_sync_prints_pending_deletions_from_action_result(monkeypatch, capsys) -> None:
     """A delete-confirmation action remains structured after job polling."""
     client = mock.MagicMock()

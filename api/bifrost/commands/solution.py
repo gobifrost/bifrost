@@ -1541,14 +1541,6 @@ def _collect_connection_schemas(workspace: pathlib.Path, *, definition=None) -> 
     return (definition or read_solution_definition(workspace)).connection_entries()
 
 
-def _collect_readme(workspace: pathlib.Path) -> str | None:
-    """Read the repo-root ``README.md`` as UTF-8 markdown, or None if absent."""
-    path = workspace / "README.md"
-    if not path.is_file():
-        return None
-    return path.read_text(encoding="utf-8")
-
-
 def _collect_claims(workspace: pathlib.Path, *, definition=None) -> list[dict]:
     """Read Custom Claim definitions from .bifrost/claims.yaml (keyed by UUID)."""
     from bifrost.solution_definition import read_solution_definition

@@ -54,11 +54,10 @@ class LogFlushReceipt:
     def count(self) -> int:
         return len(self.entry_ids)
 
-# Thread-local storage for Redis connections and sequence counters
+# Thread-local storage for Redis connections
 _local = threading.local()
 
 # Per-execution sequence counters for log ordering.
-# Thread-local counters for sync callers, dict for async callers.
 _async_sequence_counters: dict[str, int] = {}
 
 # Cleanup after a partially successful XADD/EXPIRE transaction must not erase a
@@ -124,169 +123,6 @@ def _get_sync_redis() -> redis_sync.Redis:
             decode_responses=True,
         )
     return _local.redis
-
-
-def append_log_to_stream(
-    execution_id: str | UUID,
-    level: str,
-    message: str,
-    metadata: dict[str, Any] | None = None,
-    timestamp: datetime | None = None,
-) -> str | None:
-    """
-    Append a log entry to the execution's Redis Stream.
-
-    This is the single source of truth for execution logs.
-    Call this from workflow threads (sync context).
-
-    Args:
-        execution_id: Execution UUID
-        level: Log level (INFO, WARNING, ERROR, DEBUG, CRITICAL)
-        message: Log message text
-        metadata: Optional JSON metadata
-        timestamp: Optional timestamp (defaults to now)
-
-    Returns:
-        Stream entry ID if successful, None on error
-    """
-    exec_id = str(execution_id)
-    ts = timestamp or datetime.now(timezone.utc)
-    stream_key = execution_logs_stream_key(exec_id)
-
-    safe_metadata = _serialize_metadata(metadata)
-    entry = {
-        "execution_id": exec_id,
-        "level": level.upper(),
-        "message": message,
-        "metadata": json.dumps(safe_metadata) if safe_metadata else "{}",
-        "timestamp": ts.isoformat(),
-    }
-
-    try:
-        r = _get_sync_redis()
-        # The transaction prevents a process failure between creating a stream
-        # and assigning its retention bound. MAXLEN limits entries per stream;
-        # expiry also bounds empty stream metadata after acknowledgements.
-        with r.pipeline(transaction=True) as pipeline:
-            pipeline.xadd(stream_key, entry, maxlen=10000)
-            pipeline.expire(stream_key, TTL_EXECUTION_LOGS)
-            # EXEC may commit XADD while returning an error for EXPIRE.
-            entry_id, expiry_applied = pipeline.execute(raise_on_error=False)
-        if isinstance(entry_id, Exception):
-            raise entry_id
-        if isinstance(expiry_applied, Exception):
-            r.eval(_DELETE_UNBOUNDED_STREAM_SCRIPT, 1, stream_key)
-            raise RuntimeError(
-                "Failed to apply execution log stream expiry"
-            ) from expiry_applied
-        if not expiry_applied:
-            r.eval(_DELETE_UNBOUNDED_STREAM_SCRIPT, 1, stream_key)
-            raise RuntimeError("Failed to apply execution log stream expiry")
-        return entry_id
-    except Exception as e:
-        logger.warning(f"Failed to append log to stream: {e}")
-        # Reset connection on error
-        _local.redis = None
-        return None
-
-
-def publish_log_to_pubsub(
-    execution_id: str | UUID,
-    level: str,
-    message: str,
-    metadata: dict[str, Any] | None = None,
-    timestamp: datetime | None = None,
-    sequence: int | None = None,
-) -> None:
-    """
-    Publish log entry directly to PubSub for immediate WebSocket delivery.
-
-    This is called alongside append_log_to_stream for real-time streaming.
-    The stream is the source of truth; PubSub is for immediate delivery.
-
-    Args:
-        execution_id: Execution UUID
-        level: Log level
-        message: Log message
-        metadata: Optional metadata
-        timestamp: Optional timestamp
-        sequence: Monotonic sequence number for client-side ordering
-    """
-    exec_id = str(execution_id)
-    ts = timestamp or datetime.now(timezone.utc)
-
-    safe_metadata = _serialize_metadata(metadata)
-    log_entry: dict[str, Any] = {
-        "type": "execution_log",
-        "executionId": exec_id,
-        "level": level.upper(),
-        "message": message,
-        "metadata": safe_metadata,
-        "timestamp": ts.isoformat(),
-    }
-    if sequence is not None:
-        log_entry["sequence"] = sequence
-
-    try:
-        r = _get_sync_redis()
-        r.publish(f"bifrost:execution:{exec_id}", json.dumps(log_entry))
-    except Exception as e:
-        logger.warning(f"Failed to publish log to PubSub: {e}")
-        _local.redis = None
-
-
-def log_and_broadcast(
-    execution_id: str | UUID,
-    level: str,
-    message: str,
-    metadata: dict[str, Any] | None = None,
-    timestamp: datetime | None = None,
-) -> str | None:
-    """
-    Write log to stream AND publish to PubSub in one call.
-
-    This is the main entry point for logging from workflow threads.
-    Replaces the old pattern of calling append_log_sync + broadcaster separately.
-
-    Args:
-        execution_id: Execution UUID
-        level: Log level
-        message: Log message
-        metadata: Optional metadata
-        timestamp: Optional timestamp
-
-    Returns:
-        Stream entry ID if successful, None on error
-    """
-    ts = timestamp or datetime.now(timezone.utc)
-
-    # Increment thread-local sequence counter for this execution
-    exec_id = str(execution_id)
-    if not hasattr(_local, "sequence_counters"):
-        _local.sequence_counters = {}
-    seq = _local.sequence_counters.get(exec_id, 0)
-    _local.sequence_counters[exec_id] = seq + 1
-
-    # Write to stream (source of truth for persistence)
-    entry_id = append_log_to_stream(
-        execution_id=execution_id,
-        level=level,
-        message=message,
-        metadata=metadata,
-        timestamp=ts,
-    )
-
-    # Publish to PubSub (immediate WebSocket delivery)
-    publish_log_to_pubsub(
-        execution_id=execution_id,
-        level=level,
-        message=message,
-        metadata=metadata,
-        timestamp=ts,
-        sequence=seq,
-    )
-
-    return entry_id
 
 
 # =============================================================================
@@ -355,7 +191,7 @@ def publish_service_log(
 
 
 # =============================================================================
-# Async versions for use in async contexts (API routes, consumers)
+# Execution logs: written by the API for the authenticated run
 # =============================================================================
 
 
@@ -367,9 +203,19 @@ async def append_log_to_stream_async(
     timestamp: datetime | None = None,
 ) -> str | None:
     """
-    Async version of append_log_to_stream.
+    Append a log entry to the execution's Redis Stream.
 
-    Use this in async contexts (API routes, background tasks).
+    This is the single source of truth for execution logs.
+
+    Args:
+        execution_id: Execution UUID
+        level: Log level (INFO, WARNING, ERROR, DEBUG, CRITICAL)
+        message: Log message text
+        metadata: Optional JSON metadata
+        timestamp: Optional timestamp (defaults to now)
+
+    Returns:
+        Stream entry ID if successful, None on error
     """
     _require_server_process()
     from src.core.cache import get_redis
@@ -389,6 +235,9 @@ async def append_log_to_stream_async(
 
     try:
         async with get_redis() as r:
+            # The transaction prevents a process failure between creating a stream
+            # and assigning its retention bound. MAXLEN limits entries per stream;
+            # expiry also bounds empty stream metadata after acknowledgements.
             async with r.pipeline(transaction=True) as pipeline:
                 pipeline.xadd(stream_key, entry, maxlen=10000)
                 pipeline.expire(stream_key, TTL_EXECUTION_LOGS)
@@ -466,13 +315,12 @@ async def publish_log_to_pubsub_async(
     message: str,
     metadata: dict[str, Any] | None = None,
     timestamp: datetime | None = None,
-    sequence: int | None = None,
 ) -> None:
     """
-    Async version of publish_log_to_pubsub.
-
     Publish log entry directly to PubSub for immediate WebSocket delivery.
-    Use this in async contexts (API routes, background tasks).
+
+    This is called alongside append_log_to_stream_async for real-time streaming.
+    The stream is the source of truth; PubSub is for immediate delivery.
 
     Args:
         execution_id: Execution UUID
@@ -480,7 +328,6 @@ async def publish_log_to_pubsub_async(
         message: Log message
         metadata: Optional metadata
         timestamp: Optional timestamp
-        sequence: Monotonic sequence number for client-side ordering
     """
     _require_server_process()
     from src.core.cache import get_redis
@@ -497,79 +344,12 @@ async def publish_log_to_pubsub_async(
         "metadata": safe_metadata,
         "timestamp": ts.isoformat(),
     }
-    if sequence is not None:
-        log_entry["sequence"] = sequence
 
     try:
         async with get_redis() as r:
             await r.publish(f"bifrost:execution:{exec_id}", json.dumps(log_entry))
     except Exception as e:
         logger.warning(f"Failed to publish log to PubSub (async): {e}")
-
-
-async def log_and_broadcast_async(
-    execution_id: str | UUID,
-    level: str,
-    message: str,
-    metadata: dict[str, Any] | None = None,
-    timestamp: datetime | None = None,
-) -> str | None:
-    """
-    Async version of log_and_broadcast.
-
-    Write log to stream AND publish to PubSub in one call.
-    Use this in async contexts (API routes) to match workflow engine behavior.
-
-    Args:
-        execution_id: Execution UUID
-        level: Log level
-        message: Log message
-        metadata: Optional metadata
-        timestamp: Optional timestamp
-
-    Returns:
-        Stream entry ID if successful, None on error
-    """
-    ts = timestamp or datetime.now(timezone.utc)
-
-    # Increment async sequence counter for this execution
-    exec_id = str(execution_id)
-    seq = _async_sequence_counters.get(exec_id, 0)
-    _async_sequence_counters[exec_id] = seq + 1
-
-    # Write to stream (source of truth for persistence)
-    entry_id = await append_log_to_stream_async(
-        execution_id=execution_id,
-        level=level,
-        message=message,
-        metadata=metadata,
-        timestamp=ts,
-    )
-
-    # Publish to PubSub (immediate WebSocket delivery)
-    await publish_log_to_pubsub_async(
-        execution_id=execution_id,
-        level=level,
-        message=message,
-        metadata=metadata,
-        timestamp=ts,
-        sequence=seq,
-    )
-
-    return entry_id
-
-
-def close_thread_redis() -> None:
-    """Close the thread-local Redis connection. Call on thread cleanup."""
-    if hasattr(_local, "redis") and _local.redis is not None:
-        try:
-            _local.redis.close()
-        except Exception as e:
-            # Best-effort cleanup on thread teardown — connection may already be invalid
-            logger.debug(f"close_thread_redis ignoring close error: {e}")
-        _local.redis = None
-    if hasattr(_local, "sequence_counters"):
-        _local.sequence_counters = {}
 
 
 # =============================================================================

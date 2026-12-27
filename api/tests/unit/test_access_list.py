@@ -2137,7 +2137,6 @@ _FLAG_POLICY_SEEDS: dict[str, str] = {}
 # trusts); workflow code can write Redis today, so each one closes at the
 # cutover.
 _REDIS_AUTHORITY_READS: dict[str, tuple[int, str]] = {
-    "bifrost._logging.append_log_to_stream": (2, "cutover"),
     "bifrost._logging.append_log_to_stream_async": (2, "cutover"),
     "bifrost._logging.read_logs_from_stream": (1, "cutover"),
     "shared.app_frame_signin.consume_app_frame_signin_code": (1, "cutover"),  # One-time browser handoff to a durable human session.
