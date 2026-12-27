@@ -2137,7 +2137,6 @@ _FLAG_POLICY_SEEDS: dict[str, str] = {}
 # trusts); workflow code can write Redis today, so each one closes at the
 # cutover.
 _REDIS_AUTHORITY_READS: dict[str, tuple[int, str]] = {
-    "bifrost._logging.append_log_to_stream": (2, "cutover"),
     "bifrost._logging.append_log_to_stream_async": (2, "cutover"),
     "bifrost._logging.read_logs_from_stream": (1, "cutover"),
     "shared.app_frame_signin.consume_app_frame_signin_code": (1, "cutover"),  # One-time browser handoff to a durable human session.
@@ -2217,7 +2216,6 @@ _REDIS_PLAIN_READS: dict[str, tuple[int, str]] = {
         1,
         "Replays a chat run's events to a subscriber authorized for the run.",
     ),
-    "src.core.rate_limit.RateLimiter.get_remaining": (1, "Rate-limit counter."),
     "src.core.redis_client.RedisClient.check_agent_run_cancel_flag": (1, "Cancel flag; only stops a run."),
     "src.core.redis_client.RedisClient.get": (
         1,

@@ -459,8 +459,8 @@ class TestSolutionDeployReconcile:
         resolved = await repo._resolve_by_path_ref(f"{shared_path}::run")
         assert resolved is not None
         assert resolved.solution_id is None
-        # Name+type lookup likewise excludes the solution row.
-        by_name = await repo.get_by_name_and_type("dupname", "workflow")
+        # Name lookup likewise excludes the solution row.
+        by_name = await repo.get(name="dupname")
         assert by_name is not None
         assert by_name.solution_id is None
 

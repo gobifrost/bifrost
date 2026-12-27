@@ -111,16 +111,13 @@ def _create_project(
         return response.json(), client.api_url
 
     app, selected_api_url = asyncio.run(run())
-    try:
-        _scaffold(root, app_slug)
-        write_app_binding(
-            root,
-            AppBinding(api_url=selected_api_url, app_id=str(app["id"])),
-        )
-    except Exception:
-        # The remote row is intentionally retained: deleting it automatically
-        # would be a destructive side effect after a local filesystem failure.
-        raise
+    # If this fails, the remote row is intentionally retained: deleting it
+    # automatically would be a destructive side effect of a local filesystem failure.
+    _scaffold(root, app_slug)
+    write_app_binding(
+        root,
+        AppBinding(api_url=selected_api_url, app_id=str(app["id"])),
+    )
     return app, app_slug
 
 

@@ -1,0 +1,12 @@
+{
+  "key": "pr:1837",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: unused file storage code is removed and one decorator parser is shared. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1837"
+    ]
+  }
+}

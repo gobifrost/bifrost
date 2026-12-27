@@ -12,7 +12,6 @@ from src.core.cache.data_provider_cache import (
     compute_param_hash,
     data_provider_cache_key,
     get_cached_result,
-    invalidate_data_provider,
 )
 
 
@@ -165,41 +164,3 @@ class TestCacheResult:
 
             call_args = mock_redis.setex.call_args
             assert call_args[0][1] == TTL_DATA_PROVIDER
-
-
-class TestInvalidateDataProvider:
-    """Tests for cache invalidation."""
-
-    @pytest.mark.asyncio
-    async def test_invalidate_specific_params(self):
-        """Invalidates specific parameter combination."""
-        mock_redis = AsyncMock()
-        mock_redis.scan = AsyncMock(return_value=(0, [
-            "bifrost:v3:org:org-123:dp:workflow-123:authority-a:abc123",
-        ]))
-        mock_redis.delete = AsyncMock(return_value=1)
-
-        with patch("src.core.cache.data_provider_cache.get_redis") as mock_get_redis:
-            mock_get_redis.return_value.__aenter__ = AsyncMock(return_value=mock_redis)
-            mock_get_redis.return_value.__aexit__ = AsyncMock(return_value=None)
-
-            await invalidate_data_provider("org-123", "workflow-123", {"id": 1})
-            mock_redis.delete.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_invalidate_all_for_provider(self):
-        """Invalidates all cached results for a data provider."""
-        mock_redis = AsyncMock()
-        mock_redis.scan = AsyncMock(return_value=(0, [
-            "bifrost:v3:org:org-123:dp:workflow-123:authority-a:abc123",
-            "bifrost:v3:org:org-123:dp:workflow-123:authority-b:def456",
-        ]))
-        mock_redis.delete = AsyncMock(return_value=2)
-
-        with patch("src.core.cache.data_provider_cache.get_redis") as mock_get_redis:
-            mock_get_redis.return_value.__aenter__ = AsyncMock(return_value=mock_redis)
-            mock_get_redis.return_value.__aexit__ = AsyncMock(return_value=None)
-
-            await invalidate_data_provider("org-123", "workflow-123", None)
-            mock_redis.scan.assert_called()
-            mock_redis.delete.assert_called()

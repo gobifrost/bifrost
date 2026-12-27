@@ -97,18 +97,6 @@ class UserInviteService:
 
         return invite, user
 
-    async def status_for(self, user: User) -> str:
-        if user.is_registered or await self._has_oauth_account(user.id):
-            return InviteStatus.ACTIVE
-        invite = await self._get_for_user(user.id)
-        if invite is None:
-            return InviteStatus.NEVER_INVITED
-        if invite.revoked_at is not None:
-            return InviteStatus.NEVER_INVITED
-        if invite.expires_at < datetime.now(timezone.utc):
-            return InviteStatus.EXPIRED
-        return InviteStatus.PENDING
-
     async def statuses_for(self, users: list[User]) -> dict[UUID, str]:
         """Resolve invite status for a user collection with two bounded queries."""
         if not users:

@@ -11,15 +11,31 @@ from sqlalchemy import event
 
 from shared.builtin_roles import USER_ROLE_ID
 from src.core.principal import UserPrincipal
-from src.models.contracts.events import EventSourceUpdate, EventSubscriptionCreate
-from src.models.enums import EventSourceType
-from src.models.orm.events import Event, EventSource, EventSubscription
+from src.models.contracts.events import (
+    DynamicValuesRequest,
+    EventSourceUpdate,
+    EventSubscriptionCreate,
+    EventSubscriptionUpdate,
+)
+from src.models.enums import EventDeliveryStatus, EventSourceType
+from src.models.orm.events import Event, EventDelivery, EventSource, EventSubscription
 from src.models.orm.organizations import Organization
 from src.models.orm.users import Role, RolePermission, User, UserRole, UserRoleBoundary
 from src.models.orm.workflows import Workflow
-from src.routers.events import create_subscription, list_sources, update_source
+from src.routers.events import (
+    create_subscription,
+    delete_subscription,
+    get_dynamic_values,
+    get_event,
+    get_subscription,
+    list_events,
+    list_sources,
+    update_source,
+    update_subscription,
+)
 from src.services.authorization.enforce import load_caller
 from src.services.webhooks.auth import build_webhook_integration_credentials
+from tests.helpers.authorization import admin_caller
 
 
 async def _scoped_person(db, *permissions: str):
@@ -200,3 +216,112 @@ async def test_webhook_credentials_refuse_before_database_or_provider_io_without
     assert error.value.status_code == 403
     execute.assert_not_awaited()
     decrypt.assert_not_called()
+
+
+def _subscription_calls(source_id, subscription_id, principal, db):
+    ctx = SimpleNamespace(user=SimpleNamespace(email="actor@contoso.example"))
+    return {
+        "get": lambda: get_subscription(source_id, subscription_id, ctx, principal, db),
+        "update": lambda: update_subscription(
+            source_id, subscription_id, EventSubscriptionUpdate(is_active=False), ctx, principal, db
+        ),
+        "delete": lambda: delete_subscription(source_id, subscription_id, ctx, principal, db),
+    }
+
+
+@pytest.mark.parametrize("operation", ["get", "update", "delete"])
+async def test_subscription_operations_check_the_source_then_its_own_subscription(
+    db_session, operation
+):
+    principal, home, foreign = await _scoped_person(
+        db_session, "events.read", "events.readwrite"
+    )
+    source = await _source(db_session, home.id, "Contoso source")
+    other = await _source(db_session, home.id, "Other Contoso source")
+    hidden = await _source(db_session, foreign.id, "Fabrikam source")
+    subscription, hidden_subscription = (
+        EventSubscription(event_source_id=row.id, created_by="test") for row in (source, hidden)
+    )
+    db_session.add_all([subscription, hidden_subscription])
+    await db_session.flush()
+
+    for source_id, subscription_id, detail in (
+        (uuid4(), subscription.id, "Event source not found"),
+        (hidden.id, hidden_subscription.id, "Event source not found"),
+        (other.id, subscription.id, "Subscription not found"),
+    ):
+        with pytest.raises(HTTPException) as error:
+            await _subscription_calls(source_id, subscription_id, principal, db_session)[operation]()
+        assert (error.value.status_code, error.value.detail) == (404, detail)
+
+    await _subscription_calls(source.id, subscription.id, principal, db_session)[operation]()
+
+
+@pytest.mark.parametrize("operation", ["update", "delete"])
+async def test_subscription_writes_need_more_than_read(db_session, operation):
+    principal, home, _foreign = await _scoped_person(db_session, "events.read")
+    source = await _source(db_session, home.id, "Contoso source")
+    subscription = EventSubscription(event_source_id=source.id, created_by="test")
+    db_session.add(subscription)
+    await db_session.flush()
+
+    with pytest.raises(HTTPException) as error:
+        await _subscription_calls(source.id, subscription.id, principal, db_session)[operation]()
+
+    assert error.value.status_code == 403
+
+
+async def test_event_reads_count_deliveries_and_hide_foreign_events(db_session):
+    principal, home, foreign = await _scoped_person(db_session, "events.read")
+    source = await _source(db_session, home.id, "Contoso source")
+    hidden = await _source(db_session, foreign.id, "Fabrikam source")
+    now = datetime.now(timezone.utc)
+    seen, unseen = (
+        Event(event_source_id=row.id, received_at=now, data={"id": 1}) for row in (source, hidden)
+    )
+    subscriptions = [
+        EventSubscription(event_source_id=source.id, created_by="test") for _ in range(3)
+    ]
+    db_session.add_all([seen, unseen, *subscriptions])
+    await db_session.flush()
+    db_session.add_all([
+        EventDelivery(event_id=seen.id, event_subscription_id=sub.id, status=status)
+        for sub, status in zip(
+            subscriptions,
+            (EventDeliveryStatus.SUCCESS, EventDeliveryStatus.FAILED, EventDeliveryStatus.PENDING),
+            strict=True,
+        )
+    ])
+    await db_session.flush()
+
+    single = await get_event(seen.id, SimpleNamespace(), principal, db_session)
+    listed = await list_events(
+        source.id, SimpleNamespace(), principal, db_session,
+        event_status=None, event_type=None, since=None, until=None, limit=100, offset=0,
+    )
+
+    assert (single.delivery_count, single.success_count, single.failed_count) == (3, 1, 1)
+    assert single.event_source_name == "Contoso source"
+    assert listed.items == [single]
+    for event_id in (unseen.id, uuid4()):
+        with pytest.raises(HTTPException) as error:
+            await get_event(event_id, SimpleNamespace(), principal, db_session)
+        assert error.value.status_code == 404
+
+
+async def test_dynamic_values_report_unresolvable_credentials_as_a_bad_request(monkeypatch):
+    monkeypatch.setattr(
+        "src.routers.events._require_event_target", AsyncMock(return_value=admin_caller())
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await get_dynamic_values(
+            "microsoft_graph",
+            DynamicValuesRequest(operation="list_users", integration_id=uuid4()),
+            SimpleNamespace(),
+            SimpleNamespace(),
+            AsyncMock(),
+        )
+
+    assert error.value.status_code == 400
+    assert error.value.detail == "Select an organization to authenticate this webhook"

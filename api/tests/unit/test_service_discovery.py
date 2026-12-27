@@ -136,14 +136,12 @@ def test_ast_parser_accepts_service_forms():
     """Bare and called @service forms parse (parity with @workflow)."""
     import ast as py_ast
 
-    from src.services.file_storage.ast_parser import ASTMetadataParser
+    from src.services.file_storage.ast_parser import parse_decorator
 
-    parser = ASTMetadataParser()
-
-    assert parser.parse_decorator(
+    assert parse_decorator(
         py_ast.parse("@service\ndef f(): pass").body[0].decorator_list[0]
     ) == ("service", {})
-    parsed = parser.parse_decorator(
+    parsed = parse_decorator(
         py_ast.parse('@service(name="X")\ndef f(): pass').body[0].decorator_list[0]
     )
     assert parsed is not None

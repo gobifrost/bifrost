@@ -100,33 +100,6 @@ async def read_solution_file(
     return await storage.read_uploaded_file(row)
 
 
-async def iter_solution_file_chunks(
-    db: AsyncSession,
-    install_id: UUID,
-    location: str,
-    path: str,
-    *,
-    chunk_size: int = 8 * 1024 * 1024,
-) -> AsyncIterator[bytes]:
-    """Yield a solution-owned file's bytes from S3 in bounded chunks."""
-    row = (
-        await db.execute(
-            select(FileMetadata.s3_key).where(
-                FileMetadata.solution_id == install_id,
-                FileMetadata.location == location,
-                FileMetadata.path == path,
-            )
-        )
-    ).scalar_one_or_none()
-    if row is None:
-        raise FileNotFoundError(
-            f"No file for install {install_id}: location={location!r} path={path!r}"
-        )
-    storage = FileStorageService(db)
-    async for chunk in storage.iter_raw_s3_chunks(row, chunk_size=chunk_size):
-        yield chunk
-
-
 async def write_solution_file(
     db: AsyncSession,
     install_id: UUID,

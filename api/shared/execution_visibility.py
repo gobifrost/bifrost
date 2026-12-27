@@ -8,14 +8,11 @@ through the second clause; its children keep the root's
 the ``executions.read.all`` power, decided by each caller. Cancelling a
 scheduled execution follows the same rule.
 
-One rule in three shapes: a SQL filter, a row check, and a Redis pending
-record check (an execution the worker has not persisted yet).
+One rule in two shapes: a SQL filter and a row check.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, and_, or_
@@ -51,20 +48,4 @@ def is_own_execution(
         and str(started_by_user_id) == me
         and root_execution_id is not None
         and str(root_execution_id) == str(execution_id)
-    )
-
-
-def is_own_pending_execution(user_id: UUID | str, execution_id: UUID | str, pending: Mapping[str, Any]) -> bool:
-    """A Redis pending record, judged as ``is_own_execution``.
-
-    Records written before lineage was recorded carry none; only their
-    ``user_id`` decides.
-    """
-    lineage = pending.get("lineage") or {}
-    return is_own_execution(
-        user_id,
-        execution_id=execution_id,
-        executed_by=pending.get("user_id"),
-        started_by_user_id=lineage.get("started_by_user_id"),
-        root_execution_id=lineage.get("root_execution_id"),
     )

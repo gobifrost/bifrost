@@ -79,7 +79,7 @@ class TestWebSocketConnection:
     ):
         """An epoch change closes a live socket before inbound or outbound data."""
         from sqlalchemy import text
-        from src.core.pubsub import publish_user_notification
+        from src.core.pubsub import manager
 
         ws_url = f"{e2e_ws_url}/ws/connect"
         extra_headers = websocket_headers(platform_admin)
@@ -99,12 +99,10 @@ class TestWebSocketConnection:
                         "channels": [f"user:{platform_admin.user_id}"],
                     }))
                 else:
-                    await publish_user_notification(
-                        platform_admin.user_id,
-                        "info",
-                        "Epoch guard",
-                        "This notification must not reach the stale socket.",
-                    )
+                    await manager.broadcast(f"user:{platform_admin.user_id}", {
+                        "type": "notification",
+                        "message": "This must not reach the stale socket.",
+                    })
                 with pytest.raises(ConnectionClosedError) as closed:
                     await ws.recv()
                 assert closed.value.rcvd is not None

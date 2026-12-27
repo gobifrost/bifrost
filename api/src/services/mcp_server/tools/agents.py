@@ -13,36 +13,13 @@ from typing import Any
 from src.services.mcp_server.tool_result import ToolResult
 
 from src.services.mcp_server.tool_result import error_result, success_result
-from src.services.mcp_server.tools._http_bridge import call_rest, rest_client
-
-
-def _ref_error_payload(exc: Exception) -> dict[str, Any]:
-    from bifrost.refs import AmbiguousRefError, RefNotFoundError
-
-    if isinstance(exc, AmbiguousRefError):
-        return {"kind": exc.kind, "value": exc.value, "candidates": exc.candidates}
-    if isinstance(exc, RefNotFoundError):
-        return {"kind": exc.kind, "value": exc.value}
-    return {"detail": str(exc)}
-
-
-def _rest_error(action: str, status_code: int, body: Any) -> ToolResult:
-    detail = body.get("detail") if isinstance(body, dict) else None
-    if isinstance(detail, dict):
-        message = detail.get("message") or detail.get("detail")
-    else:
-        message = detail
-    return error_result(
-        str(message) if message else f"{action} failed: HTTP {status_code}",
-        {"status_code": status_code, "body": body},
-    )
-
-
-async def _resolve_ref(context: Any, kind: str, value: str) -> str:
-    from bifrost.refs import RefResolver
-
-    async with rest_client(context) as http:
-        return await RefResolver(http).resolve(kind, value)  # type: ignore[arg-type]
+from src.services.mcp_server.tools._http_bridge import (
+    call_rest,
+    ref_error_payload,
+    resolve_ref,
+    rest_client,
+    rest_error,
+)
 
 
 async def _assemble_agent_body(
@@ -109,7 +86,7 @@ async def bifrost_agent_list(
         params=params,
     )
     if status_code != 200:
-        return _rest_error("List Agents", status_code, body)
+        return rest_error("List Agents", status_code, body)
     agents = body if isinstance(body, list) else []
     return success_result(
         f"Found {len(agents)} Agent(s)",
@@ -123,11 +100,11 @@ async def bifrost_agent_get(context: Any, agent_ref: str) -> ToolResult:
     if not agent_ref:
         return error_result("agent_ref is required")
     try:
-        agent_id = await _resolve_ref(context, "agent", agent_ref)
+        agent_id = await resolve_ref(context, "agent", agent_ref)
     except Exception as exc:
         return error_result(
             f"Could not resolve Agent {agent_ref!r}",
-            _ref_error_payload(exc),
+            ref_error_payload(exc),
         )
     status_code, body = await call_rest(
         context,
@@ -135,7 +112,7 @@ async def bifrost_agent_get(context: Any, agent_ref: str) -> ToolResult:
         f"/api/agents/{agent_id}",
     )
     if status_code != 200:
-        return _rest_error("Get Agent", status_code, body)
+        return rest_error("Get Agent", status_code, body)
     payload = body if isinstance(body, dict) else {"body": body}
     return success_result(f"Agent: {payload.get('name', agent_id)}", payload)
 
@@ -194,7 +171,7 @@ async def bifrost_agent_create(
             scope=scope,
         )
     except Exception as exc:
-        return error_result(f"Invalid Agent input: {exc}", _ref_error_payload(exc))
+        return error_result(f"Invalid Agent input: {exc}", ref_error_payload(exc))
     status_code, response = await call_rest(
         context,
         "POST",
@@ -202,7 +179,7 @@ async def bifrost_agent_create(
         json_body=body,
     )
     if status_code != 201:
-        return _rest_error("Create Agent", status_code, response)
+        return rest_error("Create Agent", status_code, response)
     payload = response if isinstance(response, dict) else {"body": response}
     return success_result(f"Created Agent: {payload.get('name', name)}", payload)
 
@@ -234,7 +211,7 @@ async def bifrost_agent_update(
     if not agent_ref:
         return error_result("agent_ref is required")
     try:
-        agent_id = await _resolve_ref(context, "agent", agent_ref)
+        agent_id = await resolve_ref(context, "agent", agent_ref)
         body = await _assemble_agent_body(
             context,
             {
@@ -260,7 +237,7 @@ async def bifrost_agent_update(
             scope=scope,
         )
     except Exception as exc:
-        return error_result(f"Invalid Agent input: {exc}", _ref_error_payload(exc))
+        return error_result(f"Invalid Agent input: {exc}", ref_error_payload(exc))
     if not body:
         return error_result("No updates provided")
     status_code, response = await call_rest(
@@ -270,7 +247,7 @@ async def bifrost_agent_update(
         json_body=body,
     )
     if status_code != 200:
-        return _rest_error("Update Agent", status_code, response)
+        return rest_error("Update Agent", status_code, response)
     payload = response if isinstance(response, dict) else {"body": response}
     return success_result(f"Updated Agent: {payload.get('name', agent_id)}", payload)
 
@@ -281,11 +258,11 @@ async def bifrost_agent_delete(context: Any, agent_ref: str) -> ToolResult:
     if not agent_ref:
         return error_result("agent_ref is required")
     try:
-        agent_id = await _resolve_ref(context, "agent", agent_ref)
+        agent_id = await resolve_ref(context, "agent", agent_ref)
     except Exception as exc:
         return error_result(
             f"Could not resolve Agent {agent_ref!r}",
-            _ref_error_payload(exc),
+            ref_error_payload(exc),
         )
     status_code, body = await call_rest(
         context,
@@ -293,7 +270,7 @@ async def bifrost_agent_delete(context: Any, agent_ref: str) -> ToolResult:
         f"/api/agents/{agent_id}",
     )
     if status_code != 204:
-        return _rest_error("Delete Agent", status_code, body)
+        return rest_error("Delete Agent", status_code, body)
     return success_result(f"Deleted Agent {agent_id}", {"deleted": agent_id})
 
 

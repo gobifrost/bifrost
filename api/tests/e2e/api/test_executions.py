@@ -215,11 +215,11 @@ class TestAsyncExecution:
     def test_running_execution_completes_after_redis_tracking_loss(
         self, e2e_client, platform_admin, async_workflow
     ):
-        """Deleting both Redis tracking records must not orphan the DB row."""
+        """Deleting the Redis lease must not orphan the DB row."""
         import redis
 
         from src.config import get_settings
-        from src.core.cache.keys import active_execution_key, execution_pending_key
+        from src.core.cache.keys import active_execution_key
 
         response = e2e_client.post(
             "/api/workflows/execute",
@@ -256,10 +256,7 @@ class TestAsyncExecution:
             running = poll_until(check_running_with_lease, max_wait=10.0)
             assert running is not None, "Execution never reached Running with a lease"
 
-            redis_client.delete(
-                active_execution_key(execution_id),
-                execution_pending_key(execution_id),
-            )
+            redis_client.delete(active_execution_key(execution_id))
 
             def check_completed():
                 detail = e2e_client.get(

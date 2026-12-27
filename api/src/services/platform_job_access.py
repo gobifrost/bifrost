@@ -7,7 +7,6 @@ from sqlalchemy import and_, or_, true
 from src.models.orm.platform_jobs import PlatformJob
 from src.services.authorization.enforce import (
     Caller,
-    allows_permission,
     permitted_organizations,
     PermissionDenied,
     require_named_permission,
@@ -37,19 +36,6 @@ def require_platform_job_access(
 def platform_job_owned_by(caller: Caller, job: PlatformJob) -> bool:
     """Whether the original caller requested this durable job."""
     return caller.ctx is not None and job.requested_by_user_id == str(caller.ctx.user_id)
-
-
-def can_read_platform_job(caller: Caller, job: PlatformJob, *, cancel: bool = False) -> bool:
-    """Own reachable jobs are visible; other jobs need the scoped named power."""
-    if not user_reach(caller).covers(job.organization_id):
-        return False
-    if platform_job_owned_by(caller, job):
-        return True
-    return allows_permission(
-        caller,
-        "platformjobs.readwrite.all" if cancel else "platformjobs.read.all",
-        job.organization_id,
-    )
 
 
 def platform_job_visibility_filter(caller: Caller):

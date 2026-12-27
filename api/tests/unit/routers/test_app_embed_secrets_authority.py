@@ -25,7 +25,7 @@ async def test_settings_only_cannot_create_or_receive_raw_embed_secret() -> None
             "src.routers.app_embed_secrets._require_embed_secret_permission",
             new=AsyncMock(side_effect=[settings_allowed_app, secrets_denied]),
         ) as require_permission,
-        patch("src.routers.app_embed_secrets.secrets.token_urlsafe") as generate_secret,
+        patch("src.services.embed_secrets.secrets.token_urlsafe") as generate_secret,
     ):
         with pytest.raises(HTTPException) as exc_info:
             await create_embed_secret(
