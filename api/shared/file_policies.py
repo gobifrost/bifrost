@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
@@ -12,7 +12,6 @@ from shared.path_matching import normalize_path, path_matches_prefix
 from shared.policies.evaluate import evaluate
 from src.models.contracts.policies import FileAction, FilePolicies
 
-FileResolver = Callable[[str], Any]
 
 
 class _PrefixPolicy(Protocol):

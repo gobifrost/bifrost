@@ -54,75 +54,13 @@ class AppStorageService:
     # Sync preview from repo
     # -----------------------------------------------------------------
 
-    async def sync_preview(self, app_id: str, source_dir_in_repo: str) -> int:
-        """Copy all files from _repo/{source_dir}/ to _apps/{app_id}/preview/.
-
-        Removes stale preview files that no longer exist in the source.
-
-        Args:
-            app_id: Application UUID as string.
-            source_dir_in_repo: Directory path within _repo/ (e.g. "apps/tickbox-grc/").
-
-        Returns:
-            Number of files synced.
-        """
-        from src.services.app_resource_limits import validate_app_source_metadata
-        from src.services.repo_storage import REPO_PREFIX
-
-        source_prefix = f"{REPO_PREFIX}{source_dir_in_repo.rstrip('/')}/"
-        preview_prefix = self._key(app_id, "preview")
-
-        async with self._get_store() as client:
-            source_entries = await self._list_keys_with_sizes(client, source_prefix)
-            source_keys = list(source_entries)
-            validate_app_source_metadata({
-                key[len(source_prefix):]: size
-                for key, size in source_entries.items()
-                if key[len(source_prefix):]
-            })
-
-            # List existing preview files
-            existing_preview_keys = await self._list_keys(client, preview_prefix)
-            existing_relative = {
-                k[len(preview_prefix):] for k in existing_preview_keys
-            }
-
-            synced = 0
-            new_relative: set[str] = set()
-
-            for source_key in source_keys:
-                # Derive relative path within the app dir
-                rel_path = source_key[len(source_prefix):]
-                if not rel_path:
-                    continue
-
-                new_relative.add(rel_path)
-                dest_key = f"{preview_prefix}{rel_path}"
-
-                # Copy from source to preview
-                await client.copy(await client.stat(source_key), dest_key)
-                synced += 1
-
-            # Remove stale preview files
-            stale = existing_relative - new_relative
-            for rel_path in stale:
-                await client.delete(f"{preview_prefix}{rel_path}")
-
-            if stale:
-                logger.info(f"Removed {len(stale)} stale preview files for app {app_id}")
-
-            logger.info(f"Synced {synced} files to preview for app {app_id}")
-
-        await self.invalidate_render_cache(app_id)
-        return synced
-
     async def sync_preview_compiled(
         self, app_id: str, source_dir_in_repo: str
     ) -> tuple[int, list[str]]:
         """Compile source files and write compiled JS to preview.
 
-        Like sync_preview, but compiles .tsx/.ts files via AppCompilerService
-        before writing to _apps/{app_id}/preview/.
+        Copies _repo/{source_dir}/ to _apps/{app_id}/preview/, compiling
+        .tsx/.ts files via AppCompilerService, and removes stale preview files.
 
         Args:
             app_id: Application UUID as string.
