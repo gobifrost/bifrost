@@ -46,59 +46,6 @@ def normalize_organization_tags(tags: list[str]) -> list[str]:
 # ==================== ORGANIZATION MODELS ====================
 
 
-class Organization(BaseModel):
-    """Organization entity (response model)"""
-    id: str = Field(..., description="Organization ID (GUID)")
-    name: str = Field(..., min_length=1, max_length=200)
-    domain: str | None = Field(
-        None, description="Email domain for auto-provisioning users (e.g., 'acme.com')")
-    is_active: bool = Field(default=True)
-    is_provider: bool = Field(default=False, description="Provider organization (immutable, cannot be deleted)")
-    created_at: datetime
-    created_by: str
-    updated_at: datetime
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class CreateOrganizationRequest(BaseModel):
-    """Request model for creating an organization"""
-    name: str = Field(..., min_length=1, max_length=200)
-    domain: str | None = Field(
-        None, description="Email domain for auto-provisioning users (e.g., 'acme.com')")
-
-    @field_validator('domain')
-    @classmethod
-    def validate_domain(cls, v):
-        """Validate domain format (no @ symbol, just the domain)"""
-        if v is not None:
-            v = v.strip().lower()
-            if '@' in v:
-                raise ValueError("Domain should not include '@' symbol (e.g., use 'acme.com' not '@acme.com')")
-            if not v or '.' not in v:
-                raise ValueError("Domain must be a valid format (e.g., 'acme.com')")
-        return v
-
-
-class UpdateOrganizationRequest(BaseModel):
-    """Request model for updating an organization"""
-    name: str | None = Field(default=None, min_length=1, max_length=200)
-    domain: str | None = Field(default=None, description="Email domain for auto-provisioning users")
-    is_active: bool | None = None
-
-    @field_validator('domain')
-    @classmethod
-    def validate_domain(cls, v):
-        """Validate domain format (no @ symbol, just the domain)"""
-        if v is not None:
-            v = v.strip().lower()
-            if '@' in v:
-                raise ValueError("Domain should not include '@' symbol (e.g., use 'acme.com' not '@acme.com')")
-            if not v or '.' not in v:
-                raise ValueError("Domain must be a valid format (e.g., 'acme.com')")
-        return v
-
-
 # CRUD Pattern Models for Organization
 class OrganizationBase(BaseModel):
     """Shared organization fields."""

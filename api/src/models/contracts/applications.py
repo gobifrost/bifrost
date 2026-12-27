@@ -333,49 +333,7 @@ class ApplicationRollbackRequest(BaseModel):
     )
 
 
-# ==================== VERSION HISTORY MODELS ====================
-
-
-class VersionHistoryEntry(BaseModel):
-    """A single entry in the version history."""
-
-    version: int
-    definition: dict[str, Any]
-    published_at: datetime
-    published_by: str | None
-    message: str | None
-
-    @field_serializer("published_at")
-    def serialize_dt(self, dt: datetime) -> str:
-        return dt.isoformat()
-
-
-class VersionHistoryResponse(BaseModel):
-    """Response for version history endpoint."""
-
-    history: list[VersionHistoryEntry]
-
-
 # ==================== APP FILE MODELS ====================
-
-
-class AppFileBase(BaseModel):
-    """Shared code file fields."""
-
-    path: str = Field(
-        min_length=1,
-        max_length=500,
-        description="File path within the app (e.g., 'pages/clients/[id]', 'components/Button')",
-    )
-
-
-class AppFileCreate(AppFileBase):
-    """Input for creating a code file."""
-
-    source: str = Field(
-        default="",
-        description="Original source code",
-    )
 
 
 class AppFileUpdate(BaseModel):
@@ -400,30 +358,6 @@ class AppFileMoveRequest(BaseModel):
 
     source_path: str = Field(min_length=1, max_length=500)
     destination_path: str = Field(min_length=1, max_length=500)
-
-
-class AppFileResponse(AppFileBase):
-    """Full code file response."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    app_version_id: UUID = Field(description="ID of the version this file belongs to")
-    source: str = Field(description="Original source code")
-    compiled: str | None = Field(default=None, description="Compiled output")
-    created_at: datetime
-    updated_at: datetime
-
-    @field_serializer("created_at", "updated_at")
-    def serialize_dt(self, dt: datetime) -> str:
-        return dt.isoformat()
-
-
-class AppFileListResponse(BaseModel):
-    """Response for listing code files."""
-
-    files: list[AppFileResponse]
-    total: int
 
 
 # ==================== SIMPLE FILE MODELS (S3-backed) ====================

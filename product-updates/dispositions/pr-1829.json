@@ -1,0 +1,12 @@
+{
+  "key": "pr:1829",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: unused API models are removed. The OpenAPI document does not change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1829"
+    ]
+  }
+}

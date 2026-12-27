@@ -152,20 +152,6 @@ class GitHubBranchesResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class WorkspaceAnalysisResponse(BaseModel):
-    """Response with workspace analysis - simplified for replace-only strategy"""
-    workspace_status: Literal["empty", "has_files_no_git", "is_git_repo", "is_different_git_repo"] = Field(
-        ...,
-        description="Current state of the workspace directory"
-    )
-    file_count: int = Field(..., description="Number of files in workspace (excluding .git)")
-    existing_remote: str | None = Field(default=None, description="URL of existing Git remote (if any)")
-    requires_confirmation: bool = Field(..., description="Whether user needs to confirm replacing workspace")
-    backup_will_be_created: bool = Field(default=True, description="Indicates a backup will be created before replacing")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
 class CreateRepoRequest(BaseModel):
     """Request to create a new GitHub repository"""
     name: str = Field(..., min_length=1, description="Repository name")
@@ -176,53 +162,11 @@ class CreateRepoRequest(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class GitHubConfigEntity(BaseModel):
-    """GitHub integration configuration stored in Config table"""
-    status: Literal["disconnected", "token_saved", "configured"] = Field(
-        ...,
-        description="Integration status: disconnected (inactive), token_saved (validated), configured (ready)"
-    )
-    token_config_key: str | None = Field(default=None, description="Config key containing the encrypted GitHub token")
-    repo_url: str | None = Field(default=None, description="Configured repository URL")
-    production_branch: str | None = Field(default=None, description="Production branch to sync with")
-    updated_at: datetime | None = Field(default=None, description="Last update timestamp")
-    updated_by: str | None = Field(default=None, description="User who last updated configuration")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
 class CreateRepoResponse(BaseModel):
     """Response after creating a new repository"""
     full_name: str = Field(..., description="Full repository name (owner/repo)")
     url: str = Field(..., description="Repository URL")
     clone_url: str = Field(..., description="HTTPS clone URL")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class FetchFromGitHubResponse(BaseModel):
-    """Response after fetching from remote"""
-    success: bool = Field(..., description="Whether fetch was successful")
-    commits_ahead: int = Field(default=0, description="Number of local commits ahead of remote")
-    commits_behind: int = Field(default=0, description="Number of commits behind remote")
-    error: str | None = Field(default=None, description="Error message if fetch failed")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class CommitAndPushRequest(BaseModel):
-    """Request to commit and push changes"""
-    message: str = Field(..., min_length=1, description="Commit message")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class CommitAndPushResponse(BaseModel):
-    """Response after commit and push"""
-    success: bool = Field(..., description="Whether operation succeeded")
-    commit_sha: str | None = Field(default=None, description="SHA of created commit")
-    files_committed: int = Field(..., description="Number of files committed")
-    error: str | None = Field(default=None, description="Error message if operation failed")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -292,20 +236,6 @@ class WorkflowReference(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class OrphanInfo(BaseModel):
-    """Information about a workflow that will become orphaned."""
-    workflow_id: str = Field(..., description="Workflow UUID")
-    workflow_name: str = Field(..., description="Workflow display name")
-    function_name: str = Field(..., description="Python function name")
-    last_path: str = Field(..., description="Last known file path")
-    used_by: list[WorkflowReference] = Field(
-        default_factory=list,
-        description="Entities using this workflow"
-    )
-
-    model_config = ConfigDict(from_attributes=True)
-
-
 class PreflightIssue(BaseModel):
     """A single issue found during preflight validation."""
     path: str = Field(...)
@@ -323,14 +253,6 @@ class PreflightResult(BaseModel):
     """Result of preflight validation."""
     valid: bool = Field(...)
     issues: list[PreflightIssue] = Field(default_factory=list)
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class GitJobResponse(BaseModel):
-    """Response when a git operation is queued as a background job."""
-    job_id: str = Field(..., description="Job ID for tracking progress via WebSocket")
-    status: str = Field(default="queued", description="Job status")
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -574,34 +496,6 @@ class DiscardResult(BaseModel):
     error: str | None = Field(default=None, description="Error message if failed")
 
     model_config = ConfigDict(from_attributes=True)
-
-
-class ConfirmDeletionsRequest(BaseModel):
-    """Request to confirm or skip pending entity deletions after sync."""
-    token: str = Field(..., description="Deletion token from SyncResult")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class ConfirmDeletionsResult(BaseModel):
-    """Result of confirming or skipping pending deletions."""
-    success: bool = Field(..., description="Whether operation succeeded")
-    deleted_count: int = Field(default=0, description="Number of entities deleted")
-    entity_changes: list[EntityChange] = Field(default_factory=list, description="Entities that were deleted")
-    error: str | None = Field(default=None, description="Error message if failed")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class SyncPreviewRequest(BaseModel):
-    """Request body for sync preview (currently empty, reserved for future filters)."""
-    pass
-
-
-class SyncExecuteRequest(BaseModel):
-    """Request to execute a sync with conflict resolutions."""
-    conflict_resolutions: dict[str, str] = Field(default_factory=dict)
-    confirm_orphans: bool = False
 
 
 # ==================== ORPHAN MANAGEMENT MODELS ====================
