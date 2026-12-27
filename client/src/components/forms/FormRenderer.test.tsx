@@ -24,7 +24,13 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderWithProviders, screen, waitFor, fireEvent } from "@/test-utils";
+import {
+	act,
+	renderWithProviders,
+	screen,
+	waitFor,
+	fireEvent,
+} from "@/test-utils";
 import type { FormField } from "@/lib/client-types";
 
 // Mock the submit mutation. Each test can override mutateAsync/isPending.
@@ -1319,6 +1325,29 @@ describe("auto_fill", () => {
 });
 
 describe("multi_select", () => {
+	it("preserves the control for a provider field saved without a name", async () => {
+		mockGetOptions.mockRejectedValue(new Error("Provider field not found"));
+		await act(async () => {
+			renderWithProviders(
+				<FormRenderer
+					form={makeForm([
+						{
+							name: "",
+							label: "Sites",
+							type: "multi_select",
+							has_dynamic_options: true,
+							help_text: "Pick every site",
+						},
+					])}
+				/>,
+			);
+		});
+
+		expect(mockGetOptions).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole("combobox")).toBeEnabled();
+		expect(screen.getByText("Pick every site")).toBeInTheDocument();
+	});
+
 	it("splits a comma-separated default and submits the values as a list", async () => {
 		const { user } = renderWithProviders(
 			<FormRenderer

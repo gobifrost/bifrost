@@ -1167,12 +1167,18 @@ function FormRendererInner({
 
 			case "multi_select": {
 				const dynamic = hasDynamicOptions(field);
-				const cacheKey = providerCacheKey(field);
+				const cacheKey = dynamic ? providerCacheKey(field) : undefined;
+				const providerOptions = cacheKey
+					? dataProviderState.options[cacheKey]
+					: undefined;
 				const isLoadingOptions =
-					dynamic && !!dataProviderState.loading[cacheKey];
-				const providerError = dynamic
+					!!cacheKey && !!dataProviderState.loading[cacheKey];
+				const providerError = cacheKey
 					? dataProviderState.errors[cacheKey]
 					: undefined;
+				const isWaitingForOptions =
+					!!cacheKey &&
+					!dataProviderState.successfullyLoaded.has(cacheKey);
 				const currentValue = Array.isArray(formValues[field.name])
 					? (formValues[field.name] as string[])
 					: [];
@@ -1184,9 +1190,7 @@ function FormRendererInner({
 							id={field.name}
 							options={
 								dynamic
-									? toComboboxOptions(
-											dataProviderState.options[cacheKey],
-										)
+									? toComboboxOptions(providerOptions)
 									: (field.options ?? [])
 							}
 							value={currentValue}
@@ -1200,13 +1204,7 @@ function FormRendererInner({
 							}
 							emptyText="No options available"
 							isLoading={isLoadingOptions}
-							disabled={
-								isLoadingOptions ||
-								(dynamic &&
-									!dataProviderState.successfullyLoaded.has(
-										cacheKey,
-									))
-							}
+							disabled={isLoadingOptions || isWaitingForOptions}
 						/>
 						{providerError && (
 							<p className="text-sm text-destructive">
