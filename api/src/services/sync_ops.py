@@ -2,17 +2,15 @@
 Sync Operation Dataclasses
 
 Declarative database operations used by the manifest import pipeline.
-Each Op describes a single DB mutation and exposes:
-
-  - execute(db): carries out the mutation against an AsyncSession
-  - describe(): returns a human-readable string for validation output / dry-run
+Each Op describes a single DB mutation and exposes ``execute(db)``, which
+carries it out against an AsyncSession.
 
 These ops intentionally avoid PostgreSQL-specific constructs (no ON CONFLICT)
 so that they stay testable with any SQLAlchemy-compatible backend.
 
 Usage example::
 
-    ops: list[Upsert | SyncRoles | MergeRoles | Delete | Deactivate] = []
+    ops: list[Upsert | SyncRoles | MergeRoles] = []
     ops.append(Upsert(model=Workflow, id=wf_id, values={"name": "my_wf"}))
     ops.append(SyncRoles(
         junction_model=WorkflowRole,
@@ -60,14 +58,12 @@ class Upsert:
         match_on: Strategy used to locate an existing row:
                   - ``"id"``         – match on the primary-key column
                   - ``"name"``       – match WHERE name == values["name"]
-                  - ``"natural_key"``– alias for ``"name"`` (same behaviour)
     """
 
     model: type
     id: UUID
     values: dict[str, Any]
     match_on: str = "id"
-    action_taken: str | None = field(default=None, init=False)
 
     async def execute(self, db: AsyncSession) -> None:
         """Apply the upsert to the database.
@@ -90,7 +86,7 @@ class Upsert:
         # Determine the WHERE clause for the UPDATE
         if self.match_on == "id":
             where_clause = table.c.id == self.id
-        elif self.match_on in ("name", "natural_key"):
+        elif self.match_on == "name":
             name_val = self.values.get("name")
             if name_val is None:
                 raise ValueError(
@@ -112,26 +108,17 @@ class Upsert:
             insert_values: dict[str, Any] = {"id": self.id, **self.values}
             stmt_insert = insert(self.model).values(**insert_values)
             await db.execute(stmt_insert)
-            self.action_taken = "inserted"
             logger.debug(
                 "Upsert(%s, %s): inserted new row",
                 self.model.__tablename__,  # type: ignore[attr-defined]
                 self.id,
             )
         else:
-            self.action_taken = "updated"
             logger.debug(
                 "Upsert(%s, %s): updated existing row",
                 self.model.__tablename__,  # type: ignore[attr-defined]
                 self.id,
             )
-
-    def describe(self) -> str:
-        table_name: str = getattr(self.model, "__tablename__", repr(self.model))
-        return (
-            f"Upsert {table_name} id={self.id} "
-            f"(match_on={self.match_on!r}, fields={sorted(self.values.keys())})"
-        )
 
 
 @dataclass
@@ -190,17 +177,6 @@ class SyncRoles:
             len(self.role_ids),
         )
 
-    def describe(self) -> str:
-        table_name: str = getattr(
-            self.junction_model, "__tablename__", repr(self.junction_model)
-        )
-        sorted_roles = sorted(str(r) for r in self.role_ids)
-        extra = f" extra={sorted(self.extra_fields.keys())}" if self.extra_fields else ""
-        return (
-            f"SyncRoles {table_name} {self.entity_fk}={self.entity_id} "
-            f"-> {len(self.role_ids)} role(s): {sorted_roles}{extra}"
-        )
-
 
 @dataclass
 class MergeRoles:
@@ -250,90 +226,10 @@ class MergeRoles:
             len(self.role_ids),
         )
 
-    def describe(self) -> str:
-        table_name: str = getattr(
-            self.junction_model, "__tablename__", repr(self.junction_model)
-        )
-        sorted_roles = sorted(str(r) for r in self.role_ids)
-        extra = f" extra={sorted(self.extra_fields.keys())}" if self.extra_fields else ""
-        return (
-            f"MergeRoles {table_name} {self.entity_fk}={self.entity_id} "
-            f"-> {len(self.role_ids)} role(s): {sorted_roles}{extra}"
-        )
-
-
-@dataclass
-class Delete:
-    """Hard-delete a single row by primary key.
-
-    Attributes:
-        model: ORM model class whose table will be targeted.
-        id:    Primary-key UUID of the row to remove.
-    """
-
-    model: type
-    id: UUID
-
-    async def execute(self, db: AsyncSession) -> None:
-        """Execute DELETE WHERE id == self.id."""
-        table = self.model.__table__  # type: ignore[attr-defined]
-        stmt = delete(self.model).where(table.c.id == self.id)
-        await db.execute(stmt)
-        logger.debug(
-            "Delete(%s, %s): row removed",
-            self.model.__tablename__,  # type: ignore[attr-defined]
-            self.id,
-        )
-
-    def describe(self) -> str:
-        table_name: str = getattr(self.model, "__tablename__", repr(self.model))
-        return f"Delete {table_name} id={self.id}"
-
-
-@dataclass
-class Deactivate:
-    """Soft-delete a row by setting ``is_active=False``.
-
-    Also updates ``updated_at`` to the current UTC time when the model
-    table has that column.
-
-    Attributes:
-        model: ORM model class with an ``is_active`` boolean column.
-        id:    Primary-key UUID of the row to deactivate.
-    """
-
-    model: type
-    id: UUID
-
-    async def execute(self, db: AsyncSession) -> None:
-        """Execute UPDATE SET is_active=False WHERE id == self.id."""
-        now = datetime.now(timezone.utc)
-        table = self.model.__table__  # type: ignore[attr-defined]
-
-        update_values: dict[str, Any] = {"is_active": False}
-        if _has_column(self.model, "updated_at"):
-            update_values["updated_at"] = now
-
-        stmt = (
-            update(self.model)
-            .where(table.c.id == self.id)
-            .values(**update_values)
-        )
-        await db.execute(stmt)
-        logger.debug(
-            "Deactivate(%s, %s): is_active set to False",
-            self.model.__tablename__,  # type: ignore[attr-defined]
-            self.id,
-        )
-
-    def describe(self) -> str:
-        table_name: str = getattr(self.model, "__tablename__", repr(self.model))
-        return f"Deactivate {table_name} id={self.id}"
-
 
 # =============================================================================
 # Type alias for callers
 # =============================================================================
 
-#: Union type for all concrete Op types.
-SyncOp = Upsert | SyncRoles | Delete | Deactivate
+#: The Op types a manifest import resolves to.
+SyncOp = Upsert | SyncRoles
