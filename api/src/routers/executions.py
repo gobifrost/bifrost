@@ -385,6 +385,22 @@ class ExecutionReadAdapter:
         )
 
 
+async def _raise_for_read_error(
+    db: AsyncSession, execution_id: UUID, error: str | None, subject: str
+) -> None:
+    """Map an ``ExecutionReadAdapter`` read error to its HTTP response."""
+    if error == "NotFound":
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Execution {execution_id} not found." + await run_not_found_suffix(db),
+        )
+    if error == "Forbidden":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"You do not have permission to view {subject}",
+        )
+
+
 # =============================================================================
 # HTTP Endpoints
 # =============================================================================
@@ -608,17 +624,7 @@ async def get_execution_result(
     """Get execution result."""
     repo = ExecutionReadAdapter(ctx.db)
     result, error = await repo.get_execution_result(execution_id, ctx.user)
-
-    if error == "NotFound":
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Execution {execution_id} not found." + await run_not_found_suffix(ctx.db),
-        )
-    elif error == "Forbidden":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to view this execution",
-        )
+    await _raise_for_read_error(ctx.db, execution_id, error, "this execution")
 
     return result
 
@@ -636,17 +642,7 @@ async def get_execution_logs(
     """Get execution logs."""
     repo = ExecutionReadAdapter(ctx.db)
     logs, error = await repo.get_execution_logs(execution_id, ctx.user)
-
-    if error == "NotFound":
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Execution {execution_id} not found." + await run_not_found_suffix(ctx.db),
-        )
-    elif error == "Forbidden":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to view this execution",
-        )
+    await _raise_for_read_error(ctx.db, execution_id, error, "this execution")
 
     return logs or []
 
@@ -663,17 +659,7 @@ async def get_execution_variables(
     """Get execution variables."""
     repo = ExecutionReadAdapter(ctx.db)
     variables, error = await repo.get_execution_variables(execution_id, ctx.user)
-
-    if error == "NotFound":
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Execution {execution_id} not found." + await run_not_found_suffix(ctx.db),
-        )
-    elif error == "Forbidden":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to view execution diagnostics",
-        )
+    await _raise_for_read_error(ctx.db, execution_id, error, "execution diagnostics")
 
     return variables or {}
 

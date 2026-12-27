@@ -308,7 +308,7 @@ async def test_manifest_viewer_can_read_stale_bundle_without_rebuilding(monkeypa
 
     app_id = uuid4()
     app = SimpleNamespace(
-        id=app_id, organization_id=uuid4(), app_model="inline_v1", dependencies={},
+        id=app_id, organization_id=uuid4(), app_model="inline_v1", dependencies={"dayjs": "1.11.0"},
     )
     ctx = SimpleNamespace(db=object(), user=object())
     loader = AsyncMock(return_value=app)
@@ -333,7 +333,15 @@ async def test_manifest_viewer_can_read_stale_bundle_without_rebuilding(monkeypa
         app_id=app_id, mode=app_code_files.FileMode(mode), ctx=ctx, _user=ctx.user,
     )
 
-    assert manifest["entry"] == "bundle.js"
-    assert manifest["mode"] == ("live" if mode == "live" else "preview")
+    assert manifest == {
+        "entry": "bundle.js",
+        "css": None,
+        "base_url": f"/api/applications/{app_id}/bundle-asset",
+        "mode": "live" if mode == "live" else "preview",
+        "dependencies": {"dayjs": "1.11.0"},
+        "migrated": False,
+        "organization_id": str(app.organization_id),
+        "app_model": "inline_v1",
+    }
     loader.assert_awaited_once_with(ctx, app_id)
     build.assert_not_awaited()

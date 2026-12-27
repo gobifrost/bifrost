@@ -14,7 +14,6 @@ Organization Scoping:
 """
 
 import logging
-from typing import Any
 from uuid import UUID
 
 from datetime import datetime, timezone
@@ -69,9 +68,13 @@ from src.services.audit import emit_audit
 from src.services.operation_catalog import operation_route
 from shared.identities import validate_run_identity
 from shared.run_lineage import identity_lineage
+from shared.sdk_execution_reads import (
+    compute_used_by_counts,
+    convert_workflow_orm_to_schema,
+    get_workflow_role_ids,
+)
 from src.models.contracts.identities import IdentityPublic
 from src.models.contracts.recommended_access import RecommendedAccess
-from src.models.contracts.workflow_permissions import WorkflowPermissionMode
 from src.services.authorization.enforce import (
     load_caller,
     require_permission,
@@ -79,7 +82,6 @@ from src.services.authorization.enforce import (
 )
 from src.services.identities import list_run_identities, require_delegation
 from src.services.recommended_access import recommended_access
-from src.models.orm.solution_workflow_permission_requests import SolutionWorkflowPermissionRequest
 from src.services.workflow_permissions import get_default_workflow_permission_mode, workflow_permission_requests
 
 logger = logging.getLogger(__name__)
@@ -103,26 +105,6 @@ def _sets_only_run_identity(request: WorkflowUpdateRequest) -> bool:
         "run_identity_id" in fields
         and fields - {"run_identity_id"} <= {"clear_roles"}
         and not request.clear_roles
-    )
-
-
-def _convert_workflow_orm_to_schema(
-    workflow: WorkflowORM,
-    default_permission_mode: WorkflowPermissionMode,
-    used_by_count: int = 0,
-    role_ids: list[UUID] | None = None,
-    permission_request: SolutionWorkflowPermissionRequest | None = None,
-) -> WorkflowMetadata:
-    """Convert ORM model to Pydantic schema for API response.
-
-    Thin alias over the shared service implementation so non-extracted
-    endpoints (e.g. update) share the single conversion.
-    """
-    from shared.sdk_execution_reads import convert_workflow_orm_to_schema
-
-    return convert_workflow_orm_to_schema(
-        workflow, default_permission_mode, used_by_count=used_by_count, role_ids=role_ids,
-        permission_request=permission_request,
     )
 
 
@@ -156,87 +138,48 @@ async def _require_workflow_target_permission(
     require_permission(caller, permission, organization_id)
 
 
-def _extract_workflows_from_props(obj: Any, workflow_ids: set[str]) -> None:
-    """Recursively extract workflowId and dataProviderId values from JSONB props.
-
-    Modifies workflow_ids in place to collect all workflow references found in:
-    - props.workflowId
-    - props.onClick.workflowId
-    - props.rowActions[].onClick.workflowId
-    - props.headerActions[].onClick.workflowId
-    - props.footerActions[].workflowId
-    - Any nested structure containing workflowId or dataProviderId
-    """
-    if obj is None:
-        return
-
-    if isinstance(obj, dict):
-        # Check for workflowId key
-        if wf_id := obj.get("workflowId"):
-            if isinstance(wf_id, str):
-                workflow_ids.add(wf_id)
-
-        # Check for dataProviderId key
-        if dp_id := obj.get("dataProviderId"):
-            if isinstance(dp_id, str):
-                workflow_ids.add(dp_id)
-
-        # Recursively process all values
-        for value in obj.values():
-            _extract_workflows_from_props(value, workflow_ids)
-
-    elif isinstance(obj, list):
-        for item in obj:
-            _extract_workflows_from_props(item, workflow_ids)
+async def _parse_existing_role_ids(db: DbSession, role_ids: list[str]) -> list[UUID]:
+    """Parse role IDs, rejecting malformed (400) and unknown (404) ones."""
+    role_uuids: list[UUID] = []
+    for rid_str in role_ids:
+        try:
+            role_uuids.append(UUID(rid_str))
+        except (ValueError, AttributeError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid role ID: '{rid_str}' (expected a UUID)",
+            ) from None
+    if role_uuids:
+        role_check = await db.execute(
+            select(Role.id).where(Role.id.in_(role_uuids))
+        )
+        found_role_ids = set(role_check.scalars().all())
+        missing_roles = [str(rid) for rid in role_uuids if rid not in found_role_ids]
+        if missing_roles:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Role(s) not found: {', '.join(missing_roles)}",
+            )
+    return role_uuids
 
 
-async def _get_workflow_role_ids(db: DbSession, workflow_ids: list[UUID]) -> dict[UUID, list[UUID]]:
-    """Return assigned role IDs keyed by workflow ID for a workflow batch."""
-    from shared.sdk_execution_reads import get_workflow_role_ids
-
-    return await get_workflow_role_ids(db, workflow_ids)
-
-
-async def _get_form_workflow_ids(db: DbSession, form_id: UUID) -> set[UUID]:
-    """
-    Get all workflow IDs referenced by a form.
-
-    Extracts from:
-    - form.workflow_id (main execution workflow)
-    - form.launch_workflow_id (startup/pre-execution workflow)
-    - form_fields.data_provider_id (dynamic field data providers)
-    """
-    from shared.sdk_execution_reads import get_form_workflow_ids
-
-    return await get_form_workflow_ids(db, form_id)
-
-
-async def _get_app_workflow_ids(db: DbSession, app_id: UUID) -> set[UUID]:
-    """
-    Get all workflow IDs referenced by an app.
-
-    Scans file_index for app source files and parses for workflow references.
-    """
-    from shared.sdk_execution_reads import get_app_workflow_ids
-
-    return await get_app_workflow_ids(db, app_id)
-
-
-async def _compute_used_by_counts(db: DbSession, workflow_ids: list[UUID]) -> dict[UUID, int]:
-    """
-    Batch-compute how many entities reference each workflow.
-
-    Counts references from:
-    - forms.workflow_id (main execution workflow)
-    - forms.launch_workflow_id (pre-execution workflow)
-    - form_fields.data_provider_id (dynamic data providers)
-    - agent_tools.workflow_id (agent tool bindings)
-
-    Returns a dict mapping workflow UUID -> count of referencing entities.
-    """
-    from shared.sdk_execution_reads import compute_used_by_counts
-
-    return await compute_used_by_counts(db, workflow_ids)
+async def _replace_workflow_roles(
+    db: DbSession, workflow_id: UUID, role_ids: list[UUID], assigned_by: str
+) -> None:
+    """Make ``role_ids`` the workflow's whole assignment set."""
+    await db.execute(
+        delete(WorkflowRole).where(WorkflowRole.workflow_id == workflow_id)
+    )
+    now = datetime.now(timezone.utc)
+    for role_id in role_ids:
+        db.add(
+            WorkflowRole(
+                workflow_id=workflow_id,
+                role_id=role_id,
+                assigned_by=assigned_by,
+                assigned_at=now,
+            )
+        )
 
 
 # =============================================================================
@@ -770,26 +713,7 @@ async def register_workflow(
         )
 
     # Parse role_ids and verify they exist before any DB mutation
-    role_uuids: list[UUID] = []
-    if request.role_ids:
-        for rid_str in request.role_ids:
-            try:
-                role_uuids.append(UUID(rid_str))
-            except (ValueError, AttributeError):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Invalid role ID: '{rid_str}' (expected a UUID)",
-                )
-        role_check = await db.execute(
-            select(Role.id).where(Role.id.in_(role_uuids))
-        )
-        found_role_ids = set(role_check.scalars().all())
-        missing_roles = [str(rid) for rid in role_uuids if rid not in found_role_ids]
-        if missing_roles:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Role(s) not found: {', '.join(missing_roles)}",
-            )
+    role_uuids = await _parse_existing_role_ids(db, request.role_ids or [])
 
     if existing_wf and existing_wf.is_active:
         raise HTTPException(status_code=409, detail="Workflow already registered")
@@ -833,19 +757,7 @@ async def register_workflow(
     # Apply role assignments. Replaces any pre-existing rows when reactivating
     # an inactive workflow, so the caller's role list is authoritative.
     if request.role_ids is not None:
-        await db.execute(
-            delete(WorkflowRole).where(WorkflowRole.workflow_id == workflow_id)
-        )
-        now = datetime.now(timezone.utc)
-        for role_uuid in role_uuids:
-            db.add(
-                WorkflowRole(
-                    workflow_id=workflow_id,
-                    role_id=role_uuid,
-                    assigned_by=user.email,
-                    assigned_at=now,
-                )
-            )
+        await _replace_workflow_roles(db, workflow_id, role_uuids, user.email)
         await db.flush()
 
     # 5. Run indexer to enrich with content-derived fields
@@ -1023,41 +935,8 @@ async def update_workflow(
         # wipes assignments when ``role_ids`` was not supplied. If both are provided,
         # ``role_ids`` wins because it carries the more specific intent.
         if request.role_ids is not None:
-            target_role_uuids: list[UUID] = []
-            for rid_str in request.role_ids:
-                try:
-                    target_role_uuids.append(UUID(rid_str))
-                except (ValueError, AttributeError):
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Invalid role ID: '{rid_str}' (expected a UUID)",
-                    )
-
-            if target_role_uuids:
-                role_check = await db.execute(
-                    select(Role.id).where(Role.id.in_(target_role_uuids))
-                )
-                found_role_ids = set(role_check.scalars().all())
-                missing_roles = [str(rid) for rid in target_role_uuids if rid not in found_role_ids]
-                if missing_roles:
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail=f"Role(s) not found: {', '.join(missing_roles)}",
-                    )
-
-            await db.execute(
-                delete(WorkflowRole).where(WorkflowRole.workflow_id == workflow_id)
-            )
-            now = datetime.now(timezone.utc)
-            for role_uuid in target_role_uuids:
-                db.add(
-                    WorkflowRole(
-                        workflow_id=workflow_id,
-                        role_id=role_uuid,
-                        assigned_by=user.email,
-                        assigned_at=now,
-                    )
-                )
+            target_role_uuids = await _parse_existing_role_ids(db, request.role_ids)
+            await _replace_workflow_roles(db, workflow_id, target_role_uuids, user.email)
             logger.info(
                 f"Replaced role assignments for workflow '{log_safe(workflow.name)}' "
                 f"({len(target_role_uuids)} role(s))"
@@ -1222,8 +1101,8 @@ async def update_workflow(
             logger.warning(f"Failed to refresh MCP workflow tools: {e}")
 
         logger.info(f"Updated workflow '{log_safe(workflow.name)}' organization_id={log_safe(workflow.organization_id)}, access_level={log_safe(workflow.access_level)}")
-        role_ids = (await _get_workflow_role_ids(db, [workflow.id])).get(workflow.id, [])
-        return _convert_workflow_orm_to_schema(
+        role_ids = (await get_workflow_role_ids(db, [workflow.id])).get(workflow.id, [])
+        return convert_workflow_orm_to_schema(
             workflow, await get_default_workflow_permission_mode(db), role_ids=role_ids,
             permission_request=(await workflow_permission_requests(db, [workflow])).get(workflow.id),
         )
@@ -1834,20 +1713,12 @@ async def get_workflow(
     exact. Registered after the static single-segment GET routes (``/orphaned``,
     ``/usage-stats``) so ``/{workflow_id}`` doesn't shadow them.
     """
-    result = await db.execute(
-        select(WorkflowORM).where(WorkflowORM.id == workflow_id)
-    )
-    workflow = result.scalar_one_or_none()
-    if not workflow:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Workflow with ID '{workflow_id}' not found",
-        )
+    workflow = await _get_workflow_or_404(db, workflow_id)
     await _require_workflow_permission(db, user, workflow, "workflows.read")
 
-    used_by_counts = await _compute_used_by_counts(db, [workflow.id])
-    role_ids = (await _get_workflow_role_ids(db, [workflow.id])).get(workflow.id, [])
-    return _convert_workflow_orm_to_schema(
+    used_by_counts = await compute_used_by_counts(db, [workflow.id])
+    role_ids = (await get_workflow_role_ids(db, [workflow.id])).get(workflow.id, [])
+    return convert_workflow_orm_to_schema(
         workflow,
         await get_default_workflow_permission_mode(db),
         used_by_count=used_by_counts.get(workflow.id, 0),
@@ -1935,7 +1806,6 @@ async def delete_workflow(
        actual deletion — either deleting the file (single-function) or removing
        the function block (multi-function file).
     """
-    from fastapi.responses import JSONResponse
     from src.services.file_storage.deactivation import DeactivationProtectionService
     from src.services.file_storage.code_surgery import remove_function_from_source
 
@@ -1943,16 +1813,7 @@ async def delete_workflow(
         request = DeleteWorkflowRequest()
 
     # 1. Find the workflow
-    result = await db.execute(
-        select(WorkflowORM).where(WorkflowORM.id == workflow_id)
-    )
-    workflow = result.scalar_one_or_none()
-
-    if not workflow:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Workflow with ID '{workflow_id}' not found",
-        )
+    workflow = await _get_workflow_or_404(db, workflow_id)
     await _require_workflow_permission(db, user, workflow, "workflows.readwrite")
 
     # Solution-managed workflows are read-only here; deploy is the writer.
@@ -1970,11 +1831,10 @@ async def delete_workflow(
 
         # We're removing this one function, so the "new" function names are
         # all existing functions at this path minus the target
-        from src.models import Workflow as WfORM
         path_wf_result = await db.execute(
-            select(WfORM).where(
-                WfORM.path == workflow.path,
-                WfORM.is_active == True,  # noqa: E712
+            select(WorkflowORM).where(
+                WorkflowORM.path == workflow.path,
+                WorkflowORM.is_active == True,  # noqa: E712
             )
         )
         path_workflows = list(path_wf_result.scalars().all())

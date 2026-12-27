@@ -18,9 +18,11 @@ Path conventions:
 """
 
 import asyncio
+import json
 import logging
 import re
 from enum import Enum
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, status
@@ -605,6 +607,24 @@ async def render_app(
 # =============================================================================
 
 
+def _stored_manifest_response(app: Application, storage_mode: str, manifest: dict[str, Any]) -> dict[str, Any]:
+    """What the client needs from a stored esbuild ``manifest.json``."""
+    return {
+        "entry": manifest.get("entry"),
+        "css": manifest.get("css"),
+        "base_url": f"/api/applications/{app.id}/bundle-asset",
+        "mode": storage_mode,
+        "dependencies": manifest.get("dependencies") or (app.dependencies or {}),
+        "migrated": False,
+        # Org-scoped app: clients use this to default `scope` for tables.* /
+        # useTable calls inside the app, mirroring how org-scoped workflows
+        # always run as their org. Global apps return null and fall back to
+        # caller's-org behavior.
+        "organization_id": str(app.organization_id) if app.organization_id else None,
+        "app_model": app.app_model,
+    }
+
+
 @render_router.get(
     "/bundle-manifest",
     response_model=ApplicationBundleManifest,
@@ -676,7 +696,6 @@ async def get_bundle_manifest(
             "sdk_binding_api_major": app.sdk_binding_api_major,
         }
 
-    import json as _json
     from src.services.app_bundler import SCHEMA_VERSION, build_with_migrate
     from src.core.cache import get_shared_redis
 
@@ -697,7 +716,7 @@ async def get_bundle_manifest(
     needs_rebuild = manifest_bytes is None
     if manifest_bytes is not None:
         try:
-            parsed = _json.loads(manifest_bytes)
+            parsed = json.loads(manifest_bytes)
         except (ValueError, TypeError):
             parsed = None
         if parsed is None:
@@ -717,18 +736,7 @@ async def get_bundle_manifest(
                 raise HTTPException(
                     status_code=404, detail="Bundle manifest not built yet"
                 )
-            manifest_bytes_stale = manifest_bytes
-            m = _json.loads(manifest_bytes_stale)
-            return {
-                "entry": m.get("entry"),
-                "css": m.get("css"),
-                "base_url": f"/api/applications/{app_id}/bundle-asset",
-                "mode": storage_mode,
-                "dependencies": m.get("dependencies") or (app.dependencies or {}),
-                "migrated": False,
-                "organization_id": str(app.organization_id) if app.organization_id else None,
-                "app_model": app.app_model,
-            }
+            return _stored_manifest_response(app, storage_mode, json.loads(manifest_bytes))
         repo_prefix = app.repo_prefix
         # Serialize migrate+rebuild across concurrent first-viewers so two
         # requests don't double-migrate or race on writes. Hold the lock
@@ -744,27 +752,16 @@ async def get_bundle_manifest(
             # Another request is building. Wait briefly, then retry — the
             # holder will have written a fresh manifest with the current
             # schema_version by the time we re-read.
-            import asyncio as _asyncio
-
             for _ in range(40):  # ~20s total
-                await _asyncio.sleep(0.5)
+                await asyncio.sleep(0.5)
                 try:
                     manifest_bytes = await app_storage.read_file(
                         app_id_str, storage_mode, "manifest.json"
                     )
-                    m = _json.loads(manifest_bytes)
+                    m = json.loads(manifest_bytes)
                     v = m.get("schema_version")
                     if isinstance(v, int) and v >= SCHEMA_VERSION:
-                        return {
-                            "entry": m.get("entry"),
-                            "css": m.get("css"),
-                            "base_url": f"/api/applications/{app_id}/bundle-asset",
-                            "mode": storage_mode,
-                            "dependencies": m.get("dependencies") or (app.dependencies or {}),
-                            "migrated": False,
-                            "organization_id": str(app.organization_id) if app.organization_id else None,
-                            "app_model": app.app_model,
-                        }
+                        return _stored_manifest_response(app, storage_mode, m)
                 except FileNotFoundError:
                     continue
             raise HTTPException(
@@ -801,21 +798,7 @@ async def get_bundle_manifest(
         }
 
     assert manifest_bytes is not None
-    m = _json.loads(manifest_bytes)
-    return {
-        "entry": m.get("entry"),
-        "css": m.get("css"),
-        "base_url": f"/api/applications/{app_id}/bundle-asset",
-        "mode": storage_mode,
-        "dependencies": m.get("dependencies") or (app.dependencies or {}),
-        "migrated": False,
-        # Org-scoped app: clients use this to default `scope` for tables.* /
-        # useTable calls inside the app, mirroring how org-scoped workflows
-        # always run as their org. Global apps return null and fall back to
-        # caller's-org behavior.
-        "organization_id": str(app.organization_id) if app.organization_id else None,
-        "app_model": app.app_model,
-    }
+    return _stored_manifest_response(app, storage_mode, json.loads(manifest_bytes))
 
 
 @render_router.get(
@@ -844,7 +827,6 @@ async def get_bundle_asset(
     try:
         data = await app_storage.read_file(str(app.id), storage_mode, filename)
     except FileNotFoundError:
-        from fastapi import HTTPException
         raise HTTPException(status_code=404, detail=f"Asset not found: {filename}")
 
     if filename.endswith(".js"):
@@ -882,7 +864,6 @@ async def get_v2_dist_asset(
     prefix; the app's own bundle pulls any further chunks from here too.
     """
     from src.core.storage.contracts import StorageError
-    from fastapi import HTTPException
     from fastapi.responses import Response
 
     from src.services.solutions.app_build import SolutionAppBuilder
