@@ -1,0 +1,12 @@
+{
+  "key": "pr:1849",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: unused workflow screen code is removed and repeated logic is shared. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1849"
+    ]
+  }
+}
