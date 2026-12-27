@@ -5,7 +5,7 @@ from typing import Any, cast
 
 import pytest
 
-from src.services.mcp_server.tools.apps import bifrost_app_create, get_app_schema
+from src.services.mcp_server.tools.apps import bifrost_app_create
 
 
 @pytest.mark.asyncio
@@ -18,13 +18,3 @@ async def test_mcp_app_create_rejects_legacy_inline_model() -> None:
 
     assert result.is_error
     assert "standalone_v2 Apps only" in str(result.structured_content)
-
-
-@pytest.mark.asyncio
-async def test_mcp_app_schema_directs_v2_authors_to_bind_and_deploy() -> None:
-    result = await get_app_schema(SimpleNamespace())
-    schema = (result.structured_content or {})["schema"]
-
-    assert "bifrost app bind" in schema
-    assert "bifrost app deploy" in schema
-    assert "code_create_file" not in schema

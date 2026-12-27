@@ -34,47 +34,23 @@ from typing import Any
 from src.services.mcp_server.tool_result import ToolResult
 
 from src.services.mcp_server.tool_result import error_result, success_result
-from src.services.mcp_server.tools._http_bridge import call_rest, rest_client
+from src.services.mcp_server.tools._http_bridge import (
+    call_rest,
+    ref_error_payload,
+    resolve_ref,
+    rest_client,
+    rest_error,
+)
 from src.services.mcp_server.tools.db import get_tool_db
 
 logger = logging.getLogger(__name__)
-
-
-def _ref_error_payload(exc: Exception) -> dict[str, Any]:
-    from bifrost.refs import AmbiguousRefError, RefNotFoundError
-
-    if isinstance(exc, AmbiguousRefError):
-        return {"kind": exc.kind, "value": exc.value, "candidates": exc.candidates}
-    if isinstance(exc, RefNotFoundError):
-        return {"kind": exc.kind, "value": exc.value}
-    return {"detail": str(exc)}
-
-
-def _rest_error(action: str, status_code: int, body: Any) -> ToolResult:
-    detail = body.get("detail") if isinstance(body, dict) else None
-    if isinstance(detail, dict):
-        message = detail.get("message") or detail.get("detail")
-    else:
-        message = detail
-    return error_result(
-        str(message) if message else f"{action} failed: HTTP {status_code}",
-        {"status_code": status_code, "body": body},
-    )
-
-
-async def _resolve_app_ref(context: Any, app_ref: str) -> str:
-    """Resolve an app UUID/slug/name ref to its UUID via :class:`RefResolver`."""
-    from bifrost.refs import RefResolver
-
-    async with rest_client(context) as http:
-        return await RefResolver(http).resolve("app", app_ref)  # type: ignore[arg-type]
 
 
 async def bifrost_app_list(context: Any) -> ToolResult:
     """List Applications visible to the caller — thin wrapper over ``GET /api/applications``."""
     status_code, body = await call_rest(context, "GET", "/api/applications")
     if status_code != 200:
-        return _rest_error("List Applications", status_code, body)
+        return rest_error("List Applications", status_code, body)
     apps = body.get("applications") if isinstance(body, dict) else None
     apps = apps if isinstance(apps, list) else []
     apps_data = [
@@ -120,17 +96,17 @@ async def bifrost_app_get(
     if status_code == 200 and isinstance(body, dict):
         return success_result(f"Application: {body.get('name', ref)}", body)
     if status_code not in (403, 404):
-        return _rest_error("Get Application", status_code, body)
+        return rest_error("Get Application", status_code, body)
 
     # Fall through: resolve via UUID/name then locate in the list payload.
     try:
-        app_uuid = await _resolve_app_ref(context, ref)
+        app_uuid = await resolve_ref(context, "app", ref)
     except Exception as exc:
-        return error_result(f"could not resolve app {ref!r}", _ref_error_payload(exc))
+        return error_result(f"could not resolve app {ref!r}", ref_error_payload(exc))
 
     list_status, list_body = await call_rest(context, "GET", "/api/applications")
     if list_status != 200:
-        return _rest_error("Get Application", list_status, list_body)
+        return rest_error("Get Application", list_status, list_body)
     items = list_body.get("applications") if isinstance(list_body, dict) else None
     items = items if isinstance(items, list) else []
     for item in items:
@@ -195,11 +171,11 @@ async def bifrost_app_create(
             if role_ids:
                 body["role_ids"] = [await resolver.resolve("role", r) for r in role_ids]
     except Exception as exc:
-        return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(context, "POST", "/api/applications", json_body=body)
     if status_code not in (200, 201):
-        return _rest_error("Create Application", status_code, resp)
+        return rest_error("Create Application", status_code, resp)
     payload = resp if isinstance(resp, dict) else {"body": resp}
     return success_result(
         f"Created application: {payload.get('name', name)}",
@@ -261,14 +237,14 @@ async def bifrost_app_update(
                 app_uuid = await resolver.resolve("app", app_ref)
             except Exception as exc:
                 return error_result(
-                    f"could not resolve app {app_ref!r}", _ref_error_payload(exc)
+                    f"could not resolve app {app_ref!r}", ref_error_payload(exc)
                 )
             if scope is not None:
                 body["scope"] = "global" if scope == "global" else await resolver.resolve("org", scope)
             if role_ids is not None:
                 body["role_ids"] = [await resolver.resolve("role", r) for r in role_ids]
     except Exception as exc:
-        return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     if not body:
         return error_result("No updates provided")
@@ -277,7 +253,7 @@ async def bifrost_app_update(
         context, "PATCH", f"/api/applications/{app_uuid}", json_body=body
     )
     if status_code != 200:
-        return _rest_error("Update Application", status_code, resp)
+        return rest_error("Update Application", status_code, resp)
     payload = resp if isinstance(resp, dict) else {"body": resp}
     return success_result(f"Updated application: {payload.get('name', app_uuid)}", payload)
 
@@ -288,13 +264,13 @@ async def bifrost_app_delete(context: Any, app_ref: str) -> ToolResult:
     if not app_ref:
         return error_result("app_ref is required")
     try:
-        app_uuid = await _resolve_app_ref(context, app_ref)
+        app_uuid = await resolve_ref(context, "app", app_ref)
     except Exception as exc:
-        return error_result(f"could not resolve app {app_ref!r}", _ref_error_payload(exc))
+        return error_result(f"could not resolve app {app_ref!r}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(context, "DELETE", f"/api/applications/{app_uuid}")
     if status_code not in (200, 204):
-        return _rest_error("Delete Application", status_code, resp)
+        return rest_error("Delete Application", status_code, resp)
     return success_result(f"Deleted application {app_uuid}", {"deleted": app_uuid})
 
 
@@ -312,7 +288,7 @@ async def bifrost_app_publish(context: Any, app_id: str) -> ToolResult:
         json_body={},
     )
     if status_code != 202 or not isinstance(body, dict):
-        return _rest_error("Publish Application", status_code, body)
+        return rest_error("Publish Application", status_code, body)
     job_id = body.get("job_id")
     return success_result(f"Application publish queued: {job_id}", body)
 
@@ -341,7 +317,7 @@ async def bifrost_app_replace(
         context, "POST", f"/api/applications/{app_id}/replace", json_body=body
     )
     if status_code != 200:
-        return _rest_error("Replace Application Source", status_code, resp)
+        return rest_error("Replace Application Source", status_code, resp)
     return success_result(
         f"Repointed application {app_id} to {repo_path}",
         resp if isinstance(resp, dict) else {"body": resp},
@@ -362,7 +338,7 @@ async def bifrost_app_validate(context: Any, app_id: str) -> ToolResult:
         context, "POST", f"/api/applications/{app_id}/validate"
     )
     if status_code != 200:
-        return _rest_error("Validate Application", status_code, resp)
+        return rest_error("Validate Application", status_code, resp)
     payload = resp if isinstance(resp, dict) else {"body": resp}
 
     errors = payload.get("errors") or []
@@ -394,17 +370,17 @@ async def bifrost_app_dependencies_get(
         return error_result("Either app_id or app_slug is required")
 
     try:
-        app_uuid = await _resolve_app_ref(context, app_id or app_slug)  # type: ignore[arg-type]
+        app_uuid = await resolve_ref(context, "app", app_id or app_slug)  # type: ignore[arg-type]
     except Exception as exc:
         return error_result(
-            f"could not resolve app {(app_id or app_slug)!r}", _ref_error_payload(exc)
+            f"could not resolve app {(app_id or app_slug)!r}", ref_error_payload(exc)
         )
 
     status_code, resp = await call_rest(
         context, "GET", f"/api/applications/{app_uuid}/dependencies"
     )
     if status_code != 200:
-        return _rest_error("Get App Dependencies", status_code, resp)
+        return rest_error("Get App Dependencies", status_code, resp)
     deps = resp if isinstance(resp, dict) else {}
     if not deps:
         return success_result("No dependencies declared", {"dependencies": {}, "app_id": app_uuid})
@@ -431,7 +407,7 @@ async def bifrost_app_dependencies_update(
         context, "PUT", f"/api/applications/{app_id}/dependencies", json_body=dependencies
     )
     if status_code != 200:
-        return _rest_error("Update App Dependencies", status_code, resp)
+        return rest_error("Update App Dependencies", status_code, resp)
     deps = resp if isinstance(resp, dict) else {}
     if deps:
         dep_list = ", ".join(f"{k}@{v}" for k, v in deps.items())
@@ -439,41 +415,6 @@ async def bifrost_app_dependencies_update(
     else:
         display_text = "Removed all dependencies"
     return success_result(display_text, {"dependencies": deps, "app_id": app_id})
-
-
-async def get_app_schema(context: Any) -> ToolResult:  # noqa: ARG001
-    """Get application schema documentation for code-based apps."""
-    from src.models.contracts.applications import (
-        ApplicationCreate,
-        ApplicationUpdate,
-    )
-    from src.services.mcp_server.schema_utils import models_to_markdown
-
-    app_models = models_to_markdown([
-        (ApplicationCreate, "ApplicationCreate (for creating apps)"),
-        (ApplicationUpdate, "ApplicationUpdate (for updating apps)"),
-    ], "Application Models")
-
-    overview = r"""# App Authoring
-
-`bifrost_app_create` creates an independently managed `standalone_v2` App
-record. Its source is never stored under `_repo/`, and this MCP surface does
-not implement an alternate deployment transport.
-
-## V2 lifecycle
-
-1. Create or clone a local Vite project.
-2. Run `bifrost app bind <app-id> <path>` to bind it to the App created here.
-3. Run `bifrost app deploy <path>` to use the canonical deploy job and its
-   existing authorization checks.
-
-`bifrost_app_publish`, `push_files`, `bifrost_app_replace`, and the inline
-compiler are legacy `inline_v1` maintenance operations. They do not author or
-deploy the V2 Apps created by this tool.
-"""
-
-    schema_doc = overview + app_models
-    return success_result("App Builder schema documentation", {"schema": schema_doc})
 
 
 async def push_files(
@@ -730,7 +671,6 @@ __all__ = [
     "bifrost_app_replace",
     "bifrost_app_update",
     "bifrost_app_validate",
-    "get_app_schema",
     "push_files",
     "register_tools",
 ]
