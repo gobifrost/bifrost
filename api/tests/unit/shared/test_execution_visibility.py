@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from shared.execution_visibility import is_own_execution, is_own_pending_execution
+from shared.execution_visibility import is_own_execution
 
 ME = uuid4()
 COLLEAGUE = uuid4()
@@ -49,23 +49,3 @@ def test_a_row_without_lineage_is_decided_by_the_acting_user_only():
     )
 
     assert owned is False
-
-
-def test_a_pending_record_compares_its_string_ids():
-    root = {
-        "user_id": str(COLLEAGUE),
-        "lineage": {
-            "run_user_id": str(ME),
-            "started_by_user_id": str(ME),
-            "root_execution_id": str(EXECUTION),
-        },
-    }
-    child = {**root, "lineage": {**root["lineage"], "root_execution_id": str(uuid4())}}
-
-    root_owned = is_own_pending_execution(ME, str(EXECUTION), root)
-    child_owned = is_own_pending_execution(ME, str(EXECUTION), child)
-    legacy_owned = is_own_pending_execution(COLLEAGUE, str(EXECUTION), {"user_id": str(COLLEAGUE)})
-
-    assert root_owned is True
-    assert child_owned is False
-    assert legacy_owned is True

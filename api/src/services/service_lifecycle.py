@@ -28,7 +28,6 @@ from uuid import UUID, uuid4
 from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload
 
 from shared.run_lineage import unattended_lineage
 from src.services.memory_requests import workflow_request_sql
@@ -40,13 +39,7 @@ logger = logging.getLogger(__name__)
 
 STARTUP_POLICIES = ("automatic", "manual")
 RESTART_POLICIES = ("always", "on_failure", "never")
-DESIRED_STATES = ("running", "stopped")
-BLOCKED_REASONS = ("policy", "crash_loop", "disabled")
 TERMINAL_ATTEMPT_STATES = ("stopped", "failed")
-
-
-class ServiceNotFoundError(Exception):
-    """Service definition does not exist."""
 
 
 class ServiceConflictError(Exception):
@@ -223,24 +216,6 @@ async def note_source_revision(
         definition.updated_at = _now()
         await db.flush()
     return definition
-
-
-async def list_definitions(
-    db: AsyncSession,
-    *,
-    limit: int = 100,
-    offset: int = 0,
-) -> tuple[list[ServiceDefinition], int]:
-    """List definitions newest-first with a total count."""
-    total = await db.scalar(select(func.count(ServiceDefinition.id))) or 0
-    result = await db.execute(
-        select(ServiceDefinition)
-        .options(joinedload(ServiceDefinition.workflow))
-        .order_by(ServiceDefinition.created_at.desc(), ServiceDefinition.id.desc())
-        .limit(limit)
-        .offset(offset)
-    )
-    return list(result.unique().scalars().all()), total
 
 
 async def update_policy(

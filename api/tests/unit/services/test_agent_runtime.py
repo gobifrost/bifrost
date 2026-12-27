@@ -1307,3 +1307,38 @@ async def test_observer_drains_trailing_usage_after_consumer_stops_at_final_even
     assert response_event.response.usage.input_tokens == 12_345
     assert response_event.response.usage.cache_read_tokens == 10_000
     assert response_event.response.state == "complete"
+
+
+class FailingTestModel(TestModel):
+    async def request(self, *args, **kwargs):
+        raise RuntimeError("provider down")
+
+    @asynccontextmanager
+    async def request_stream(self, *args, **kwargs):
+        raise RuntimeError("provider down")
+        yield
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+async def test_observer_error_event_describes_the_same_call_as_its_request(stream: bool) -> None:
+    events = []
+    model = ObservedModel(
+        FailingTestModel(),
+        AsyncMock(side_effect=events.append),
+        billing_provider="openrouter",
+    )
+    messages = [ModelRequest(parts=[UserPromptPart(content="hello")])]
+
+    with pytest.raises(RuntimeError, match="provider down"):
+        if stream:
+            async with model.request_stream(messages, None, ModelRequestParameters()):
+                pass
+        else:
+            await model.request(messages, None, ModelRequestParameters())
+
+    request, error = events
+    assert (request.type, error.type, error.error) == ("request", "error", "provider down")
+    assert error.duration_ms is not None
+    assert request.billing_provider == "openrouter"
+    assert replace(error, type="request", duration_ms=None, error=None) == request

@@ -317,18 +317,10 @@ async def delete_solution_export_artifact(db: AsyncSession, storage_key: str | N
 
 
 class SolutionExportArtifactService:
-    """Small facade used by future schedulers/routes to build and store exports."""
+    """Facade the export scheduler uses to build and store exports."""
 
     def __init__(self, db: AsyncSession):
         self.db = db
-
-    async def build_zip_to_path(
-        self,
-        solution: Solution,
-        options: SolutionExportOptions,
-        dest: Path,
-    ) -> None:
-        await build_solution_backup_zip_to_path(self.db, solution, options, dest)
 
     async def build_zip_tempfile(
         self,
@@ -344,33 +336,13 @@ class SolutionExportArtifactService:
     ) -> tuple[str, int]:
         return await upload_solution_export_artifact(self.db, storage_key, artifact_path)
 
-    async def delete_artifact(self, storage_key: str | None) -> None:
-        await delete_solution_export_artifact(self.db, storage_key)
-
-    @staticmethod
-    def encrypt_options(options: SolutionExportOptions) -> str:
-        return encrypt_export_options(options)
-
     @staticmethod
     def decrypt_options(encrypted_options: str) -> SolutionExportOptions:
         return decrypt_export_options(encrypted_options)
 
     @staticmethod
-    def artifact_storage_key(solution_id: UUID | str, job_id: UUID | str) -> str:
-        return export_artifact_storage_key(solution_id, job_id)
-
-    @staticmethod
     def artifact_filename(solution: Solution) -> str:
         return export_artifact_filename(solution)
-
-    @staticmethod
-    def capture_flags(options: SolutionExportOptions) -> dict[str, bool]:
-        return export_options_to_capture_flags(options)
-
-    @staticmethod
-    def validate_password(options: SolutionExportOptions) -> None:
-        validate_export_options_password(options)
-
 
 __all__ = [
     "SOLUTION_EXPORT_ARTIFACT_CONTENT_TYPE",

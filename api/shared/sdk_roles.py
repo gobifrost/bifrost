@@ -44,7 +44,6 @@ from src.core.log_safety import log_safe
 if TYPE_CHECKING:
     from src.models import (
         RoleConsumerCounts,
-        RoleFormsResponse,
         RolePlacementSummary,
         RolePublic,
         RoleUsersResponse,
@@ -884,22 +883,6 @@ async def invalidate_role_membership_caches(role_id: UUID, user_ids: list[UUID])
     await invalidate_role_users(None, str(role_id))
     for user_id in user_ids:
         await invalidate_user(user_id)
-
-
-async def list_role_forms(
-    session: AsyncSession,
-    *,
-    role_id: UUID,
-) -> RoleFormsResponse:
-    """Form IDs assigned to a role (empty, not 404, when none)."""
-    from src.models import FormRole as FormRoleORM
-    from src.models import RoleFormsResponse
-
-    result = await session.execute(
-        select(FormRoleORM.form_id).where(FormRoleORM.role_id == role_id)
-    )
-    form_ids = [str(fid) for fid in result.scalars().all()]
-    return RoleFormsResponse(form_ids=form_ids)
 
 
 async def assign_forms_to_role(

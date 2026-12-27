@@ -24,6 +24,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException, Response
+from sqlalchemy import select
 
 from shared.sdk_roles import RoleServiceError
 from src.services.authorization.reach import EVERYTHING
@@ -293,8 +294,8 @@ class TestRoleService:
         from shared.sdk_roles import (
             assign_forms_to_role,
             create_role,
-            list_role_forms,
         )
+        from src.models import FormRole
 
         role = await create_role(
             db_session, caller=admin_caller(), name="Forms", description=None,
@@ -306,17 +307,14 @@ class TestRoleService:
             db_session, role_id=role.id, form_ids=[str(form.id)],
             actor_email="a@t.local",
         )
-        assert (await list_role_forms(db_session, role_id=role.id)).form_ids == [
-            str(form.id)
-        ]
+        assigned = select(FormRole.form_id).where(FormRole.role_id == role.id)
+        assert (await db_session.scalars(assigned)).all() == [form.id]
 
         await assign_forms_to_role(
             db_session, role_id=role.id, form_ids=[str(form.id)],
             actor_email="a@t.local",
         )
-        assert (await list_role_forms(db_session, role_id=role.id)).form_ids == [
-            str(form.id)
-        ]
+        assert (await db_session.scalars(assigned)).all() == [form.id]
 
     async def test_assign_forms_missing_form_404(self, db_session):
         from shared.sdk_roles import assign_forms_to_role, create_role
@@ -347,11 +345,6 @@ class TestRoleService:
                 db_session, role_id=role.id, form_ids=["not-a-uuid"],
                 actor_email="a@t.local",
             )
-
-    async def test_list_forms_unknown_role_is_empty_not_404(self, db_session):
-        from shared.sdk_roles import list_role_forms
-
-        assert (await list_role_forms(db_session, role_id=uuid4())).form_ids == []
 
 
 @pytest.fixture
