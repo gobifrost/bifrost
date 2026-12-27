@@ -9,7 +9,6 @@ from sqlalchemy.exc import IntegrityError
 
 from shared.policies.probe import make_seed_admin_bypass
 from src.core.log_safety import log_safe
-from src.core.org_filter import OrgFilterType
 from src.models.contracts.tables import TableCreate, TableUpdate
 from src.models.orm.tables import Table
 from src.repositories.org_scoped import OrgScopedRepository
@@ -38,27 +37,6 @@ class TableRepository(OrgScopedRepository[Table]):
 
     model = Table
     role_table = None
-
-    async def list_tables(
-        self,
-        filter_type: OrgFilterType = OrgFilterType.ORG_PLUS_GLOBAL,
-    ) -> list[Table]:
-        """List tables with specified filter type."""
-        query = select(self.model)
-
-        if filter_type == OrgFilterType.ALL:
-            pass
-        elif filter_type == OrgFilterType.GLOBAL_ONLY:
-            query = query.where(self.model.organization_id.is_(None))
-        elif filter_type == OrgFilterType.ORG_ONLY:
-            query = query.where(self.model.organization_id == self.org_id)
-        else:
-            query = self._apply_cascade_scope(query)
-
-        query = query.order_by(self.model.name)
-
-        result = await self.session.execute(query)
-        return list(result.scalars().all())
 
     async def get_by_name(self, name: str) -> Table | None:
         """Get by name with cascade scoping: org-specific > global."""

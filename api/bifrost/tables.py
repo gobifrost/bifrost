@@ -53,6 +53,12 @@ def _current_context():
     return _execution_context.get()
 
 
+def _current_user_id() -> str | None:
+    """Return the executing user's id, the default author of document writes."""
+    user_id = getattr(_current_context(), "user_id", None)
+    return str(user_id) if user_id is not None else None
+
+
 def _raise_unresolved_dev_table(response, client) -> None:
     """Do not turn an unresolved local data-plane request into an empty table.
 
@@ -410,9 +416,7 @@ class tables:
             >>> doc = await tables.insert("customers", id="acme-001", data={...})
         """
         if created_by is None:
-            ctx = _current_context()
-            if ctx is not None and getattr(ctx, "user_id", None) is not None:
-                created_by = str(ctx.user_id)
+            created_by = _current_user_id()
         effective_scope = resolve_scope(scope)
         body: dict[str, Any] = {"data": data, "id": id}
         if created_by is not None:
@@ -462,11 +466,10 @@ class tables:
             >>> doc = await tables.upsert("employees", id="john@example.com",
             ...                            data={"name": "John Doe"})
         """
-        ctx = _current_context()
-        if created_by is None and ctx is not None and getattr(ctx, "user_id", None) is not None:
-            created_by = str(ctx.user_id)
-        if updated_by is None and ctx is not None and getattr(ctx, "user_id", None) is not None:
-            updated_by = str(ctx.user_id)
+        if created_by is None:
+            created_by = _current_user_id()
+        if updated_by is None:
+            updated_by = _current_user_id()
         effective_scope = resolve_scope(scope)
         body: dict[str, Any] = {"id": id, "data": data}
         if created_by is not None:
@@ -565,9 +568,7 @@ class tables:
             >>> doc = await tables.update("customers", "acme-001", {"status": "inactive"})
         """
         if updated_by is None:
-            ctx = _current_context()
-            if ctx is not None and getattr(ctx, "user_id", None) is not None:
-                updated_by = str(ctx.user_id)
+            updated_by = _current_user_id()
         effective_scope = resolve_scope(scope)
         body: dict[str, Any] = {"data": data}
         if updated_by is not None:
@@ -741,11 +742,10 @@ class tables:
             BulkUpsertResult: Count of rows inserted or updated.
         """
         _validate_batch_document_limit(documents)
-        ctx = _current_context()
-        if created_by is None and ctx is not None and getattr(ctx, "user_id", None) is not None:
-            created_by = str(ctx.user_id)
-        if updated_by is None and ctx is not None and getattr(ctx, "user_id", None) is not None:
-            updated_by = str(ctx.user_id)
+        if created_by is None:
+            created_by = _current_user_id()
+        if updated_by is None:
+            updated_by = _current_user_id()
         effective_scope = _resolve_batch_scope(scope)
 
         items: list[dict[str, Any]] = []
@@ -801,11 +801,10 @@ class tables:
         the workflow's calling user.
         """
         _validate_batch_document_limit(documents)
-        ctx = _current_context()
-        if created_by is None and ctx is not None and getattr(ctx, "user_id", None) is not None:
-            created_by = str(ctx.user_id)
-        if upsert and updated_by is None and ctx is not None and getattr(ctx, "user_id", None) is not None:
-            updated_by = str(ctx.user_id)
+        if created_by is None:
+            created_by = _current_user_id()
+        if upsert and updated_by is None:
+            updated_by = _current_user_id()
         effective_scope = _resolve_batch_scope(scope)
 
         items: list[dict[str, Any]] = []

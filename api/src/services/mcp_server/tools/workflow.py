@@ -30,38 +30,16 @@ from typing import Any
 from src.services.mcp_server.tool_result import ToolResult
 
 from src.services.mcp_server.tool_result import error_result, success_result
-from src.services.mcp_server.tools._http_bridge import call_rest, rest_client
+from src.services.mcp_server.tools._http_bridge import (
+    call_rest,
+    ref_error_payload,
+    resolve_or_error,
+    resolve_ref,
+    rest_client,
+    rest_error,
+)
 
 logger = logging.getLogger(__name__)
-
-
-def _ref_error_payload(exc: Exception) -> dict[str, Any]:
-    from bifrost.refs import AmbiguousRefError, RefNotFoundError
-
-    if isinstance(exc, AmbiguousRefError):
-        return {"kind": exc.kind, "value": exc.value, "candidates": exc.candidates}
-    if isinstance(exc, RefNotFoundError):
-        return {"kind": exc.kind, "value": exc.value}
-    return {"detail": str(exc)}
-
-
-def _rest_error(action: str, status_code: int, body: Any) -> ToolResult:
-    detail = body.get("detail") if isinstance(body, dict) else None
-    if isinstance(detail, dict):
-        message = detail.get("message") or detail.get("detail")
-    else:
-        message = detail
-    return error_result(
-        str(message) if message else f"{action} failed: HTTP {status_code}",
-        {"status_code": status_code, "body": body},
-    )
-
-
-async def _resolve_ref(context: Any, kind: str, value: str) -> str:
-    from bifrost.refs import RefResolver
-
-    async with rest_client(context) as http:
-        return await RefResolver(http).resolve(kind, value)  # type: ignore[arg-type]
 
 
 async def bifrost_workflow_list(
@@ -75,7 +53,7 @@ async def bifrost_workflow_list(
     """
     status_code, body = await call_rest(context, "GET", "/api/workflows")
     if status_code != 200:
-        return _rest_error("List Workflows", status_code, body)
+        return rest_error("List Workflows", status_code, body)
     workflows = body if isinstance(body, list) else []
 
     if category:
@@ -111,15 +89,15 @@ async def bifrost_workflow_get(context: Any, workflow_ref: str) -> ToolResult:
     if not workflow_ref:
         return error_result("workflow_ref is required")
     try:
-        workflow_id = await _resolve_ref(context, "workflow", workflow_ref)
+        workflow_id = await resolve_ref(context, "workflow", workflow_ref)
     except Exception as exc:
         return error_result(
-            f"could not resolve workflow {workflow_ref!r}", _ref_error_payload(exc)
+            f"could not resolve workflow {workflow_ref!r}", ref_error_payload(exc)
         )
 
     status_code, body = await call_rest(context, "GET", f"/api/workflows/{workflow_id}")
     if status_code != 200:
-        return _rest_error("Get Workflow", status_code, body)
+        return rest_error("Get Workflow", status_code, body)
     payload = body if isinstance(body, dict) else {"body": body}
     desc = f" - {payload.get('description')}" if payload.get("description") else ""
     return success_result(
@@ -141,7 +119,7 @@ async def bifrost_workflow_validate(
 
     status_code, resp = await call_rest(context, "POST", "/api/workflows/validate", json_body=body)
     if status_code != 200:
-        return _rest_error("Validate Workflow", status_code, resp)
+        return rest_error("Validate Workflow", status_code, resp)
     payload = resp if isinstance(resp, dict) else {"body": resp}
     if payload.get("valid"):
         return success_result(f"Workflow '{path}' is valid", payload)
@@ -193,11 +171,11 @@ async def bifrost_workflow_register(
             if role_ids:
                 body["role_ids"] = [await resolver.resolve("role", r) for r in role_ids]
     except Exception as exc:
-        return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+        return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(context, "POST", "/api/workflows/register", json_body=body)
     if status_code not in (200, 201):
-        return _rest_error("Register Workflow", status_code, resp)
+        return rest_error("Register Workflow", status_code, resp)
     payload = resp if isinstance(resp, dict) else {"body": resp}
     return success_result(
         f"Registered {payload.get('type')} '{payload.get('name', function_name)}' from {path}::{function_name}",
@@ -224,7 +202,7 @@ async def bifrost_workflow_execute(
     body = {"workflow_id": workflow_id, "input_data": params, "sync": True}
     status_code, resp = await call_rest(context, "POST", "/api/workflows/execute", json_body=body)
     if status_code != 200:
-        return _rest_error("Execute Workflow", status_code, resp)
+        return rest_error("Execute Workflow", status_code, resp)
 
     payload = resp if isinstance(resp, dict) else {}
     success = payload.get("status") == "Success"
@@ -291,14 +269,9 @@ async def bifrost_workflow_update(
     exclude = DTO_EXCLUDES.get("WorkflowUpdateRequest", set())
 
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            workflow_uuid = await resolver.resolve("workflow", workflow_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve workflow {workflow_ref!r}",
-                _ref_error_payload(exc),
-            )
+        workflow_uuid = await resolve_or_error(http, "workflow", workflow_ref)
+        if isinstance(workflow_uuid, ToolResult):
+            return workflow_uuid
 
         fields: dict[str, Any] = {
             "organization_id": organization_id,
@@ -320,16 +293,16 @@ async def bifrost_workflow_update(
             body = await assemble_body(
                 WorkflowUpdateRequest,
                 {k: v for k, v in fields.items() if k not in exclude},
-                resolver=resolver,
+                resolver=RefResolver(http),
             )
         except Exception as exc:
-            return error_result(f"invalid input: {exc}", _ref_error_payload(exc))
+            return error_result(f"invalid input: {exc}", ref_error_payload(exc))
 
     status_code, resp = await call_rest(
         context, "PATCH", f"/api/workflows/{workflow_uuid}", json_body=body
     )
     if status_code != 200:
-        return _rest_error("Update Workflow", status_code, resp)
+        return rest_error("Update Workflow", status_code, resp)
     return success_result(
         f"Updated workflow {workflow_uuid}",
         resp if isinstance(resp, dict) else {"body": resp},
@@ -351,10 +324,10 @@ async def bifrost_workflow_delete(
         return error_result("workflow_ref is required")
 
     try:
-        workflow_uuid = await _resolve_ref(context, "workflow", workflow_ref)
+        workflow_uuid = await resolve_ref(context, "workflow", workflow_ref)
     except Exception as exc:
         return error_result(
-            f"could not resolve workflow {workflow_ref!r}", _ref_error_payload(exc)
+            f"could not resolve workflow {workflow_ref!r}", ref_error_payload(exc)
         )
 
     body: dict[str, Any] | None = None
@@ -370,8 +343,27 @@ async def bifrost_workflow_delete(
             resp if isinstance(resp, dict) else {"body": resp},
         )
     if status_code not in (200, 204):
-        return _rest_error("Delete Workflow", status_code, resp)
+        return rest_error("Delete Workflow", status_code, resp)
     return success_result(f"Deleted workflow {workflow_uuid}", {"deleted": workflow_uuid})
+
+
+async def _resolve_workflow_and_role(
+    context: Any, workflow_ref: str, role_ref: str
+) -> tuple[str, str] | ToolResult:
+    """Resolve the workflow and role of an assignment, or return the tool's error."""
+    if not workflow_ref:
+        return error_result("workflow_ref is required")
+    if not role_ref:
+        return error_result("role_ref is required")
+
+    async with rest_client(context) as http:
+        workflow_uuid = await resolve_or_error(http, "workflow", workflow_ref)
+        if isinstance(workflow_uuid, ToolResult):
+            return workflow_uuid
+        role_uuid = await resolve_or_error(http, "role", role_ref)
+        if isinstance(role_uuid, ToolResult):
+            return role_uuid
+    return workflow_uuid, role_uuid
 
 
 async def bifrost_workflow_role_grant(
@@ -385,28 +377,10 @@ async def bifrost_workflow_role_grant(
     is a batch assign that skips already-assigned roles, so this wrapper is
     idempotent.
     """
-    if not workflow_ref:
-        return error_result("workflow_ref is required")
-    if not role_ref:
-        return error_result("role_ref is required")
-
-    async with rest_client(context) as http:
-        from bifrost.refs import RefResolver
-
-        resolver = RefResolver(http)
-        try:
-            workflow_uuid = await resolver.resolve("workflow", workflow_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve workflow {workflow_ref!r}",
-                _ref_error_payload(exc),
-            )
-        try:
-            role_uuid = await resolver.resolve("role", role_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve role {role_ref!r}", _ref_error_payload(exc)
-            )
+    resolved = await _resolve_workflow_and_role(context, workflow_ref, role_ref)
+    if isinstance(resolved, ToolResult):
+        return resolved
+    workflow_uuid, role_uuid = resolved
 
     status_code, resp = await call_rest(
         context,
@@ -415,7 +389,7 @@ async def bifrost_workflow_role_grant(
         json_body={"role_ids": [role_uuid]},
     )
     if status_code not in (200, 201, 204):
-        return _rest_error("Grant Workflow Role", status_code, resp)
+        return rest_error("Grant Workflow Role", status_code, resp)
     return success_result(
         f"Granted role {role_uuid} on workflow {workflow_uuid}",
         {"workflow_id": workflow_uuid, "role_id": role_uuid},
@@ -428,28 +402,10 @@ async def bifrost_workflow_role_revoke(
     role_ref: str,
 ) -> ToolResult:
     """Revoke a role on a workflow — ``DELETE /api/workflows/{uuid}/roles/{role_id}`` (platform admin only)."""
-    if not workflow_ref:
-        return error_result("workflow_ref is required")
-    if not role_ref:
-        return error_result("role_ref is required")
-
-    async with rest_client(context) as http:
-        from bifrost.refs import RefResolver
-
-        resolver = RefResolver(http)
-        try:
-            workflow_uuid = await resolver.resolve("workflow", workflow_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve workflow {workflow_ref!r}",
-                _ref_error_payload(exc),
-            )
-        try:
-            role_uuid = await resolver.resolve("role", role_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve role {role_ref!r}", _ref_error_payload(exc)
-            )
+    resolved = await _resolve_workflow_and_role(context, workflow_ref, role_ref)
+    if isinstance(resolved, ToolResult):
+        return resolved
+    workflow_uuid, role_uuid = resolved
 
     status_code, resp = await call_rest(
         context,
@@ -457,7 +413,7 @@ async def bifrost_workflow_role_revoke(
         f"/api/workflows/{workflow_uuid}/roles/{role_uuid}",
     )
     if status_code not in (200, 204):
-        return _rest_error("Revoke Workflow Role", status_code, resp)
+        return rest_error("Revoke Workflow Role", status_code, resp)
     return success_result(
         f"Revoked role {role_uuid} on workflow {workflow_uuid}",
         {"workflow_id": workflow_uuid, "role_id": role_uuid},

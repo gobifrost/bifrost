@@ -13,7 +13,6 @@ _REPOSITORY_EXPORTS = {
     "AccessDeniedError": ("src.core.exceptions", "AccessDeniedError"),
     "BaseRepository": ("src.repositories.base", "BaseRepository"),
     "ConfigRepository": ("src.repositories.config", "ConfigRepository"),
-    "DataProviderRepository": ("src.repositories.data_providers", "DataProviderRepository"),
     "ExecutionLogRepository": ("src.repositories.execution_logs", "ExecutionLogRepository"),
     "ExecutionRepository": ("src.repositories.executions", "ExecutionRepository"),
     "IntegrationMappingRepository": (
@@ -38,7 +37,6 @@ if TYPE_CHECKING:
     from src.core.exceptions import AccessDeniedError as AccessDeniedError
     from src.repositories.base import BaseRepository as BaseRepository
     from src.repositories.config import ConfigRepository as ConfigRepository
-    from src.repositories.data_providers import DataProviderRepository as DataProviderRepository
     from src.repositories.execution_logs import ExecutionLogRepository as ExecutionLogRepository
     from src.repositories.executions import (
         ExecutionRepository as ExecutionRepository,
@@ -67,7 +65,6 @@ __all__ = [
     "AccessDeniedError",
     "BaseRepository",
     "ConfigRepository",
-    "DataProviderRepository",
     "ExecutionLogRepository",
     "ExecutionRepository",
     "IntegrationMappingRepository",

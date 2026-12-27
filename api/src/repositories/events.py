@@ -78,128 +78,6 @@ class EventSourceRepository(BaseRepository[EventSource]):
         )
         return result.unique().scalar_one_or_none()
 
-    async def get_all_sources(
-        self,
-        source_type: EventSourceType | None = None,
-        active_only: bool = False,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> Sequence[EventSource]:
-        """Get all event sources (no org filter)."""
-        stmt = (
-            select(EventSource)
-            .options(
-                joinedload(EventSource.webhook_source),
-                joinedload(EventSource.schedule_source),
-                joinedload(EventSource.organization),
-            )
-        )
-
-        if active_only:
-            stmt = stmt.where(EventSource.is_active.is_(True))
-        if source_type:
-            stmt = stmt.where(EventSource.source_type == source_type)
-
-        stmt = stmt.order_by(EventSource.name).limit(limit).offset(offset)
-
-        result = await self.session.execute(stmt)
-        return result.unique().scalars().all()
-
-    async def count_all_sources(
-        self,
-        source_type: EventSourceType | None = None,
-        active_only: bool = False,
-    ) -> int:
-        """Count all event sources (no org filter)."""
-        stmt = select(func.count(EventSource.id))
-
-        if active_only:
-            stmt = stmt.where(EventSource.is_active.is_(True))
-        if source_type:
-            stmt = stmt.where(EventSource.source_type == source_type)
-
-        result = await self.session.execute(stmt)
-        return result.scalar() or 0
-
-    async def get_by_organization(
-        self,
-        organization_id: UUID | None,
-        source_type: EventSourceType | None = None,
-        include_global: bool = True,
-        active_only: bool = False,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> Sequence[EventSource]:
-        """
-        Get event sources for an organization.
-
-        Args:
-            organization_id: Organization ID (None for global only)
-            source_type: Filter by source type
-            include_global: Include global sources in results
-            active_only: If True, only return active sources
-            limit: Max results
-            offset: Skip results
-        """
-        stmt = (
-            select(EventSource)
-            .options(
-                joinedload(EventSource.webhook_source),
-                joinedload(EventSource.schedule_source),
-                joinedload(EventSource.organization),
-            )
-        )
-
-        if active_only:
-            stmt = stmt.where(EventSource.is_active.is_(True))
-
-        if organization_id and include_global:
-            stmt = stmt.where(
-                (EventSource.organization_id == organization_id)
-                | (EventSource.organization_id.is_(None))
-            )
-        elif organization_id:
-            stmt = stmt.where(EventSource.organization_id == organization_id)
-        else:
-            stmt = stmt.where(EventSource.organization_id.is_(None))
-
-        if source_type:
-            stmt = stmt.where(EventSource.source_type == source_type)
-
-        stmt = stmt.order_by(EventSource.name).limit(limit).offset(offset)
-
-        result = await self.session.execute(stmt)
-        return result.unique().scalars().all()
-
-    async def count_by_organization(
-        self,
-        organization_id: UUID | None,
-        source_type: EventSourceType | None = None,
-        include_global: bool = True,
-        active_only: bool = False,
-    ) -> int:
-        """Count event sources for an organization."""
-        stmt = select(func.count(EventSource.id))
-
-        if active_only:
-            stmt = stmt.where(EventSource.is_active.is_(True))
-
-        if organization_id and include_global:
-            stmt = stmt.where(
-                (EventSource.organization_id == organization_id)
-                | (EventSource.organization_id.is_(None))
-            )
-        elif organization_id:
-            stmt = stmt.where(EventSource.organization_id == organization_id)
-        else:
-            stmt = stmt.where(EventSource.organization_id.is_(None))
-
-        if source_type:
-            stmt = stmt.where(EventSource.source_type == source_type)
-
-        result = await self.session.execute(stmt)
-        return result.scalar() or 0
-
     async def get_by_topic(
         self, topic: str, *, solution_id: UUID | None = None
     ) -> EventSource | None:
@@ -245,23 +123,6 @@ class WebhookSourceRepository(BaseRepository[WebhookSource]):
     """Repository for webhook source operations."""
 
     model = WebhookSource
-
-    async def get_by_event_source_id(self, event_source_id: UUID) -> WebhookSource | None:
-        """Get webhook source by event source ID (for routing incoming webhooks)."""
-        result = await self.session.execute(
-            select(WebhookSource)
-            .options(
-                joinedload(WebhookSource.event_source).options(
-                    selectinload(EventSource.subscriptions).joinedload(
-                        EventSubscription.workflow
-                    ),
-                    joinedload(EventSource.organization),
-                ),
-                joinedload(WebhookSource.integration),
-            )
-            .where(WebhookSource.event_source_id == event_source_id)
-        )
-        return result.unique().scalar_one_or_none()
 
     async def get_expiring_soon(
         self,
@@ -474,26 +335,6 @@ class EventDeliveryRepository(BaseRepository[EventDelivery]):
         )
         return result.unique().scalars().all()
 
-    async def get_by_subscription(
-        self,
-        subscription_id: UUID,
-        limit: int = 100,
-        offset: int = 0,
-    ) -> Sequence[EventDelivery]:
-        """Get deliveries for a subscription."""
-        result = await self.session.execute(
-            select(EventDelivery)
-            .options(
-                joinedload(EventDelivery.event),
-                joinedload(EventDelivery.execution),
-            )
-            .where(EventDelivery.event_subscription_id == subscription_id)
-            .order_by(EventDelivery.created_at.desc())
-            .limit(limit)
-            .offset(offset)
-        )
-        return result.unique().scalars().all()
-
     async def count_by_subscription(
         self,
         subscription_id: UUID,
@@ -508,34 +349,6 @@ class EventDeliveryRepository(BaseRepository[EventDelivery]):
 
         result = await self.session.execute(stmt)
         return result.scalar() or 0
-
-    async def update_status(
-        self,
-        delivery_id: UUID,
-        status: EventDeliveryStatus,
-        execution_id: UUID | None = None,
-        error_message: str | None = None,
-    ) -> EventDelivery | None:
-        """Update delivery status."""
-        delivery = await self.get_by_id(delivery_id)
-        if not delivery:
-            return None
-
-        delivery.status = status
-        delivery.attempt_count += 1
-
-        if execution_id:
-            delivery.execution_id = execution_id
-
-        if error_message:
-            delivery.error_message = error_message
-
-        if status in (EventDeliveryStatus.SUCCESS, EventDeliveryStatus.FAILED):
-            delivery.completed_at = datetime.now(timezone.utc)
-
-        await self.session.flush()
-        await self.session.refresh(delivery)
-        return delivery
 
     async def _complete_owned_delivery(
         self,
@@ -598,21 +411,6 @@ class EventDeliveryRepository(BaseRepository[EventDelivery]):
             status,
             error_message,
         )
-
-    async def get_pending_for_retry(self, limit: int = 100) -> Sequence[EventDelivery]:
-        """Get failed deliveries pending retry (for future use)."""
-        result = await self.session.execute(
-            select(EventDelivery)
-            .options(
-                joinedload(EventDelivery.event),
-                joinedload(EventDelivery.subscription),
-            )
-            .where(EventDelivery.status == EventDeliveryStatus.FAILED)
-            .where(EventDelivery.next_retry_at.isnot(None))
-            .where(EventDelivery.next_retry_at <= datetime.now(timezone.utc))
-            .limit(limit)
-        )
-        return result.unique().scalars().all()
 
     async def update_event_status(self, event_id: UUID) -> None:
         """

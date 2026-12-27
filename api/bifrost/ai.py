@@ -52,6 +52,7 @@ import re
 from collections.abc import AsyncGenerator
 from typing import Any, TypeVar
 
+import httpx
 from pydantic import BaseModel
 
 from .client import get_client
@@ -266,6 +267,14 @@ def _parse_structured_response(
     return response_format.model_validate(data)
 
 
+def _error_detail(response: httpx.Response) -> str:
+    """Return the server's error detail, or the raw response text without one."""
+    try:
+        return response.json().get("detail", response.text)
+    except Exception:
+        return response.text or f"HTTP {response.status_code}"
+
+
 class ai:
     """
     AI completion operations.
@@ -415,13 +424,7 @@ class ai:
             timeout=timeout,
         )
         if not response.is_success:
-            # Extract error detail from response if available
-            try:
-                error_data = response.json()
-                error_msg = error_data.get("detail", response.text)
-            except Exception:
-                error_msg = response.text or f"HTTP {response.status_code}"
-            raise RuntimeError(f"AI completion failed: {error_msg}")
+            raise RuntimeError(f"AI completion failed: {_error_detail(response)}")
         data = response.json()
 
         # Parse structured response if requested
@@ -568,11 +571,5 @@ class ai:
         client = get_client()
         response = await client.engine_request("GET", "/api/sdk/ai/info")
         if not response.is_success:
-            # Extract error detail from response if available
-            try:
-                error_data = response.json()
-                error_msg = error_data.get("detail", response.text)
-            except Exception:
-                error_msg = response.text or f"HTTP {response.status_code}"
-            raise RuntimeError(f"Failed to get AI model info: {error_msg}")
+            raise RuntimeError(f"Failed to get AI model info: {_error_detail(response)}")
         return response.json()

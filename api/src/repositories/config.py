@@ -93,47 +93,7 @@ class ConfigRepository(OrgScopedRepository[ConfigModel]):  # type: ignore[type-v
 
         result = await self.session.execute(query)
         rows = result.all()
-
-        schemas = []
-        for row in rows:
-            config = row[0]
-            integration_name = row[1]
-
-            raw_value = (
-                config.value.get("value")
-                if isinstance(config.value, dict)
-                else config.value
-            )
-            display_value = (
-                SECRET_PLACEHOLDER
-                if config.config_type == ConfigTypeEnum.SECRET
-                else raw_value
-            )
-
-            schemas.append(
-                ConfigResponse(
-                    id=config.id,
-                    key=config.key,
-                    value=display_value,
-                    type=ConfigType(config.config_type.value)
-                    if config.config_type
-                    else ConfigType.STRING,
-                    scope="org" if config.organization_id else "GLOBAL",
-                    org_id=str(config.organization_id)
-                    if config.organization_id
-                    else None,
-                    integration_id=str(config.integration_id)
-                    if config.integration_id
-                    else None,
-                    integration_name=integration_name,
-                    description=config.description,
-                    required=config.required,
-                    position=config.position,
-                    updated_at=config.updated_at,
-                    updated_by=config.updated_by,
-                )
-            )
-        return schemas
+        return [self._to_response(row[0], integration_name=row[1]) for row in rows]
 
     async def list_configs_in_reach(
         self,
@@ -482,15 +442,6 @@ class ConfigRepository(OrgScopedRepository[ConfigModel]):  # type: ignore[type-v
                 return self._sdk_entry(org_config)
 
         return self._sdk_entry(global_config) if global_config is not None else None
-
-    async def get_config_strict(self, key: str) -> ConfigModel | None:
-        """Get a config strictly in current org scope."""
-        query = select(self.model).where(
-            self.model.key == key,
-            self.model.organization_id == self.org_id,
-        )
-        result = await self.session.execute(query)
-        return result.scalar_one_or_none()
 
     async def set_config(
         self, request: SetConfigRequest, updated_by: str

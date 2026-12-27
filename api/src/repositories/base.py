@@ -49,22 +49,6 @@ class BaseRepository(Generic[ModelT]):
         )
         return result.scalar_one_or_none()
 
-    async def get_all(self, limit: int = 100, offset: int = 0) -> list[ModelT]:
-        """
-        Get all entities with pagination.
-
-        Args:
-            limit: Maximum number of results
-            offset: Number of results to skip
-
-        Returns:
-            List of entities
-        """
-        result = await self.session.execute(
-            select(self.model).limit(limit).offset(offset)
-        )
-        return list(result.scalars().all())
-
     async def create(self, entity: ModelT) -> ModelT:
         """
         Create a new entity.
@@ -79,44 +63,3 @@ class BaseRepository(Generic[ModelT]):
         await self.session.flush()
         await self.session.refresh(entity)
         return entity
-
-    async def update(self, entity: ModelT) -> ModelT:
-        """
-        Update an existing entity.
-
-        Args:
-            entity: Entity with updated values
-
-        Returns:
-            Updated entity
-        """
-        await self.session.flush()
-        await self.session.refresh(entity)
-        return entity
-
-    async def delete(self, entity: ModelT) -> None:
-        """
-        Delete an entity.
-
-        Args:
-            entity: Entity to delete
-        """
-        # Note: session.delete() is synchronous - it just marks for deletion
-        await self.session.delete(entity)
-        await self.session.flush()
-
-    async def delete_by_id(self, id: UUID) -> bool:
-        """
-        Delete entity by ID.
-
-        Args:
-            id: Entity UUID
-
-        Returns:
-            True if deleted, False if not found
-        """
-        entity = await self.get_by_id(id)
-        if entity:
-            await self.delete(entity)
-            return True
-        return False

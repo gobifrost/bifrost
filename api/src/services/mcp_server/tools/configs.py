@@ -20,19 +20,15 @@ from typing import Any
 from src.services.mcp_server.tool_result import ToolResult
 
 from src.services.mcp_server.tool_result import error_result, success_result
-from src.services.mcp_server.tools._http_bridge import call_rest, rest_client
+from src.services.mcp_server.tools._http_bridge import (
+    call_rest,
+    ref_error_payload,
+    resolve_or_error,
+    resolve_ref,
+    rest_client,
+)
 
 logger = logging.getLogger(__name__)
-
-
-def _ref_error_payload(exc: Exception) -> dict[str, Any]:
-    from bifrost.refs import AmbiguousRefError, RefNotFoundError
-
-    if isinstance(exc, AmbiguousRefError):
-        return {"kind": exc.kind, "value": exc.value, "candidates": exc.candidates}
-    if isinstance(exc, RefNotFoundError):
-        return {"kind": exc.kind, "value": exc.value}
-    return {"detail": str(exc)}
 
 
 async def bifrost_config_list(context: Any) -> ToolResult:
@@ -59,17 +55,10 @@ async def bifrost_config_get(context: Any, config_ref: str) -> ToolResult:
     if not config_ref:
         return error_result("config_ref is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            config_uuid = await resolver.resolve("config", config_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve config {config_ref!r}",
-                _ref_error_payload(exc),
-            )
+        config_uuid = await resolve_or_error(http, "config", config_ref)
+    if isinstance(config_uuid, ToolResult):
+        return config_uuid
 
     status_code, body = await call_rest(context, "GET", f"/api/config/{config_uuid}")
     if status_code != 200:
@@ -112,16 +101,13 @@ async def bifrost_config_create(
         body["description"] = description
     if organization_id is not None:
         try:
-            async with rest_client(context) as http:
-                from bifrost.refs import RefResolver
-                resolver = RefResolver(http)
-                body["organization_id"] = await resolver.resolve(
-                    "org", organization_id
-                )
+            body["organization_id"] = await resolve_ref(
+                context, "org", organization_id
+            )
         except Exception as exc:
             return error_result(
                 f"could not resolve organization {organization_id!r}",
-                _ref_error_payload(exc),
+                ref_error_payload(exc),
             )
 
     status_code, resp = await call_rest(context, "POST", "/api/config", json_body=body)
@@ -150,17 +136,10 @@ async def bifrost_config_update(
     if not config_ref:
         return error_result("config_ref is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            config_uuid = await resolver.resolve("config", config_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve config {config_ref!r}",
-                _ref_error_payload(exc),
-            )
+        config_uuid = await resolve_or_error(http, "config", config_ref)
+    if isinstance(config_uuid, ToolResult):
+        return config_uuid
 
     # Same DTO/wire-shape mismatch as bifrost_config_create — build the body
     # manually. Unset fields are omitted so the server's omit-unset
@@ -194,17 +173,10 @@ async def bifrost_config_delete(context: Any, config_ref: str) -> ToolResult:
     if not config_ref:
         return error_result("config_ref is required")
 
-    from bifrost.refs import RefResolver
-
     async with rest_client(context) as http:
-        resolver = RefResolver(http)
-        try:
-            config_uuid = await resolver.resolve("config", config_ref)
-        except Exception as exc:
-            return error_result(
-                f"could not resolve config {config_ref!r}",
-                _ref_error_payload(exc),
-            )
+        config_uuid = await resolve_or_error(http, "config", config_ref)
+    if isinstance(config_uuid, ToolResult):
+        return config_uuid
 
     status_code, resp = await call_rest(
         context, "DELETE", f"/api/config/{config_uuid}"

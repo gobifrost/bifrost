@@ -35,8 +35,8 @@ from src.models.contracts.passkeys import (
 )
 from src.services.passkey_service import PasskeyService
 
-# Import login response generation from auth router
-from src.routers.auth import _generate_login_tokens, LoginResponse
+from src.models import LoginResponse
+from src.routers.auth import _generate_login_tokens
 from src.models.orm.users import User
 from src.services.oauth_config_service import PASSKEY_SSO_ONLY_DETAIL
 

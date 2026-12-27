@@ -213,7 +213,6 @@ class ExecutionContext:
     roi: ROIContext = field(default_factory=ROIContext)
 
     # ==================== WORKFLOW STATE (private) ====================
-    _integration_cache: dict = field(default_factory=dict)
     _integration_calls: list = field(default_factory=list)
     _dynamic_secrets: set[str] = field(default_factory=set, repr=False)
     _scope_override: str | None = field(default=None, repr=False)

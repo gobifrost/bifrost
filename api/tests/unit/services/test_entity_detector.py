@@ -323,7 +323,7 @@ class TestDetectPythonEntityTypeWithAst:
     # NOTE: The fast string check looks for "@workflow", "@data_provider", "@tool"
     # as substrings. "@bifrost.workflow" does NOT contain "@workflow" (the @ is
     # before "bifrost", not "workflow"), so the fast path returns "module" without
-    # AST parsing.  The _parse_decorator function handles attribute access, but
+    # AST parsing.  The parse_decorator function handles attribute access, but
     # it is only reached when the content passes the fast check.
 
     def test_bifrost_dot_workflow_without_fast_match_returns_module(self):
@@ -337,12 +337,12 @@ class TestDetectPythonEntityTypeWithAst:
 
     def test_bifrost_dot_workflow_with_fast_match_in_comment(self):
         """When '@workflow' also appears as a substring (e.g. in a comment),
-        the fast check passes and _parse_decorator's attribute handling
+        the fast check passes and parse_decorator's attribute handling
         detects the actual @bifrost.workflow decorator."""
         code = b'# See @workflow docs\n@bifrost.workflow(name="test")\ndef wf():\n    pass\n'
         result = detect_python_entity_type_with_ast(code)
         # "@workflow" IS in content (in the comment), so AST is parsed
-        # _parse_decorator handles the attribute access pattern
+        # parse_decorator handles the attribute access pattern
         assert result.entity_type == "workflow"
         assert result.has_decorators is True
 
@@ -395,28 +395,23 @@ class TestDetectPythonEntityTypeWithAst:
 
 
 # ---------------------------------------------------------------------------
-# 4. _parse_decorator -- tested via AST parsing of code snippets
+# 4. ast_parser.parse_decorator
 # ---------------------------------------------------------------------------
 
 
 class TestParseDecorator:
-    """Test _parse_decorator indirectly through AST parsing and detect_python_entity_type_with_ast.
-
-    Since _parse_decorator is a private function, we test it by constructing
-    Python code with specific decorator patterns and observing the detection result.
-    We also parse AST directly for fine-grained assertions about the kwargs extraction.
-    """
+    """The decorator parser shared by detection, indexing, and orphan repair."""
 
     @staticmethod
     def _get_first_decorator_info(code_str: str):
-        """Helper: parse code, find first function, call _parse_decorator on first decorator."""
-        from src.services.file_storage.entity_detector import _parse_decorator
+        """Helper: parse code, find first function, call parse_decorator on first decorator."""
+        from src.services.file_storage.ast_parser import parse_decorator
 
         tree = ast.parse(code_str)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if node.decorator_list:
-                    return _parse_decorator(node.decorator_list[0])
+                    return parse_decorator(node.decorator_list[0])
         return None
 
     # --- ast.Name nodes (bare @workflow) ---
@@ -511,22 +506,29 @@ class TestParseDecorator:
         assert name == "workflow"
         assert kwargs == {}  # **config is skipped
 
+    def test_call_omits_kwargs_without_a_literal_value(self):
+        """A name=CONSTANT keyword is dropped so callers fall back to the function name."""
+        info = self._get_first_decorator_info(
+            '@workflow(name=WF_NAME, description=None, tags=["a"])\ndef f(): pass'
+        )
+        assert info == ("workflow", {"tags": ["a"]})
+
 
 # ---------------------------------------------------------------------------
-# 5. _ast_value_to_python
+# 5. ast_parser.ast_value_to_python
 # ---------------------------------------------------------------------------
 
 
 class TestAstValueToPython:
-    """Test _ast_value_to_python via AST nodes parsed from real Python expressions."""
+    """Test ast_value_to_python via AST nodes parsed from real Python expressions."""
 
     @staticmethod
     def _eval_ast_value(expr_str: str):
         """Helper: parse a Python expression string and convert its AST node."""
-        from src.services.file_storage.entity_detector import _ast_value_to_python
+        from src.services.file_storage.ast_parser import ast_value_to_python
 
         tree = ast.parse(expr_str, mode="eval")
-        return _ast_value_to_python(tree.body)
+        return ast_value_to_python(tree.body)
 
     # --- Constants ---
 
@@ -603,7 +605,7 @@ class TestAstValueToPython:
         fall through to the default None return."""
         result = self._eval_ast_value("-1")
         # ast.parse("-1") produces UnaryOp(USub, Constant(1)) which is not
-        # handled by _ast_value_to_python -- returns None
+        # handled by ast_value_to_python -- returns None
         assert result is None
 
 

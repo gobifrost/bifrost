@@ -605,23 +605,6 @@ class EventDeliveryListResponse(BaseModel):
     total: int = Field(..., description="Total number of deliveries")
 
 
-# ==================== WEBHOOK RECEIVER MODELS ====================
-
-
-class WebhookReceivedResponse(BaseModel):
-    """
-    Response model for webhook received.
-    POST /hooks/{callback_path}
-    """
-
-    event_id: UUID = Field(..., description="Created event ID")
-    subscriptions: int = Field(..., description="Number of subscriptions triggered")
-    status: str = Field(
-        default="accepted",
-        description="Processing status",
-    )
-
-
 # ==================== RETRY MODELS ====================
 
 

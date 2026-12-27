@@ -1,0 +1,12 @@
+{
+  "key": "pr:1838",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: unreachable SDK and CLI code is removed. No flag, output or public name changes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1838"
+    ]
+  }
+}

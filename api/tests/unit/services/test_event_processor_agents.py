@@ -91,7 +91,6 @@ def _create_processor() -> "EventProcessor":
         patch("src.services.events.processor.EventDeliveryRepository"),
         patch("src.services.events.processor.EventRepository"),
         patch("src.services.events.processor.EventSubscriptionRepository"),
-        patch("src.services.events.processor.WebhookSourceRepository"),
     ):
         from src.services.events.processor import EventProcessor
 
@@ -103,7 +102,6 @@ def _create_processor() -> "EventProcessor":
         processor._delivery_repo.update_event_status = AsyncMock()
         processor._event_repo = MagicMock()
         processor._subscription_repo = MagicMock()
-        processor._webhook_repo = MagicMock()
         return processor
 
 

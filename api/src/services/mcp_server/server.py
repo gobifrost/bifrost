@@ -669,25 +669,6 @@ class SDKWorkflowTool(SDKTool):
             raise ToolError(f"Invalid arguments for {self.name}: {exc.message}") from exc
         return await self.fn(**arguments)
 
-def _map_type_to_json_schema(param_type: str) -> str:
-    """Map workflow parameter type to JSON Schema type."""
-    type_map = {
-        "string": "string",
-        "str": "string",
-        "int": "integer",
-        "integer": "integer",
-        "float": "number",
-        "number": "number",
-        "bool": "boolean",
-        "boolean": "boolean",
-        "json": "object",
-        "dict": "object",
-        "object": "object",
-        "list": "array",
-        "array": "array",
-    }
-    return type_map.get(param_type.lower(), "string")
-
 
 async def _execute_workflow_tool_impl(
     context: MCPContext,

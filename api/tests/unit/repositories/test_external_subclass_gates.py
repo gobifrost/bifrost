@@ -1,10 +1,9 @@
 """
 Repository subclasses that hand-roll cascade keep it pure org→global.
 
-``AgentRepository.list_agents`` / ``get_agent_with_access_check`` and
-``FormRepository.get_form_with_access_check`` build their own org/global
-queries (for eager loading and the private-agent OR-branch) instead of
-calling the base cascade primitive. The cascade must be identical for every
+``AgentRepository.list_agents`` / ``get_agent_with_access_check`` build their
+own org/global queries (for eager loading and the private-agent OR-branch)
+instead of calling the base cascade primitive. The cascade must be identical for every
 principal — ``is_external`` never drops the global (NULL-org) tier; external
 access is governed by the access-level check, not scope.
 """
@@ -15,7 +14,6 @@ from uuid import uuid4
 import pytest
 
 from src.repositories.agents import AgentRepository
-from src.repositories.forms import FormRepository
 
 
 @pytest.fixture
@@ -73,20 +71,4 @@ class TestAgentByIdCascade:
         session.execute.return_value = _scalar_result(None)
         repo = AgentRepository(session, org_id=uuid4(), user_id=uuid4())
         assert await repo.get_agent_with_access_check(uuid4()) is None
-        assert session.execute.await_count == 2
-
-
-class TestFormByIdCascade:
-    async def test_external_get_with_access_check_keeps_global_fallback(self, session):
-        session.execute.return_value = _scalar_result(None)
-        repo = FormRepository(
-            session, org_id=uuid4(), user_id=uuid4(), is_external=True
-        )
-        assert await repo.get_form_with_access_check(uuid4()) is None
-        assert session.execute.await_count == 2
-
-    async def test_regular_get_with_access_check_keeps_global_fallback(self, session):
-        session.execute.return_value = _scalar_result(None)
-        repo = FormRepository(session, org_id=uuid4(), user_id=uuid4())
-        assert await repo.get_form_with_access_check(uuid4()) is None
         assert session.execute.await_count == 2

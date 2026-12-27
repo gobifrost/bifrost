@@ -199,22 +199,6 @@ async def get_sdk_config_value(
     )
 
 
-async def get_sdk_config_dict(
-    session: AsyncSession,
-    *,
-    key: str,
-    org_id: UUID | None,
-    caller: Caller,
-) -> dict[str, Any] | None:
-    """JSON-serializable form of :func:`get_sdk_config_value` for transports."""
-    value = await get_sdk_config_value(
-        session, key=key, org_id=org_id, caller=caller
-    )
-    if value is None:
-        return None
-    return value.model_dump()
-
-
 def _classify_set_value(value: Any):
     """Split a set payload into (config_type, stored_value).
 

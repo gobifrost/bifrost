@@ -132,6 +132,36 @@ _UPDATE_FLAGS = build_cli_flags(
 )
 
 
+async def _build_agent_body(
+    dto: type[AgentCreate] | type[AgentUpdate],
+    fields: dict[str, Any],
+    org: str | None,
+    is_global: bool,
+    resolver: RefResolver,
+) -> dict[str, Any]:
+    """Build an agent request body from the shared create/update flags."""
+    # Load @file prompt before DTO assembly so validation sees the real text.
+    if "system_prompt" in fields:
+        fields["system_prompt"] = _load_str_file(fields.get("system_prompt"))
+
+    body = await assemble_body(dto, fields, resolver=resolver)
+    target = await resolve_org_target(org, is_global, resolver)
+    if target.is_set:
+        body["organization_id"] = target.organization_id
+
+    tool_ids = body.get("tool_ids")
+    if isinstance(tool_ids, list):
+        body["tool_ids"] = await _resolve_ref_list(resolver, "workflow", tool_ids)
+
+    delegated = body.get("delegated_agent_ids")
+    if isinstance(delegated, list):
+        body["delegated_agent_ids"] = await _resolve_ref_list(
+            resolver, "agent", delegated
+        )
+
+    return body
+
+
 @agents_group.command("list")
 @click.option(
     "--include-inactive",
@@ -201,24 +231,7 @@ async def create_agent(
     <id|name>`` scopes it to that org. (Non-admins may only create private
     agents in their own org regardless.)
     """
-    # Load @file prompt before DTO assembly so validation sees the real text.
-    if "system_prompt" in fields:
-        fields["system_prompt"] = _load_str_file(fields.get("system_prompt"))
-
-    body = await assemble_body(AgentCreate, fields, resolver=resolver)
-    target = await resolve_org_target(org, is_global, resolver)
-    if target.is_set:
-        body["organization_id"] = target.organization_id
-
-    tool_ids = body.get("tool_ids")
-    if isinstance(tool_ids, list):
-        body["tool_ids"] = await _resolve_ref_list(resolver, "workflow", tool_ids)
-
-    delegated = body.get("delegated_agent_ids")
-    if isinstance(delegated, list):
-        body["delegated_agent_ids"] = await _resolve_ref_list(
-            resolver, "agent", delegated
-        )
+    body = await _build_agent_body(AgentCreate, fields, org, is_global, resolver)
 
     response = await client.post("/api/agents", json=body)
     response.raise_for_status()
@@ -253,23 +266,7 @@ async def update_agent(
     """
     agent_uuid = await resolver.resolve("agent", ref)
 
-    if "system_prompt" in fields:
-        fields["system_prompt"] = _load_str_file(fields.get("system_prompt"))
-
-    body = await assemble_body(AgentUpdate, fields, resolver=resolver)
-    target = await resolve_org_target(org, is_global, resolver)
-    if target.is_set:
-        body["organization_id"] = target.organization_id
-
-    tool_ids = body.get("tool_ids")
-    if isinstance(tool_ids, list):
-        body["tool_ids"] = await _resolve_ref_list(resolver, "workflow", tool_ids)
-
-    delegated = body.get("delegated_agent_ids")
-    if isinstance(delegated, list):
-        body["delegated_agent_ids"] = await _resolve_ref_list(
-            resolver, "agent", delegated
-        )
+    body = await _build_agent_body(AgentUpdate, fields, org, is_global, resolver)
 
     response = await client.put(f"/api/agents/{agent_uuid}", json=body)
     response.raise_for_status()

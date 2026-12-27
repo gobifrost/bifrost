@@ -70,7 +70,7 @@ async def test_mcp_update_table_refuses_managed(monkeypatch):
         assert kind == "table"
         return value
 
-    monkeypatch.setattr(mcp_tables, "_resolve_ref", _fake_resolve_ref)
+    monkeypatch.setattr(mcp_tables, "resolve_ref", _fake_resolve_ref)
 
     async def _fake_assemble(_context, fields, *, is_update, scope):
         return {k: v for k, v in fields.items() if v is not None}
@@ -408,7 +408,7 @@ async def test_mcp_delete_table_refuses_managed(monkeypatch):
         assert kind == "table"
         return value
 
-    monkeypatch.setattr(mcp_tables, "_resolve_ref", _fake_resolve_ref)
+    monkeypatch.setattr(mcp_tables, "resolve_ref", _fake_resolve_ref)
 
     context = SimpleNamespace(is_platform_admin=True, org_id=None, user_id=uuid.uuid4(), runtime_credential_kind=None)
     result = await mcp_tables.bifrost_table_delete(context, table_ref=str(tid))

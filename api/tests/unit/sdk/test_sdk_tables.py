@@ -57,6 +57,37 @@ class TestTablesSDKImports:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("in_execution", [True, False])
+async def test_document_writes_default_to_the_executing_user(monkeypatch, in_execution):
+    module = importlib.import_module("bifrost.tables")
+    from bifrost import tables
+
+    response = MagicMock(status_code=200)
+    response.json.return_value = {"inserted": 1, "documents": []}
+    client = MagicMock()
+    client.engine_request = AsyncMock(return_value=response)
+    monkeypatch.setattr(module, "get_client", lambda: client)
+    monkeypatch.setattr(module, "raise_for_status_with_detail", MagicMock())
+    monkeypatch.setattr(module, "resolve_scope", lambda scope: scope)
+    context = MagicMock(user_id=7, solution_id=None) if in_execution else None
+    monkeypatch.setattr(module, "_current_context", lambda: context)
+    document = {"id": "a", "data": {"x": 1}}
+
+    await tables.insert_batch("customers", [document])
+    await tables.upsert_batch("customers", [document])
+    await tables.bulk_upsert("customers", [document])
+
+    sent = [call.kwargs["json"]["documents"][0] for call in client.engine_request.await_args_list]
+    created = {"created_by": "7"} if in_execution else {}
+    updated = {"updated_by": "7"} if in_execution else {}
+    assert sent == [
+        {**document, **created},
+        {**document, **created, **updated},
+        {**document, **created, **updated},
+    ]
+
+
+@pytest.mark.asyncio
 async def test_tables_bulk_upsert_posts_replace_upsert_batch_request(monkeypatch):
     module = importlib.import_module("bifrost.tables")
     from bifrost import tables

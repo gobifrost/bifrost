@@ -1,74 +1,10 @@
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from src.services.dependency_graph import (
-    _extract_workflows_from_props,
     GraphNode,
     GraphEdge,
     DependencyGraph,
 )
-
-UUID_A = "12345678-1234-1234-1234-123456789012"
-UUID_B = "abcdefab-abcd-abcd-abcd-abcdefabcdef"
-
-
-class TestExtractWorkflowsFromProps:
-    def test_workflowId_at_top_level(self):
-        result = _extract_workflows_from_props({"workflowId": UUID_A})
-        assert result == {UUID(UUID_A)}
-
-    def test_dataProviderId_at_top_level(self):
-        result = _extract_workflows_from_props({"dataProviderId": UUID_A})
-        assert result == {UUID(UUID_A)}
-
-    def test_invalid_uuid_returns_empty(self):
-        result = _extract_workflows_from_props({"workflowId": "not-a-uuid"})
-        assert result == set()
-
-    def test_nested_in_dict(self):
-        result = _extract_workflows_from_props({"onClick": {"workflowId": UUID_A}})
-        assert result == {UUID(UUID_A)}
-
-    def test_list_of_dicts(self):
-        obj = [{"workflowId": UUID_A}, {"workflowId": UUID_B}]
-        result = _extract_workflows_from_props(obj)
-        assert result == {UUID(UUID_A), UUID(UUID_B)}
-
-    def test_deeply_nested(self):
-        obj = {"rowActions": [{"onClick": {"workflowId": UUID_A}}]}
-        result = _extract_workflows_from_props(obj)
-        assert result == {UUID(UUID_A)}
-
-    def test_none_returns_empty(self):
-        assert _extract_workflows_from_props(None) == set()
-
-    def test_string_returns_empty(self):
-        assert _extract_workflows_from_props("string") == set()
-
-    def test_int_returns_empty(self):
-        assert _extract_workflows_from_props(42) == set()
-
-    def test_empty_dict_returns_empty(self):
-        assert _extract_workflows_from_props({}) == set()
-
-    def test_mixed_workflowId_and_dataProviderId(self):
-        obj = {
-            "button": {"workflowId": UUID_A},
-            "table": {"dataProviderId": UUID_B},
-        }
-        result = _extract_workflows_from_props(obj)
-        assert result == {UUID(UUID_A), UUID(UUID_B)}
-
-    def test_duplicate_ids_deduplicated(self):
-        obj = [{"workflowId": UUID_A}, {"workflowId": UUID_A}]
-        result = _extract_workflows_from_props(obj)
-        assert result == {UUID(UUID_A)}
-
-    def test_non_string_workflowId_ignored(self):
-        result = _extract_workflows_from_props({"workflowId": 12345})
-        assert result == set()
-
-    def test_empty_list_returns_empty(self):
-        assert _extract_workflows_from_props([]) == set()
 
 
 class TestGraphNode:
