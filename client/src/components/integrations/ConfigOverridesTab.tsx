@@ -20,32 +20,14 @@ import type {
 	IntegrationMapping,
 } from "@/services/integrations";
 import { useUpdateMapping } from "@/services/integrations";
-
-interface OrgWithMapping {
-	id: string;
-	name: string;
-	mapping?: IntegrationMapping;
-	formData: {
-		organization_id: string;
-		entity_id: string;
-		entity_name: string;
-		oauth_token_id?: string;
-		config: Record<string, unknown>;
-	};
-}
+import type { OrgWithMapping } from "./IntegrationMappingsTab";
 
 interface ConfigRow {
 	orgId: string;
 	orgName: string;
-	mappingId: string | null;
-	configKey: string;
+	field: ConfigSchemaItem;
 	value: unknown;
-	hasOverride: boolean;
-	fieldType: ConfigSchemaItem["type"];
-	fieldSchema: ConfigSchemaItem;
-	// For saving - we need full mapping data
-	mapping: IntegrationMapping | undefined;
-	currentConfig: Record<string, unknown>;
+	mapping: IntegrationMapping;
 }
 
 interface ConfigOverridesTabProps {
@@ -60,6 +42,20 @@ interface EditingCell {
 	value: unknown;
 }
 
+const getRowKey = (row: ConfigRow) => `${row.orgId}:${row.field.key}`;
+
+function formatDisplayValue(
+	value: unknown,
+	fieldType: ConfigSchemaItem["type"],
+) {
+	if (value === "") return "—";
+	if (fieldType === "bool") return value ? "True" : "False";
+	if (fieldType === "json") {
+		return typeof value === "string" ? value : JSON.stringify(value);
+	}
+	return String(value);
+}
+
 export function ConfigOverridesTab({
 	orgsWithMappings,
 	configSchema,
@@ -72,8 +68,7 @@ export function ConfigOverridesTab({
 	const [deleteConfirm, setDeleteConfirm] = useState<ConfigRow | null>(null);
 	const [deleteError, setDeleteError] = useState<string | null>(null);
 	const isDeleting =
-		deleteConfirm !== null &&
-		savingRows.has(`${deleteConfirm.orgId}:${deleteConfirm.configKey}`);
+		deleteConfirm !== null && savingRows.has(getRowKey(deleteConfirm));
 
 	const updateMutation = useUpdateMapping();
 
@@ -86,94 +81,43 @@ export function ConfigOverridesTab({
 	// Flatten data: one row per org + config key that HAS an override (excluding secrets)
 	const rows = useMemo((): ConfigRow[] => {
 		const result: ConfigRow[] = [];
-
-		// Only include orgs that have mappings
-		const orgsWithMappingsOnly = orgsWithMappings.filter(
-			(org) => org.mapping,
-		);
-
-		for (const org of orgsWithMappingsOnly) {
+		for (const { id, name, mapping } of orgsWithMappings) {
+			if (!mapping) continue;
 			for (const field of visibleSchema) {
-				const currentValue = org.mapping?.config?.[field.key];
-				// Only include rows that have an actual override
-				const hasOverride =
-					currentValue !== undefined && currentValue !== null;
-
-				if (hasOverride) {
+				const value = mapping.config?.[field.key];
+				if (value !== undefined && value !== null) {
 					result.push({
-						orgId: org.id,
-						orgName: org.name,
-						mappingId: org.mapping?.id || null,
-						configKey: field.key,
-						value: currentValue,
-						hasOverride: true,
-						fieldType: field.type,
-						fieldSchema: field,
-						mapping: org.mapping,
-						currentConfig: org.mapping?.config || {},
+						orgId: id,
+						orgName: name,
+						field,
+						value,
+						mapping,
 					});
 				}
 			}
 		}
-
 		return result;
 	}, [orgsWithMappings, visibleSchema]);
 
-	const getRowKey = (row: ConfigRow) => `${row.orgId}:${row.configKey}`;
-
-	const handleCellClick = (row: ConfigRow) => {
-		if (!canManageMapping(row.orgId)) return;
-		if (savingRows.size > 0) return;
-		setSaveError(null);
-		// Start with current value or empty - never show defaults
-		setEditingCell({
-			rowKey: getRowKey(row),
-			value: row.value ?? "",
-		});
-	};
-
-	const handleSave = async (row: ConfigRow, newValue: unknown) => {
-		if (!canManageMapping(row.orgId)) return;
-		if (!row.mappingId || !row.mapping) {
-			toast.error("No mapping exists - create a mapping first");
-			return;
-		}
-
+	/** Write one override; null removes it so the integration default applies. */
+	const saveOverride = async (row: ConfigRow, value: unknown) => {
 		const rowKey = getRowKey(row);
-		if (savingRows.has(rowKey)) return;
-		setSaveError(null);
 		setSavingRows((prev) => new Set(prev).add(rowKey));
-
 		try {
-			const updatedConfig = {
-				[row.configKey]:
-					newValue === "" || newValue == null ? null : newValue,
-			};
-
 			await updateMutation.mutateAsync({
 				params: {
 					path: {
 						integration_id: integrationId,
-						mapping_id: row.mappingId,
+						mapping_id: row.mapping.id,
 					},
 				},
 				body: {
 					entity_id: row.mapping.entity_id,
 					entity_name: row.mapping.entity_name || undefined,
 					oauth_token_id: row.mapping.oauth_token_id || undefined,
-					config:
-						Object.keys(updatedConfig).length > 0
-							? updatedConfig
-							: undefined,
+					config: { [row.field.key]: value },
 				},
 			});
-
-			setEditingCell(null);
-			// Query invalidation in useUpdateMapping handles refresh
-		} catch {
-			setSaveError(
-				"Unable to save this value. Your edit is retained; try again.",
-			);
 		} finally {
 			setSavingRows((prev) => {
 				const next = new Set(prev);
@@ -183,10 +127,33 @@ export function ConfigOverridesTab({
 		}
 	};
 
+	const handleCellClick = (row: ConfigRow) => {
+		if (!canManageMapping(row.orgId)) return;
+		if (savingRows.size > 0) return;
+		setSaveError(null);
+		setEditingCell({ rowKey: getRowKey(row), value: row.value });
+	};
+
+	const handleSave = async (row: ConfigRow, newValue: unknown) => {
+		if (!canManageMapping(row.orgId)) return;
+		if (savingRows.has(getRowKey(row))) return;
+		setSaveError(null);
+		try {
+			await saveOverride(
+				row,
+				newValue === "" || newValue == null ? null : newValue,
+			);
+			setEditingCell(null);
+		} catch {
+			setSaveError(
+				"Unable to save this value. Your edit is retained; try again.",
+			);
+		}
+	};
+
 	const handleDeleteClick = (row: ConfigRow) => {
 		if (!canManageMapping(row.orgId)) return;
 		setDeleteError(null);
-		// Show confirmation dialog
 		setDeleteConfirm(row);
 	};
 
@@ -194,79 +161,21 @@ export function ConfigOverridesTab({
 		const row = deleteConfirm;
 		if (!row || !canManageMapping(row.orgId) || isDeleting) return;
 		setDeleteError(null);
-
-		// Delete the override by sending null for the key
-		if (!row.mappingId || !row.mapping) {
-			toast.error("No mapping exists");
-			setDeleteConfirm(null);
-			return;
-		}
-
-		const rowKey = getRowKey(row);
-		setSavingRows((prev) => new Set(prev).add(rowKey));
-
 		try {
-			// Send null for the key to delete it from the database
-			const configToSave = {
-				[row.configKey]: null, // This tells backend to delete this key
-			};
-
-			await updateMutation.mutateAsync({
-				params: {
-					path: {
-						integration_id: integrationId,
-						mapping_id: row.mappingId,
-					},
-				},
-				body: {
-					entity_id: row.mapping.entity_id,
-					entity_name: row.mapping.entity_name || undefined,
-					oauth_token_id: row.mapping.oauth_token_id || undefined,
-					config: configToSave,
-				},
-			});
-
+			await saveOverride(row, null);
 			setDeleteConfirm(null);
 			toast.success(
-				`Removed ${row.configKey} override for ${row.orgName}`,
+				`Removed ${row.field.key} override for ${row.orgName}`,
 			);
-			// Query invalidation in useUpdateMapping handles refresh
 		} catch {
 			setDeleteError(
 				"Unable to delete this override. Try again to restore the integration default.",
 			);
-		} finally {
-			setSavingRows((prev) => {
-				const next = new Set(prev);
-				next.delete(rowKey);
-				return next;
-			});
 		}
 	};
 
 	const handleCancel = () => {
 		setEditingCell(null);
-	};
-
-	const formatDisplayValue = (
-		value: unknown,
-		fieldType: ConfigSchemaItem["type"],
-		hasOverride: boolean,
-	): string => {
-		// If no override, show placeholder
-		if (!hasOverride) {
-			return "—";
-		}
-		if (value === undefined || value === null || value === "") {
-			return "—";
-		}
-		if (fieldType === "bool") {
-			return value ? "True" : "False";
-		}
-		if (fieldType === "json") {
-			return typeof value === "string" ? value : JSON.stringify(value);
-		}
-		return String(value);
 	};
 
 	if (visibleSchema.length === 0) {
@@ -316,13 +225,13 @@ export function ConfigOverridesTab({
 						<ConfigurationOverrideRecord
 							key={rowKey}
 							organization={row.orgName}
-							configKey={row.configKey}
-							type={row.fieldType}
+							configKey={row.field.key}
+							type={row.field.type}
 							actions={
 								canManage &&
 								!isEditing && (
 									<RecordActionsMenu
-										label={`More actions for ${row.orgName} ${row.configKey}`}
+										label={`More actions for ${row.orgName} ${row.field.key}`}
 									>
 										<DropdownMenuItem
 											variant="destructive"
@@ -342,20 +251,10 @@ export function ConfigOverridesTab({
 						>
 							{isEditing ? (
 								<OverrideValueEditor
-									name={row.configKey}
-									type={row.fieldType}
-									optionLabels={
-										configSchema.find(
-											(field) =>
-												field.key === row.configKey,
-										)?.option_labels
-									}
-									options={
-										configSchema.find(
-											(field) =>
-												field.key === row.configKey,
-										)?.options
-									}
+									name={row.field.key}
+									type={row.field.type}
+									optionLabels={row.field.option_labels}
+									options={row.field.options}
 									value={editingCell.value}
 									pending={isSaving}
 									error={saveError}
@@ -371,22 +270,20 @@ export function ConfigOverridesTab({
 								<button
 									type="button"
 									disabled={savingRows.size > 0}
-									aria-label={`Edit ${row.configKey} for ${row.orgName}`}
+									aria-label={`Edit ${row.field.key} for ${row.orgName}`}
 									onClick={() => handleCellClick(row)}
 									className="min-h-11 w-full rounded-[var(--bf-radius-control)] border border-border/70 bg-background px-3 py-3 text-left text-sm whitespace-pre-wrap [overflow-wrap:anywhere] hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/25"
 								>
 									{formatDisplayValue(
 										row.value,
-										row.fieldType,
-										row.hasOverride,
+										row.field.type,
 									)}
 								</button>
 							) : (
 								<span className="block min-h-11 w-full rounded-[var(--bf-radius-control)] border border-border/70 bg-muted/30 px-3 py-3 text-left text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
 									{formatDisplayValue(
 										row.value,
-										row.fieldType,
-										row.hasOverride,
+										row.field.type,
 									)}
 								</span>
 							)}
@@ -410,7 +307,7 @@ export function ConfigOverridesTab({
 						<AlertDialogDescription className="[overflow-wrap:anywhere]">
 							Are you sure you want to delete the{" "}
 							<span className="font-mono font-semibold">
-								{deleteConfirm?.configKey}
+								{deleteConfirm?.field.key}
 							</span>{" "}
 							override for {deleteConfirm?.orgName}? This will
 							revert to the integration default value.

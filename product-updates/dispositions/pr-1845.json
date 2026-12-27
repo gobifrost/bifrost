@@ -1,0 +1,12 @@
+{
+  "key": "pr:1845",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: the event source dialogs share their repeated code. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1845"
+    ]
+  }
+}

@@ -191,3 +191,63 @@ describe("ConfigOverridesTab — delete flow", () => {
 		expect(payload.body.config).toEqual({ tenant_id: null });
 	});
 });
+
+describe("ConfigOverridesTab — recovery", () => {
+	it("keeps the edit when a save fails and resends the whole mapping", async () => {
+		mockMutateAsync.mockRejectedValueOnce(new Error("offline"));
+		renderWithProviders(
+			<ConfigOverridesTab
+				orgsWithMappings={[makeOrg()]}
+				configSchema={makeSchema()}
+				integrationId="int-1"
+				canManageMapping={() => true}
+			/>,
+		);
+
+		fireEvent.click(screen.getByText("acme-tenant"));
+		const input = await screen.findByDisplayValue("acme-tenant");
+		fireEvent.change(input, { target: { value: "new-tenant" } });
+		fireEvent.keyDown(input, { key: "Enter" });
+
+		expect(
+			await screen.findByText(/unable to save this value/i),
+		).toBeInTheDocument();
+		expect(screen.getByDisplayValue("new-tenant")).toBeInTheDocument();
+		expect(mockMutateAsync.mock.calls[0]![0].body).toEqual({
+			entity_id: "ent-1",
+			entity_name: "Entity 1",
+			oauth_token_id: undefined,
+			config: { tenant_id: "new-tenant" },
+		});
+	});
+
+	it("keeps the confirmation open when a delete fails so it can be retried", async () => {
+		mockMutateAsync.mockRejectedValueOnce(new Error("offline"));
+		const { user } = renderWithProviders(
+			<ConfigOverridesTab
+				orgsWithMappings={[makeOrg()]}
+				configSchema={makeSchema()}
+				integrationId="int-1"
+				canManageMapping={() => true}
+			/>,
+		);
+
+		await user.click(
+			screen.getByRole("button", {
+				name: "More actions for Acme tenant_id",
+			}),
+		);
+		await user.click(
+			screen.getByRole("menuitem", { name: "Delete override" }),
+		);
+		await user.click(screen.getByRole("button", { name: /^delete$/i }));
+		await user.click(
+			await screen.findByRole("button", { name: "Retry deletion" }),
+		);
+
+		await waitFor(() =>
+			expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(),
+		);
+		expect(mockMutateAsync).toHaveBeenCalledTimes(2);
+	});
+});

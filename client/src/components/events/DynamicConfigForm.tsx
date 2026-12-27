@@ -272,6 +272,15 @@ function DynamicField({
 }) {
 	const fieldId = useId();
 	const descriptionId = `${fieldId}-description`;
+	const describedBy = property.description ? descriptionId : undefined;
+	const description = property.description && (
+		<p
+			id={descriptionId}
+			className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]"
+		>
+			{property.description}
+		</p>
+	);
 	const [manualMode, setManualMode] = useState(false);
 	const [open, setOpen] = useState(false);
 
@@ -339,14 +348,7 @@ function DynamicField({
 						</ToggleGroupItem>
 					))}
 				</ToggleGroup>
-				{property.description && (
-					<p
-						id={descriptionId}
-						className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]"
-					>
-						{property.description}
-					</p>
-				)}
+				{description}
 			</div>
 		);
 	}
@@ -359,9 +361,7 @@ function DynamicField({
 			<div className="flex min-w-0 items-start gap-3">
 				<Switch
 					className="mt-3 shrink-0"
-					aria-describedby={
-						property.description ? descriptionId : undefined
-					}
+					aria-describedby={describedBy}
 					id={fieldId}
 					checked={boolValue}
 					onCheckedChange={(checked) => onChange(checked)}
@@ -373,14 +373,7 @@ function DynamicField({
 						help={help}
 						largeTarget
 					/>
-					{property.description && (
-						<p
-							id={descriptionId}
-							className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]"
-						>
-							{property.description}
-						</p>
-					)}
+					{description}
 				</div>
 			</div>
 		);
@@ -403,9 +396,7 @@ function DynamicField({
 					<SelectTrigger
 						aria-required={isRequired}
 						id={fieldId}
-						aria-describedby={
-							property.description ? descriptionId : undefined
-						}
+						aria-describedby={describedBy}
 						className="min-h-11 w-full data-[size=default]:h-auto py-2 [&_[data-slot=select-value]]:line-clamp-none [&_[data-slot=select-value]]:whitespace-normal [&_[data-slot=select-value]]:text-left [&_[data-slot=select-value]]:[overflow-wrap:anywhere]"
 					>
 						<SelectValue
@@ -424,14 +415,7 @@ function DynamicField({
 						))}
 					</SelectContent>
 				</Select>
-				{property.description && (
-					<p
-						id={descriptionId}
-						className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]"
-					>
-						{property.description}
-					</p>
-				)}
+				{description}
 			</div>
 		);
 	}
@@ -450,22 +434,13 @@ function DynamicField({
 					/>
 					<Input
 						aria-required={isRequired}
-						aria-describedby={
-							property.description ? descriptionId : undefined
-						}
+						aria-describedby={describedBy}
 						id={fieldId}
 						className="min-h-11"
 						disabled
 						placeholder={`Select ${dynamicSpec.depends_on.join(", ")} first...`}
 					/>
-					{property.description && (
-						<p
-							id={descriptionId}
-							className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]"
-						>
-							{property.description}
-						</p>
-					)}
+					{description}
 				</div>
 			);
 		}
@@ -509,9 +484,7 @@ function DynamicField({
 					<div className="flex items-center gap-2">
 						<Input
 							aria-required={isRequired}
-							aria-describedby={
-								property.description ? descriptionId : undefined
-							}
+							aria-describedby={describedBy}
 							id={fieldId}
 							value={(value as string) ?? ""}
 							onChange={(e) =>
@@ -530,14 +503,7 @@ function DynamicField({
 							<AlertCircle className="h-4 w-4 text-[var(--bf-warning)] flex-shrink-0" />
 						)}
 					</div>
-					{property.description && (
-						<p
-							id={descriptionId}
-							className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]"
-						>
-							{property.description}
-						</p>
-					)}
+					{description}
 					{error && (
 						<div
 							className="rounded-[var(--bf-radius-surface)] border bg-[var(--bf-warning-soft)] p-3 text-sm leading-6 text-[var(--bf-warning)]"
@@ -628,9 +594,7 @@ function DynamicField({
 							type="button"
 							id={fieldId}
 							aria-label={`${property.title || fieldName}: ${selectedLabel || (value !== undefined && value !== "" ? String(value) : "Select an option")}`}
-							aria-describedby={
-								property.description ? descriptionId : undefined
-							}
+							aria-describedby={describedBy}
 							role="combobox"
 							aria-required={isRequired}
 							aria-expanded={open}
@@ -711,14 +675,7 @@ function DynamicField({
 						</Command>
 					</PopoverContent>
 				</Popover>
-				{property.description && (
-					<p
-						id={descriptionId}
-						className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]"
-					>
-						{property.description}
-					</p>
-				)}
+				{description}
 			</div>
 		);
 	}
@@ -745,9 +702,7 @@ function DynamicField({
 			</div>
 			<Input
 				aria-required={isRequired}
-				aria-describedby={
-					property.description ? descriptionId : undefined
-				}
+				aria-describedby={describedBy}
 				id={fieldId}
 				className="min-h-11"
 				type={isPassword ? "password" : "text"}
@@ -760,14 +715,7 @@ function DynamicField({
 							`Enter ${property.title || fieldName}...`
 				}
 			/>
-			{property.description && (
-				<p
-					id={descriptionId}
-					className="text-sm leading-6 text-muted-foreground [overflow-wrap:anywhere]"
-				>
-					{property.description}
-				</p>
-			)}
+			{description}
 		</div>
 	);
 }

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderWithProviders, screen } from "@/test-utils";
+import { renderWithProviders, screen, waitFor, within } from "@/test-utils";
+import type { IntegrationMappingsTabProps } from "@/components/integrations/IntegrationMappingsTab";
 
 vi.mock("@/components/integrations/IntegrationWorkflowLinks", () => ({
 	IntegrationWorkflowLinks: () => <div aria-label="Integration workflows" />,
@@ -10,6 +11,10 @@ const mockUseIntegration = vi.fn();
 const mockUseIntegrationInstances = vi.fn();
 const mockUseOrganizations = vi.fn();
 const mockExportEntities = vi.fn();
+const mockBatchUpsert = vi.fn();
+const mockCreateMapping = vi.fn();
+const mockAuthorizeMapping = vi.fn();
+const mockDisconnectMapping = vi.fn();
 
 vi.mock("react-router-dom", async () => {
 	const actual =
@@ -40,10 +45,22 @@ vi.mock("@/services/integrations", () => ({
 		mutateAsync: vi.fn(),
 	}),
 	useTestIntegration: () => ({ isPending: false, mutateAsync: vi.fn() }),
-	useBatchUpsertMappings: () => ({ isPending: false, mutateAsync: vi.fn() }),
-	useCreateMapping: () => ({ isPending: false, mutateAsync: vi.fn() }),
-	useAuthorizeMapping: () => ({ isPending: false, mutateAsync: vi.fn() }),
-	useDisconnectMapping: () => ({ isPending: false, mutateAsync: vi.fn() }),
+	useBatchUpsertMappings: () => ({
+		isPending: false,
+		mutateAsync: (...args: unknown[]) => mockBatchUpsert(...args),
+	}),
+	useCreateMapping: () => ({
+		isPending: false,
+		mutateAsync: (...args: unknown[]) => mockCreateMapping(...args),
+	}),
+	useAuthorizeMapping: () => ({
+		isPending: false,
+		mutateAsync: (...args: unknown[]) => mockAuthorizeMapping(...args),
+	}),
+	useDisconnectMapping: () => ({
+		isPending: false,
+		mutateAsync: (...args: unknown[]) => mockDisconnectMapping(...args),
+	}),
 	useRefreshMapping: () => ({ isPending: false, mutateAsync: vi.fn() }),
 	useUpdateIntegration: () => ({ isPending: false, mutateAsync: vi.fn() }),
 	planOrgConfigSave: () => ({ kind: "noop" }),
@@ -131,11 +148,33 @@ vi.mock("@/components/integrations/IntegrationMappingsTab", () => ({
 	IntegrationMappingsTab: ({
 		canManageMapping,
 		hasOAuth,
-	}: {
-		hasOAuth: boolean;
-		canManageMapping: (organizationId: string) => boolean;
-	}) => (
+		orgsWithMappings,
+		onUpdateOrgMapping,
+		onConnectMapping,
+		onDisconnectMapping,
+	}: IntegrationMappingsTabProps) => (
 		<div>
+			{orgsWithMappings.map((org) => (
+				<div key={org.id} role="group" aria-label={org.name}>
+					<button
+						type="button"
+						onClick={() =>
+							onUpdateOrgMapping(org.id, "entity-1", "Entity 1")
+						}
+					>
+						Pick Entity
+					</button>
+					<button type="button" onClick={() => onConnectMapping(org)}>
+						Connect
+					</button>
+					<button
+						type="button"
+						onClick={() => onDisconnectMapping(org)}
+					>
+						Disconnect
+					</button>
+				</div>
+			))}
 			{hasOAuth && <button type="button">Connect Organization</button>}
 			{canManageMapping("provider-org") && (
 				<button type="button">Edit Provider Mapping</button>
@@ -204,8 +243,12 @@ function setAuthorization({
 	});
 }
 
-describe("IntegrationDetail authorization", () => {
+describe("IntegrationDetail", () => {
 	beforeEach(() => {
+		mockBatchUpsert.mockReset();
+		mockCreateMapping.mockReset();
+		mockAuthorizeMapping.mockReset();
+		mockDisconnectMapping.mockReset();
 		mockUseIntegration.mockReturnValue({
 			data: {
 				id: "integration-1",
@@ -327,6 +370,107 @@ describe("IntegrationDetail authorization", () => {
 		await user.click(screen.getByRole("button", { name: "Export" }));
 		expect(mockExportEntities).toHaveBeenCalledWith("integrations", [
 			"integration-1",
+		]);
+	});
+
+	it("creates a missing mapping before connecting it, one action at a time", async () => {
+		const open = vi.spyOn(window, "open").mockReturnValue(null);
+		let authorize!: (value: { authorization_url: string }) => void;
+		mockCreateMapping.mockResolvedValue({ id: "mapping-new" });
+		mockAuthorizeMapping.mockReturnValue(
+			new Promise((resolve) => {
+				authorize = resolve;
+			}),
+		);
+		mockDisconnectMapping.mockResolvedValue(undefined);
+		mockUseIntegration().data.mappings = [
+			{ id: "mapping-1", organization_id: "provider-org", entity_id: "e" },
+		];
+		setAuthorization({ customerWrite: true, customerRead: true });
+		const { user } = renderDetail();
+		const customer = within(screen.getByRole("group", { name: "Customer" }));
+
+		await user.click(customer.getByRole("button", { name: "Connect" }));
+		await waitFor(() => expect(mockAuthorizeMapping).toHaveBeenCalledOnce());
+		expect(mockAuthorizeMapping.mock.calls[0]![0]).toEqual({
+			params: {
+				path: {
+					integration_id: "integration-1",
+					mapping_id: "mapping-new",
+				},
+			},
+			body: {
+				redirect_uri: `${window.location.origin}/oauth/callback/integration-1`,
+			},
+		});
+
+		// The slot is taken until the first action settles, then free again.
+		await user.click(customer.getByRole("button", { name: "Connect" }));
+		expect(mockCreateMapping).toHaveBeenCalledOnce();
+		authorize({ authorization_url: "https://idp.example.com/authorize" });
+		await waitFor(() => expect(open).toHaveBeenCalledOnce());
+		expect(open.mock.calls[0]![0]).toBe("https://idp.example.com/authorize");
+		await user.click(customer.getByRole("button", { name: "Connect" }));
+		await waitFor(() => expect(mockCreateMapping).toHaveBeenCalledTimes(2));
+		open.mockRestore();
+	});
+
+	it("disconnects only an existing mapping the user can manage", async () => {
+		mockDisconnectMapping.mockResolvedValue(undefined);
+		mockUseIntegration().data.mappings = [
+			{ id: "mapping-p", organization_id: "provider-org", entity_id: "p" },
+			{ id: "mapping-c", organization_id: "customer-org", entity_id: "c" },
+		];
+		setAuthorization({ customerWrite: true, customerRead: true });
+		const { user } = renderDetail();
+
+		for (const name of ["Provider", "Customer"]) {
+			const row = within(screen.getByRole("group", { name }));
+			await user.click(row.getByRole("button", { name: "Disconnect" }));
+		}
+		await waitFor(() => expect(mockDisconnectMapping).toHaveBeenCalled());
+		expect(mockDisconnectMapping.mock.calls).toEqual([
+			[
+				{
+					params: {
+						path: {
+							integration_id: "integration-1",
+							mapping_id: "mapping-c",
+						},
+					},
+				},
+			],
+		]);
+	});
+
+	it("keeps a failed mapping save available to retry", async () => {
+		mockBatchUpsert
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValueOnce({ created: 1, updated: 0, errors: [] });
+		setAuthorization({ customerWrite: true, customerRead: true });
+		const { user } = renderDetail();
+
+		const customer = within(screen.getByRole("group", { name: "Customer" }));
+		await user.click(customer.getByRole("button", { name: "Pick Entity" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Unable to save mappings",
+		);
+		await user.click(
+			screen.getByRole("button", { name: "Retry mapping save" }),
+		);
+		await waitFor(() =>
+			expect(screen.queryByRole("alert")).not.toBeInTheDocument(),
+		);
+		expect(mockBatchUpsert).toHaveBeenCalledTimes(2);
+		expect(mockBatchUpsert.mock.calls[1]).toEqual(
+			mockBatchUpsert.mock.calls[0],
+		);
+		expect(mockBatchUpsert.mock.calls[0]![0].body.mappings).toEqual([
+			{
+				organization_id: "customer-org",
+				entity_id: "entity-1",
+				entity_name: "Entity 1",
+			},
 		]);
 	});
 

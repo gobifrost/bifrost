@@ -1,6 +1,9 @@
 import { IntegrationWorkflowLinks } from "@/components/integrations/IntegrationWorkflowLinks";
 import { IntegrationReadError } from "@/components/integrations/IntegrationReadError";
-import { failedMappings } from "@/components/integrations/mapping-save";
+import {
+	failedMappings,
+	type MappingSaveInput,
+} from "@/components/integrations/mapping-save";
 import { IntegrationPageHeader } from "@/components/integrations/IntegrationPageHeader";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -62,6 +65,7 @@ import {
 } from "@/components/integrations/IntegrationOverview";
 import {
 	IntegrationMappingsTab,
+	type MappingAction,
 	type OrgWithMapping,
 	type PendingMappingAction,
 } from "@/components/integrations/IntegrationMappingsTab";
@@ -82,14 +86,6 @@ import {
 	AddIntegrationInstanceDialog,
 	ManageIntegrationInstancesDialog,
 } from "@/components/integrations/IntegrationInstanceDialogs";
-
-interface MappingFormData {
-	organization_id: string;
-	entity_id: string;
-	entity_name: string;
-	oauth_token_id?: string;
-	config: Record<string, unknown>;
-}
 
 export function IntegrationDetail() {
 	const { id: routeIntegrationId } = useParams<{ id: string }>();
@@ -217,14 +213,12 @@ export function IntegrationDetail() {
 		setPendingMappingActionState(next);
 	};
 
-	const clearPendingMappingAction = (expected: PendingMappingAction) => {
-		const current = pendingMappingActionRef.current;
-		if (
-			current?.orgId === expected.orgId &&
-			current.action === expected.action
-		) {
-			setPendingMappingAction(null);
-		}
+	/** Claim the single in-flight slot for a mapping action, if it is allowed and free. */
+	const beginMappingAction = (org: OrgWithMapping, action: MappingAction) => {
+		if (!integrationId || !canManageMapping(org.id)) return false;
+		if (pendingMappingActionRef.current) return false;
+		setPendingMappingAction({ orgId: org.id, action });
+		return true;
 	};
 
 	// Memoize to stabilize references for the useEffect that combines them
@@ -330,7 +324,7 @@ export function IntegrationDetail() {
 		return organizations.map((org) => {
 			const existingMapping = mappingByOrg.get(org.id);
 
-			const formData: MappingFormData = existingMapping
+			const formData: OrgWithMapping["formData"] = existingMapping
 				? {
 						organization_id:
 							existingMapping.organization_id ?? org.id,
@@ -439,19 +433,11 @@ export function IntegrationDetail() {
 	const [mappingSaveError, setMappingSaveError] = useState<string | null>(
 		null,
 	);
-	const [failedMappingBatch, setFailedMappingBatch] = useState<Array<{
-		organization_id: string;
-		entity_id: string;
-		entity_name?: string;
-	}> | null>(null);
+	const [failedMappingBatch, setFailedMappingBatch] = useState<
+		MappingSaveInput[] | null
+	>(null);
 	const mappingSaveActive = useRef(false);
-	const saveMappings = async (
-		mappingsToSave: Array<{
-			organization_id: string;
-			entity_id: string;
-			entity_name?: string;
-		}>,
-	) => {
+	const saveMappings = async (mappingsToSave: MappingSaveInput[]) => {
 		if (
 			!mappingsToSave.every((mapping) =>
 				canManageMapping(mapping.organization_id),
@@ -488,23 +474,18 @@ export function IntegrationDetail() {
 		}
 	};
 
-	const handleEntitySelect = async (
+	const handleEntitySelect = (
 		orgId: string,
 		entityId: string,
 		entityName?: string,
-	) => {
-		try {
-			await saveMappings([
-				{
-					organization_id: orgId,
-					entity_id: entityId,
-					entity_name: entityName,
-				},
-			]);
-		} catch {
-			toast.error("Failed to save mapping");
-		}
-	};
+	) =>
+		saveMappings([
+			{
+				organization_id: orgId,
+				entity_id: entityId,
+				entity_name: entityName,
+			},
+		]);
 
 	const handleDeleteMappingClick = (org: OrgWithMapping) => {
 		if (!canManageMapping(org.id)) return;
@@ -512,13 +493,7 @@ export function IntegrationDetail() {
 	};
 
 	const handleConnectMapping = async (org: OrgWithMapping) => {
-		if (!integrationId || !canManageMapping(org.id)) return;
-		if (pendingMappingActionRef.current) return;
-		const pendingAction: PendingMappingAction = {
-			orgId: org.id,
-			action: "connect",
-		};
-		setPendingMappingAction(pendingAction);
+		if (!beginMappingAction(org, "connect")) return;
 		// Use the same redirect_uri shape as the integration-level Connect so the
 		// shared OAuthCallback page (route /oauth/callback/:integrationId) handles
 		// both flows. The state token carries mapping_id for the per-mapping path.
@@ -574,20 +549,13 @@ export function IntegrationDetail() {
 		} catch {
 			toast.error("Failed to start OAuth connection");
 		} finally {
-			clearPendingMappingAction(pendingAction);
+			setPendingMappingAction(null);
 		}
 	};
 
 	const handleDisconnectMapping = async (org: OrgWithMapping) => {
-		if (!integrationId || !canManageMapping(org.id)) return;
-		if (pendingMappingActionRef.current) return;
 		const mappingId = org.mapping?.id;
-		if (!mappingId) return;
-		const pendingAction: PendingMappingAction = {
-			orgId: org.id,
-			action: "disconnect",
-		};
-		setPendingMappingAction(pendingAction);
+		if (!mappingId || !beginMappingAction(org, "disconnect")) return;
 		try {
 			await disconnectMappingMutation.mutateAsync({
 				params: {
@@ -601,20 +569,13 @@ export function IntegrationDetail() {
 		} catch {
 			toast.error("Failed to disconnect OAuth connection");
 		} finally {
-			clearPendingMappingAction(pendingAction);
+			setPendingMappingAction(null);
 		}
 	};
 
 	const handleRefreshMapping = async (org: OrgWithMapping) => {
-		if (!integrationId || !canManageMapping(org.id)) return;
-		if (pendingMappingActionRef.current) return;
 		const mappingId = org.mapping?.id;
-		if (!mappingId) return;
-		const pendingAction: PendingMappingAction = {
-			orgId: org.id,
-			action: "refresh",
-		};
-		setPendingMappingAction(pendingAction);
+		if (!mappingId || !beginMappingAction(org, "refresh")) return;
 		try {
 			await refreshMappingMutation.mutateAsync({
 				params: {
@@ -631,7 +592,7 @@ export function IntegrationDetail() {
 				"Failed to refresh token";
 			toast.error(msg);
 		} finally {
-			clearPendingMappingAction(pendingAction);
+			setPendingMappingAction(null);
 		}
 	};
 
@@ -846,35 +807,26 @@ export function IntegrationDetail() {
 
 	const handleAcceptSuggestion = async (orgId: string) => {
 		const suggestion = acceptSuggestion(orgId);
-		if (suggestion) {
-			try {
-				await saveMappings([
-					{
-						organization_id: orgId,
-						entity_id: suggestion.entityId,
-						entity_name: suggestion.entityName,
-					},
-				]);
-			} catch {
-				toast.error("Failed to save mapping");
-			}
-		}
+		if (!suggestion) return;
+		await saveMappings([
+			{
+				organization_id: orgId,
+				entity_id: suggestion.entityId,
+				entity_name: suggestion.entityName,
+			},
+		]);
 	};
 
 	const handleAcceptAllSuggestions = async () => {
 		const suggestions = acceptAll();
 		if (suggestions.length === 0) return;
-		try {
-			await saveMappings(
-				suggestions.map((s) => ({
-					organization_id: s.organizationId,
-					entity_id: s.entityId,
-					entity_name: s.entityName,
-				})),
-			);
-		} catch {
-			toast.error("Failed to save mappings");
-		}
+		await saveMappings(
+			suggestions.map((s) => ({
+				organization_id: s.organizationId,
+				entity_id: s.entityId,
+				entity_name: s.entityName,
+			})),
+		);
 	};
 
 	// Handle test connection
