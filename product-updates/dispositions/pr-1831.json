@@ -1,0 +1,12 @@
+{
+  "key": "pr:1831",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal cleanup: unread AI usage caches and leftover scheduler code are removed. No feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1831"
+    ]
+  }
+}
