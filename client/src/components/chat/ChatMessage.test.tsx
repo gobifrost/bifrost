@@ -29,6 +29,17 @@ function makeMessage(overrides: Partial<MessagePublic>): MessagePublic {
 	} as MessagePublic;
 }
 
+describe.each(["user", "assistant"] as const)("chat rendering for %s", (role) => {
+	it("preserves supported markdown and safe inline elements", () => {
+		const { container } = renderWithProviders(
+			<ChatMessage message={makeMessage({ role, content: '<span>Inline text</span>\n\n[Guide](https://example.com)\n\n| One | Two |\n| --- | --- |\n| A | B |' })} />,
+		);
+		expect(screen.getByText("Inline text").tagName).toBe("SPAN");
+		expect(screen.getByRole("link", { name: "Guide" })).toHaveAttribute("href", "https://example.com");
+		expect(container.querySelector("table")).toHaveTextContent("One");
+	});
+});
+
 describe("ChatMessage — user messages", () => {
 	it("labels an automated turn with the scheduled time", () => {
 		const scheduled = "2026-12-16T14:00:00Z";
