@@ -138,6 +138,8 @@ The manifests don't include an Ingress. Choose your preferred method:
 
 ### Option A: Ingress Controller (nginx-ingress)
 
+This example disables access logging for the entire Ingress because request URLs may contain credentials. Configure independently operated proxies, load balancers, and telemetry to exclude credential-bearing URLs from both access and error logs. The ingress annotation alone does not protect error logs; use an operator-controlled redaction or log-routing policy that applies before storage. Preserve diagnostics using only status, timing, and a generated correlation ID. Existing deployments must apply the annotation to their own Ingress. Review retained access logs and telemetry for sensitive URLs, restrict access to affected records, assess the exposure period, and revoke or replace any affected credentials that remain valid.
+
 ```yaml
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -145,6 +147,7 @@ metadata:
   name: bifrost-ingress
   namespace: bifrost
   annotations:
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
     nginx.ingress.kubernetes.io/proxy-body-size: "100m"
     nginx.ingress.kubernetes.io/websocket-services: "api"
 spec:

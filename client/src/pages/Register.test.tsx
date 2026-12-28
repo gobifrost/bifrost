@@ -63,9 +63,9 @@ describe("Register", () => {
 		expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
 	});
 
-	it("registers an invite with a passkey and stores returned auth tokens", async () => {
+	it("registers a fragment invitation with a passkey and stores returned auth tokens", async () => {
 		const { user } = renderWithProviders(<Register />, {
-			initialEntries: ["/accept-invite?token=invite-token"],
+			initialEntries: ["/accept-invite#token=invite-token"],
 		});
 
 		await user.click(
