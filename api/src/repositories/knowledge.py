@@ -860,52 +860,6 @@ class KnowledgeRepository(OrgScopedRepository[KnowledgeStore]):
         # content (the old single-row read raised MultipleResultsFound here).
         return self._as_document(rows)
 
-    async def get_all_by_namespace(
-        self,
-        namespace: str,
-        organization_id: UUID | None = None,
-    ) -> dict[str, KnowledgeDocument]:
-        """
-        Get all documents in a namespace, keyed by their key field.
-
-        Used for batch operations like checking which documents need re-indexing.
-
-        Args:
-            namespace: Namespace to query
-            organization_id: Organization scope (None for global). Defaults to self.org_id.
-
-        Returns:
-            Dict mapping key -> KnowledgeDocument (only docs with keys)
-        """
-        # Use self.org_id as default if not explicitly provided
-        target_org_id = organization_id if organization_id is not None else self.org_id
-        stmt = select(KnowledgeStore).where(
-            KnowledgeStore.namespace == namespace,
-            KnowledgeStore.key.isnot(None),
-        )
-
-        if target_org_id:
-            stmt = stmt.where(KnowledgeStore.organization_id == target_org_id)
-        else:
-            stmt = stmt.where(KnowledgeStore.organization_id.is_(None))
-
-        result = await self.session.execute(stmt)
-        docs = result.scalars().all()
-
-        return {
-            doc.key: KnowledgeDocument(
-                id=str(doc.id),
-                namespace=doc.namespace,
-                content=doc.content,
-                metadata=doc.doc_metadata,
-                organization_id=str(doc.organization_id) if doc.organization_id else None,
-                key=doc.key,
-                created_at=doc.created_at,
-            )
-            for doc in docs
-            if doc.key is not None
-        }
-
     async def get_by_id(
         self,
         doc_id: UUID,
@@ -941,42 +895,3 @@ class KnowledgeRepository(OrgScopedRepository[KnowledgeStore]):
                 .all()
             )
         return self._as_document(rows) if rows else None
-
-    async def delete_orphaned_docs(
-        self,
-        namespace: str,
-        organization_id: UUID | None = None,
-        valid_keys: set[str] | None = None,
-    ) -> int:
-        """
-        Delete documents not in the valid_keys set.
-
-        Used to clean up stale documents after re-indexing. Any document
-        in the namespace that is NOT in valid_keys will be deleted.
-
-        Args:
-            namespace: Namespace to clean up
-            organization_id: Organization scope (None for global). Defaults to self.org_id.
-            valid_keys: Set of keys that should be kept
-
-        Returns:
-            Number of documents deleted
-        """
-        if not valid_keys:
-            # Safety: don't delete everything if valid_keys is empty
-            return 0
-
-        # Use self.org_id as default if not explicitly provided
-        target_org_id = organization_id if organization_id is not None else self.org_id
-        stmt = delete(KnowledgeStore).where(
-            KnowledgeStore.namespace == namespace,
-            KnowledgeStore.key.notin_(valid_keys),
-        )
-
-        if target_org_id:
-            stmt = stmt.where(KnowledgeStore.organization_id == target_org_id)
-        else:
-            stmt = stmt.where(KnowledgeStore.organization_id.is_(None))
-
-        result = await self.session.execute(stmt)
-        return result.rowcount

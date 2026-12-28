@@ -370,6 +370,7 @@ async def stage_logs_to_postgres(
     """
     from sqlalchemy import func, select
 
+    from shared.jsonb_text import storable_text, validate_jsonb_text
     from src.core.cache import get_redis
     from src.models.orm import Execution, ExecutionLog
 
@@ -428,10 +429,11 @@ async def stage_logs_to_postgres(
             # Keep this explicit even with strict parsing: it documents the
             # JSONB boundary and rejects non-finite values nested in a value.
             json.dumps(metadata, allow_nan=False)
+            validate_jsonb_text(metadata, subject="metadata")
             logs_to_insert.append(ExecutionLog(
                 execution_id=exec_uuid,
-                level=level,
-                message=message,
+                level=storable_text(level),
+                message=storable_text(message),
                 log_metadata=metadata,
                 timestamp=timestamp,
                 sequence=next_sequence + offset,

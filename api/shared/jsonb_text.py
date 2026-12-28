@@ -1,4 +1,4 @@
-"""Reject JSON strings PostgreSQL cannot represent in JSONB."""
+"""Reject or replace text PostgreSQL cannot store."""
 
 import re
 from typing import Any
@@ -11,6 +11,11 @@ _UNSTORABLE_CHARACTER = re.compile(
 
 class UnstorableJsonText(ValueError):
     """JSON text contains a character PostgreSQL cannot store."""
+
+
+def storable_text(text: str) -> str:
+    """``text`` with each character PostgreSQL cannot store shown as U+FFFD."""
+    return _UNSTORABLE_CHARACTER.sub("\N{REPLACEMENT CHARACTER}", text)
 
 
 def unstorable_jsonb_character(value: Any) -> str | None:
