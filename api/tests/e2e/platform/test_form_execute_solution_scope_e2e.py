@@ -535,6 +535,9 @@ async def test_startup_shared_workflow_obeys_solution_policy(
         if allowed:
             assert response.json()["result"] == {"ready": True}
     finally:
+        # Completion metrics can still be committing after the startup response.
+        # Match their FK lock order (organization, then workflow) during teardown.
+        await db.execute(select(Organization.id).where(Organization.id == org.id).with_for_update())
         await db.execute(delete(Execution).where(Execution.organization_id == org.id))
         await db.execute(delete(Form).where(Form.id == form.id))
         await db.execute(delete(Workflow).where(Workflow.id == wf.id))
