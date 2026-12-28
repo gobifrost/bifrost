@@ -30,6 +30,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
+from shared.jsonb_text import storable_text
 from src.core.database import get_db_context
 from src.core.redis_client import get_redis_client
 from src.jobs.schedulers.execution_cleanup import DEFAULT_AGENT_RUN_TIMEOUT_SECONDS
@@ -191,7 +192,8 @@ class RemoteAgentConsumer:
             return
         if event.get("ok") is not True:
             detail = event.get("error") or event.get("error_type") or "exited abnormally"
-            await self._settle(route, f"{EXIT_ERROR}: {detail}")
+            # A refused write is replayed for as long as it is refused.
+            await self._settle(route, storable_text(f"{EXIT_ERROR}: {detail}"))
             return
         if route.handler != "agent.run":
             await report_unclaimed_summary(route.run_id, {}, "")

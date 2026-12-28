@@ -30,10 +30,13 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import bindparam, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from shared.jsonb_text import storable_text
 from src.core.constants import SYSTEM_USER_ID
 from src.core.database import get_db_context
+from src.core.database_retry import is_refused_value
 from src.core.pubsub import (
     inline_execution_result,
     publish_execution_update,
@@ -62,6 +65,11 @@ _COMPLETION_TIMING = select(Execution.started_at, Execution.completed_at).where(
 # grace lets sibling authoritative result commits finish before shared daily
 # and ROI aggregate rows are updated.
 _SYNC_DERIVED_WORK_GRACE_SECONDS = 0.025
+
+_UNSTORABLE_RESULT_ERROR = (
+    "The run ended, but the database could not store what it reported. Check its result, "
+    "ROI values and errors for very large numbers, long names or deep nesting."
+)
 
 
 @dataclass(frozen=True)
@@ -167,13 +175,43 @@ class WorkflowExecutionConsumer:
         execution_id = result.get("execution_id", "")
 
         try:
+            await self._store_result(execution_id, result)
+        except Exception as e:
+            logger.exception(f"Failed to process result for {execution_id}: {e}")
+            raise
+
+    async def _store_result(self, execution_id: str, result: dict[str, Any]) -> None:
+        """Record a run's outcome, as a failure if it can never be stored.
+
+        A remote worker sends a result again, and starts no other run, until
+        it is accepted. So this raises only errors that may pass.
+        """
+        if isinstance(error := result.get("error"), str):
+            result = {**result, "error": storable_text(error)}
+        try:
             if result.get("success"):
                 await self._process_success(execution_id, result)
             else:
                 await self._process_failure(execution_id, result)
-        except Exception as e:
-            logger.exception(f"Failed to process result for {execution_id}: {e}")
-            raise
+            return
+        except SerializationError as e:
+            reason: BaseException | None = e
+        except DBAPIError as e:
+            if not is_refused_value(e):
+                raise
+            reason = e.orig and e.orig.__cause__
+
+        # Only the type: the error's own text can quote the value.
+        logger.warning(f"Could not store the result of {execution_id}: {type(reason).__name__}")
+        # Any other value the run reported may be the refused one.
+        await self._process_failure(
+            execution_id,
+            {
+                "sync": result["sync"],
+                "error": _UNSTORABLE_RESULT_ERROR,
+                "error_type": "SerializationError",
+            },
+        )
 
     async def _load_completion_metadata(
         self,

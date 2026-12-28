@@ -115,6 +115,19 @@ async def test_a_child_that_exits_without_an_outcome_ends_its_run(announce) -> N
     assert "killed by signal 9" in error
 
 
+async def test_an_exit_error_is_recorded_without_characters_the_database_refuses(announce) -> None:
+    launcher = Launcher()
+    consumer = RemoteAgentConsumer(launcher, worker_id=LEASE.worker_id)
+
+    waiting, route_id = await _launch(consumer, launcher, _body())
+    await consumer.handle_exit({
+        "event": "agent_exit", "route_id": route_id, "ok": False, "error": "bad reply: a\x00b",
+    })
+    await asyncio.wait_for(waiting, 1)
+
+    assert announce.await_args.args[1].endswith("bad reply: a\N{REPLACEMENT CHARACTER}b")
+
+
 async def test_a_launch_refused_for_memory_hands_the_run_back(announce, monkeypatch) -> None:
     release = AsyncMock()
     monkeypatch.setattr(agent_route, "release_agent_run", release)

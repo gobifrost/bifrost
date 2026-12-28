@@ -14,6 +14,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from src.core.database_retry import (
     RetryBudget,
+    is_refused_value,
     is_retryable_database_error,
     run_with_database_retry,
 )
@@ -261,3 +262,25 @@ async def test_cancellation_during_backoff_propagates():
             await task
 
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize(
+    ("cause", "refused"),
+    [
+        (asyncpg.NumericValueOutOfRangeError("numeric field overflow"), True),
+        (asyncpg.StatementTooComplexError("stack depth limit exceeded"), True),
+        (asyncpg.DataError("invalid input for query argument $1"), True),
+        (asyncpg.UniqueViolationError("duplicate key"), False),
+        (asyncpg.DeadlockDetectedError("deadlock detected"), False),
+        (asyncpg.InterfaceError("connection is closed"), False),
+        (REFUSED, False),
+    ],
+    ids=lambda value: type(value).__name__ if isinstance(value, Exception) else None,
+)
+def test_only_an_error_about_the_value_itself_is_a_refused_value(cause, refused):
+    """Shaped as SQLAlchemy raises them: the driver's error is the cause."""
+    orig = Exception(str(cause))
+    orig.__cause__ = cause
+    orig.sqlstate = getattr(cause, "sqlstate", None)  # type: ignore[attr-defined]
+
+    assert is_refused_value(DBAPIError("UPDATE executions", {}, orig)) is refused
