@@ -1,0 +1,12 @@
+{
+  "key": "pr:1868",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Maintainer review guidance only. No runtime changes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1868"
+    ]
+  }
+}
