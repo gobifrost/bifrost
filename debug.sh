@@ -401,7 +401,6 @@ cmd_down() {
     echo "Tearing down stack..."
     export_logs "$COMPOSE_PROJECT_NAME" "$COMPOSE_FILE"
     docker compose -f "$COMPOSE_FILE" --profile '*' down --volumes --remove-orphans --rmi local || return $?
-    rm -f "$LOG_DIR/debug-session.pid"
     echo "Logs: $LOG_DIR"
     echo "Done."
 }
@@ -502,14 +501,16 @@ load_env_files
 
 # A foreground launcher owns the project through startup, use, and teardown.
 # `down` from another terminal may stop it; a second launcher cannot adopt it.
+# The lock file holds the owner's PID: systemd-tmpfiles removes old files from /tmp
+# but skips locked ones. Open it with >> so a caller without the lock keeps the PID.
 if [ "${1:-up}" = up ]; then
     require_flock
-    exec {debug_session_lock_fd}>"$LOG_DIR/debug-stack.lock"
+    exec {debug_session_lock_fd}>>"$LOG_DIR/debug-stack.lock"
     if ! flock -n "$debug_session_lock_fd"; then
         echo "ERROR: another debug session owns this worktree's stack." >&2
         exit 1
     fi
-    printf '%s\n' "$$" > "$LOG_DIR/debug-session.pid"
+    printf '%s\n' "$$" > "$LOG_DIR/debug-stack.lock"
     stack_lifecycle_start cmd_down
     cmd_up
     stack_session_wait
@@ -520,11 +521,11 @@ fi
 # This keeps `down` usable from another terminal without racing a new launcher.
 if [ "$1" = down ]; then
     require_flock
-    exec {debug_session_lock_fd}>"$LOG_DIR/debug-stack.lock"
+    exec {debug_session_lock_fd}>>"$LOG_DIR/debug-stack.lock"
     if ! flock -n "$debug_session_lock_fd"; then
-        debug_owner_pid=$(<"$LOG_DIR/debug-session.pid")
+        debug_owner_pid=$(<"$LOG_DIR/debug-stack.lock")
         if [[ ! "$debug_owner_pid" =~ ^[0-9]+$ ]]; then
-            echo "ERROR: invalid debug session owner PID." >&2
+            echo "ERROR: no owner PID in $LOG_DIR/debug-stack.lock. Stop this worktree's './debug.sh up' process, then retry." >&2
             exit 1
         fi
         kill -TERM "$debug_owner_pid"

@@ -1,5 +1,6 @@
 """Exercise the real launchers with a recording Docker boundary, without a stack."""
 
+import fcntl
 import hashlib
 import json
 import os
@@ -290,6 +291,23 @@ class StackLifecycleTests(unittest.TestCase):
         self.assertIn("another debug session owns", result.stdout)
         self.assertFalse(any("down" in c for c in self.commands()))
         self.assertIsNone(process.poll())
+        result = self.run_script("debug.sh", "down")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_debug_down_ends_owner_after_tmp_cleanup(self):
+        process, _ = self.start_script("debug.sh", "up")
+        project_hash = hashlib.sha256(str(self.root).encode()).hexdigest()[:8]
+        for path in Path(f"/tmp/bifrost-bifrost-debug-{project_hash}").iterdir():
+            # Like systemd-tmpfiles, remove every file that nobody has locked.
+            with path.open() as handle:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                path.unlink()
+        result = self.run_script("debug.sh", "down")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(process.wait(timeout=15), 143)
 
     def test_explicit_debug_down_ends_owner_before_removing_resources(self):
         process, _ = self.start_script("debug.sh", "up")
