@@ -1,26 +1,14 @@
-import { AlertCircle, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import type { components } from "@/lib/v1";
 
-export type DocsIndexResponse = components["schemas"]["DocsIndexResponse"];
 export type AppDependencyScanResponse =
 	components["schemas"]["AppDependencyScanResponse"];
 type AppDependencyIssue = components["schemas"]["AppDependencyIssue"];
 
-function ScanMetrics({ values }: { values: { label: string; value: number | string }[] }) {
+function ScanMetrics({ values }: { values: { label: string; value: number }[] }) {
 	return <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
 		{values.map(({label, value}) => <div key={label} className="min-w-0"><dt className="text-sm text-muted-foreground">{label}</dt><dd className="mt-1 text-xl font-semibold tabular-nums [overflow-wrap:anywhere]">{value}</dd></div>)}
 	</dl>;
-}
-
-export function DocsIndexResults({ result }: { result: DocsIndexResponse }) {
-	const complete = result.status === "complete";
-	const skipped = result.status === "skipped";
-	const Icon = complete ? CheckCircle2 : skipped ? AlertCircle : AlertTriangle;
-	return <section aria-label="Documentation index results" className="min-w-0 space-y-4">
-		<p className={`flex items-start gap-2 font-medium ${complete ? "text-[var(--bf-success)]" : skipped ? "text-[var(--bf-warning)]" : "text-destructive"}`}><Icon className="mt-0.5 size-5 shrink-0" />{complete ? "Indexing complete" : skipped ? "Indexing skipped" : "Indexing failed"}</p>
-		{complete && <ScanMetrics values={[{label: "Indexed",value: result.files_indexed},{label: "Unchanged",value: result.files_unchanged},{label: "Deleted",value: result.files_deleted},{label: "Duration",value: result.duration_ms < 1000 ? `${result.duration_ms}ms` : `${(result.duration_ms / 1000).toFixed(1)}s`}]} />}
-		{result.message && <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{result.message}</p>}
-	</section>;
 }
 
 export function AppDepScanResults({ result }: { result: AppDependencyScanResponse }) {
