@@ -156,7 +156,7 @@ dependencies = [
     # =========================================================================
     # Dynamic workflow schemas and HTTP transport binding use SDK registry
     # hooks covered by protocol/refresh tests. Review those on SDK upgrades.
-    "mcp==2.3.0",
+    "mcp==2.4.1",
     "jsonschema>=4.26.0,<5",  # Validate live gateway tool arguments
 
     # =========================================================================
