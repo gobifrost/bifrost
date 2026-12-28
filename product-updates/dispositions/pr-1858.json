@@ -1,0 +1,13 @@
+{
+  "key": "pr:1858",
+  "classification": "omit",
+  "entry_ids": [],
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1858",
+      "https://github.com/gobifrost/bifrost/blob/f5cb1583882c966762ecbf020fab900e86051fd9/docs/product-updates-authoring.md"
+    ]
+  },
+  "reason": "Routine MCP Python SDK dependency maintenance."
+}
