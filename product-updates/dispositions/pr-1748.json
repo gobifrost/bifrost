@@ -1,8 +1,9 @@
 {
   "key": "pr:1748",
-  "classification": "omit",
-  "entry_ids": [],
-  "reason": "GitPython dependency security update for workspace and Solution Git operations.",
+  "classification": "highlight",
+  "entry_ids": [
+    "1714bfbc-4c67-46dc-b455-19256d04eb22"
+  ],
   "review": {
     "status": "approved",
     "evidence": [

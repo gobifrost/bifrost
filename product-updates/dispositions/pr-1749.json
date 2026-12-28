@@ -1,8 +1,9 @@
 {
   "key": "pr:1749",
-  "classification": "omit",
-  "entry_ids": [],
-  "reason": "Starlette and python-multipart dependency security updates for API request and form handling.",
+  "classification": "highlight",
+  "entry_ids": [
+    "1714bfbc-4c67-46dc-b455-19256d04eb22"
+  ],
   "review": {
     "status": "approved",
     "evidence": [

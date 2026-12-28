@@ -1,8 +1,9 @@
 {
   "key": "pr:1746",
-  "classification": "omit",
-  "entry_ids": [],
-  "reason": "Dependency security update for the Rewst migration example's Vite development toolchain.",
+  "classification": "highlight",
+  "entry_ids": [
+    "1714bfbc-4c67-46dc-b455-19256d04eb22"
+  ],
   "review": {
     "status": "approved",
     "evidence": [

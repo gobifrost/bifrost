@@ -2,9 +2,9 @@
   "schema_version": 1,
   "repository": "gobifrost/bifrost",
   "base_ref": "ade714a08b95c84daa285e859ebece55f45c6754",
-  "target_ref": "72fc07f5fcdd45fc81482fb2283f4a2899fd7084",
-  "collected_at": "2026-12-28T23:13:15Z",
-  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...72fc07f5fcdd45fc81482fb2283f4a2899fd7084",
+  "target_ref": "c3e36e10183a57e2b630045c5ab6f4c49f3bd61e",
+  "collected_at": "2026-12-28T23:31:47Z",
+  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...c3e36e10183a57e2b630045c5ab6f4c49f3bd61e",
   "commits": [
     {
       "sha": "2399fbb049e6b6c121ca07980ffa649844c0d477",
@@ -5646,6 +5646,20 @@
       "subject": "Clarify delegated maintenance and coordinated patch delivery (#1871)",
       "prs": [
         1871
+      ]
+    },
+    {
+      "sha": "c8f8fe8a0b3b6b214d34bd8931f2868b40ac99c7",
+      "subject": "fix(worker): update runtime deployment posture (#1872)",
+      "prs": [
+        1872
+      ]
+    },
+    {
+      "sha": "c3e36e10183a57e2b630045c5ab6f4c49f3bd61e",
+      "subject": "fix(auth): improve connection and invitation handling (#1873)",
+      "prs": [
+        1873
       ]
     }
   ],
@@ -13387,6 +13401,19 @@
       ]
     },
     {
+      "number": 1595,
+      "title": "docs(worker): propose staged Normal worker readiness",
+      "url": "https://github.com/gobifrost/bifrost/pull/1595",
+      "author": {
+        "login": "MTG-Thomas",
+        "type": "User"
+      },
+      "merged_at": "2026-12-28T21:04:38Z",
+      "merge_commit": "5f1f7c5018beec54ca27e7dd1a44267e3a061d15",
+      "body": "Design review for #1594.\n\nThe Workflow and Agent templates already start in parallel. This proposes opening workflow claims on a full static Normal worker once the Workflow template, package replay, and memory admission are ready. Placement and claims use the same ready handlers. A static worker warming Agent contributes no Agent capacity and does not defer managed Agent scale-out.\n\n**Decision for Jack.** Should we prototype this on opt-in static Normal workers? The spec asks which memory limit can isolate Agent warmup and which Agent-first and warm-throughput bounds the comparison should meet. It covers owner replacement, package replay, mixed versions, and durable results after failed warmup.\n\nThe historical native lab run reduced enqueue-to-first-workflow-code p95 from 6.81 s to 3.59 s across 30 matched pairs, with cached images. The spec requires a current-main rerun and puts hosted timing in a separate qualification path.\n\nOpus 5.5 reviewed the issue and spec. The revision resolves its placement objection, clarifies the historical metrics, and aligns the acceptance criteria. The diff contains a design document and the Product Updates disposition. Local verification covered source links, benchmark counts and metric labels, disposition identity, and `git diff --check`.\n",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1595"
+    },
+    {
       "number": 1596,
       "title": "perf(worker): use one requirements snapshot during startup",
       "url": "https://github.com/gobifrost/bifrost/pull/1596",
@@ -13593,6 +13620,19 @@
       "merge_commit": "e29767dd65221026fef180db2aab1b97a4277c41",
       "body": "## Product Updates\n\n- [ ] Highlight\n- [ ] Other\n- [x] Omit \u2014 developer tooling fix for the client lint rule test on Windows; no product behavior changes.\n\n## Summary\n\n`npm run lint` in `client/` fails on Windows before oxlint runs. ESLint passes the `no-custom-overlay` rule a filename with backslash separators. The `src/components/ui/` exemption checks for forward slashes, so it never matches, and the rule's own valid test case (`src/components/ui/dialog.tsx`) reports an overlay error.\n\nThe rule now normalizes `\\` to `/` before the check. A new valid case uses a backslash path, so the regression also shows up on Linux.\n\nValidation (Windows, Node from `client/`):\n\n- `node --test lint/local-rules.test.js` with the fix: pass 1, fail 0.\n- The same test with the previous `local-rules.js`: fail 1 (`Should have no errors but had 1`).\n\n## Contribution Basis And Tracking\n\nActual use: this blocked `npm run lint` on a Windows checkout while validating #1608. It was split out of that PR to keep its scope narrow.\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n",
       "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1611"
+    },
+    {
+      "number": 1612,
+      "title": "Use personal memory in private Chat and Teams conversations and let agents save knowledge",
+      "url": "https://github.com/gobifrost/bifrost/pull/1612",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-27T15:09:37Z",
+      "merge_commit": "a0a6ed38433afc0e9e524b55baa55f6574b1578e",
+      "body": "## What changed\n\n- Reuse the existing personal memory store, preferences and opt-out for private Bifrost Chat, personal SDK conversations and Teams direct messages. The Teams workflow must verify the sender, use authorized run_as and deliver replies privately.\n- Keep private conversations tied to the same person and organization after opt-out. Exclude channels, group conversations, unattended jobs and child runs from personal memory.\n- Allow administrators to enable create_knowledge for selected destinations. Creating a new namespace requires explicit configuration. Knowledge search alone grants no write access. Writes record the source and author and cannot overwrite existing keys.\n- Replace the draft proposal for organization memory with the existing knowledge system. The migration adds agent configuration and a private conversation binding. Existing personal entries stay in place.\n\n## Verification\n\nWorker integration tests cover Chat, Teams DM and channel handling, personal SDK privacy after opt-out, and writing a document to the selected knowledge base. Teams uses a simulated connector with the real Worker. No live Teams messages were sent.\n\nPermission, agent tool, manifest and inventory tests passed. Client tests and type checking passed. Playwright verified that an administrator can add a destination, save it and reopen the settings.\n\n## Product Updates\n\nYour existing personal memory now works in private agent conversations in Bifrost Chat and Teams. You can also let agents save knowledge to selected knowledge bases.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1612"
     },
     {
       "number": 1613,
@@ -14434,32 +14474,6 @@
       "merge_commit": "9e172dc405dd3bfe6395dff230fbd5782d8c2069",
       "body": "## Product Updates\n\n- [x] Omit a separate in-app announcement for release packaging. The 2.2.0 release review covers the NGINX component update.\n\n## Summary\n\nSet all three plugin manifests to 2.2.0 for the stable tag check. Update the production client base to the official nginx:1.31.11-alpine image pinned by digest. The server configuration and runtime application code stay unchanged.\n\n## Verification\n\n- Built the stable client with `docker build --build-arg VITE_BIFROST_VERSION=2.2.0 --tag bifrost-client-local:2.2.0-test client`. Confirmed NGINX 1.31.11, `nginx -t`, SPA navigation, and the callback page\u2019s no-store and no-referrer headers in a network-isolated container.\n- Checked all three plugin manifest versions against the tag guard in ci.yml.\n- Ran the portable CI and security checks with `./test.sh pr-preflight`.\n\n## Contribution Basis And Tracking\n\nThe maintainer requested the 2.2.0 release and approved the official NGINX 1.31.11 Alpine digest on December 13 after reviewing the [upstream security advisories](https://nginx.org/en/security_advisories.html). The release inventory and approved notes will follow once this code is on main.\n",
       "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1700"
-    },
-    {
-      "number": 1595,
-      "title": "docs(worker): propose staged Normal worker readiness",
-      "url": "https://github.com/gobifrost/bifrost/pull/1595",
-      "author": {
-        "login": "MTG-Thomas",
-        "type": "User"
-      },
-      "merged_at": "2026-12-28T21:04:38Z",
-      "merge_commit": "5f1f7c5018beec54ca27e7dd1a44267e3a061d15",
-      "body": "Design review for #1594.\n\nThe Workflow and Agent templates already start in parallel. This proposes opening workflow claims on a full static Normal worker once the Workflow template, package replay, and memory admission are ready. Placement and claims use the same ready handlers. A static worker warming Agent contributes no Agent capacity and does not defer managed Agent scale-out.\n\n**Decision for Jack.** Should we prototype this on opt-in static Normal workers? The spec asks which memory limit can isolate Agent warmup and which Agent-first and warm-throughput bounds the comparison should meet. It covers owner replacement, package replay, mixed versions, and durable results after failed warmup.\n\nThe historical native lab run reduced enqueue-to-first-workflow-code p95 from 6.81 s to 3.59 s across 30 matched pairs, with cached images. The spec requires a current-main rerun and puts hosted timing in a separate qualification path.\n\nOpus 5.5 reviewed the issue and spec. The revision resolves its placement objection, clarifies the historical metrics, and aligns the acceptance criteria. The diff contains a design document and the Product Updates disposition. Local verification covered source links, benchmark counts and metric labels, disposition identity, and `git diff --check`.\n",
-      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1595"
-    },
-    {
-      "number": 1612,
-      "title": "Use personal memory in private Chat and Teams conversations and let agents save knowledge",
-      "url": "https://github.com/gobifrost/bifrost/pull/1612",
-      "author": {
-        "login": "jackmusick",
-        "type": "User"
-      },
-      "merged_at": "2026-12-27T15:09:37Z",
-      "merge_commit": "a0a6ed38433afc0e9e524b55baa55f6574b1578e",
-      "body": "## What changed\n\n- Reuse the existing personal memory store, preferences and opt-out for private Bifrost Chat, personal SDK conversations and Teams direct messages. The Teams workflow must verify the sender, use authorized run_as and deliver replies privately.\n- Keep private conversations tied to the same person and organization after opt-out. Exclude channels, group conversations, unattended jobs and child runs from personal memory.\n- Allow administrators to enable create_knowledge for selected destinations. Creating a new namespace requires explicit configuration. Knowledge search alone grants no write access. Writes record the source and author and cannot overwrite existing keys.\n- Replace the draft proposal for organization memory with the existing knowledge system. The migration adds agent configuration and a private conversation binding. Existing personal entries stay in place.\n\n## Verification\n\nWorker integration tests cover Chat, Teams DM and channel handling, personal SDK privacy after opt-out, and writing a document to the selected knowledge base. Teams uses a simulated connector with the real Worker. No live Teams messages were sent.\n\nPermission, agent tool, manifest and inventory tests passed. Client tests and type checking passed. Playwright verified that an administrator can add a destination, save it and reopen the settings.\n\n## Product Updates\n\nYour existing personal memory now works in private agent conversations in Bifrost Chat and Teams. You can also let agents save knowledge to selected knowledge bases.",
-      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1612"
     },
     {
       "number": 1701,
@@ -16280,6 +16294,32 @@
       "merge_commit": "72fc07f5fcdd45fc81482fb2283f4a2899fd7084",
       "body": "Align both agent entry points, issue triage, security maintenance and contributor guidance. Scope holds to the affected operation, verify compatibility and performance, and specify when reviewed changes can enter the protected queue. Preserve required approvals and release controls.\n\nPreflight exposed a PostgreSQL deadlock between startup test teardown and completion metrics. Acquire the test organization lock before deleting its workflow, matching the worker's lock order. No production behavior changes.\n\nProduct Updates \u2014 Omit. Maintainer guidance and test cleanup only.\n\nVerification \u2014 Skill mirror check, root instructions parity, appendix freshness, local links and disposition validation passed. Reproduced the lock inversion with two PostgreSQL transactions and confirmed both committed in the corrected order. All 11 tests in the affected module passed. All 11 local preflight jobs passed on fa7a5553c.",
       "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1871"
+    },
+    {
+      "number": 1872,
+      "title": "fix(worker): update runtime deployment posture",
+      "url": "https://github.com/gobifrost/bifrost/pull/1872",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-28T23:29:44Z",
+      "merge_commit": "c8f8fe8a0b3b6b214d34bd8931f2868b40ac99c7",
+      "body": "Update worker deployment filesystem settings and health commands across Compose and Kubernetes. Preserve writable work directories and existing readiness behavior.\n\nValidation: focused deployment and worker tests; production-image worker workflow and Kubernetes Job checks; API lint and type checks.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1872"
+    },
+    {
+      "number": 1873,
+      "title": "fix(auth): improve connection and invitation handling",
+      "url": "https://github.com/gobifrost/bifrost/pull/1873",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-28T23:30:01Z",
+      "merge_commit": "c3e36e10183a57e2b630045c5ab6f4c49f3bd61e",
+      "body": "Improve invitation handling and connection diagnostics while preserving existing link compatibility.\n\nValidated with focused backend and contract tests, browser coverage, nginx configuration and request checks.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1873"
     }
   ]
 }

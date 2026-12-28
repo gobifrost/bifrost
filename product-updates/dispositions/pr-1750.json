@@ -1,8 +1,9 @@
 {
   "key": "pr:1750",
-  "classification": "omit",
-  "entry_ids": [],
-  "reason": "Pillow and CairoSVG dependency security updates for image decoding and thumbnail rendering.",
+  "classification": "highlight",
+  "entry_ids": [
+    "1714bfbc-4c67-46dc-b455-19256d04eb22"
+  ],
   "review": {
     "status": "approved",
     "evidence": [

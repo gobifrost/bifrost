@@ -1,8 +1,9 @@
 {
   "key": "pr:1747",
-  "classification": "omit",
-  "entry_ids": [],
-  "reason": "PyJWT dependency security update with existing authentication and signing contracts preserved.",
+  "classification": "highlight",
+  "entry_ids": [
+    "1714bfbc-4c67-46dc-b455-19256d04eb22"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
