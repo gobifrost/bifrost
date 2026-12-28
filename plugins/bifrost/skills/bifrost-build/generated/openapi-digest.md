@@ -396,7 +396,6 @@
 | PUT | `/api/maintenance/audit-retention/settings` |
 | GET | `/api/maintenance/authz/legacy-status` |
 | POST | `/api/maintenance/cleanup-orphaned` |
-| POST | `/api/maintenance/index-docs` |
 | POST | `/api/maintenance/preflight` |
 | POST | `/api/maintenance/reimport` |
 | POST | `/api/maintenance/run-retention/export` |

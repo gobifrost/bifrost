@@ -11969,7 +11969,7 @@
     "cli": 217,
     "manifest": 16,
     "mcp": 111,
-    "rest": 820,
+    "rest": 819,
     "sdk": 22
   },
   "schema_version": 1,
@@ -15284,13 +15284,6 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/maintenance/cleanup-orphaned",
-        "reason": "REST operation has not entered the canonical operation catalog yet.",
-        "status": "missing_surface"
-      },
-      {
-        "method": "POST",
-        "operation_id": "",
-        "path": "/api/maintenance/index-docs",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

@@ -1,0 +1,12 @@
+{
+  "key": "pr:1855",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Removes the Index Documents maintenance action and its endpoint. It has only reported skipped since its source folder was deleted in January 2026, so no working behavior changes. The PR names the retired path for anyone using direct HTTP calls.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1855"
+    ]
+  }
+}
