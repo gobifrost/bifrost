@@ -1,0 +1,12 @@
+{
+  "key": "pr:1866",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal contributor guidance only. No change to product behavior.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1866"
+    ]
+  }
+}
