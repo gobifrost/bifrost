@@ -15,11 +15,25 @@ import type { components } from "@/lib/v1";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { ChatAttachmentList } from "./ChatAttachmentList";
 
 type MessagePublic = components["schemas"]["MessagePublic"];
+
+const chatSanitizeSchema = {
+	...defaultSchema,
+	attributes: {
+		...defaultSchema.attributes,
+		span: [...(defaultSchema.attributes?.span ?? []), "dataMention"],
+	},
+	protocols: {
+		...defaultSchema.protocols,
+		href: ["http", "https", "mailto"],
+		src: ["http", "https"],
+	},
+};
 
 /**
  * Detect if text is a progress/status update rather than the final result.
@@ -229,7 +243,7 @@ function ChatMessageView({
 					<div className="prose dark:prose-invert prose-sm max-w-none prose-p:my-1 prose-p:leading-relaxed prose-p:text-foreground prose-headings:text-foreground prose-strong:text-foreground prose-code:text-foreground prose-pre:my-2 prose-pre:p-0 prose-pre:bg-transparent">
 						<ReactMarkdown
 							remarkPlugins={[remarkGfm]}
-							rehypePlugins={[rehypeRaw]}
+							rehypePlugins={[rehypeRaw, [rehypeSanitize, chatSanitizeSchema]]}
 							components={{
 								code({ className, children }) {
 									const match = /language-(\w+)/.exec(
@@ -323,7 +337,7 @@ function ChatMessageView({
 				>
 					<ReactMarkdown
 						remarkPlugins={[remarkGfm]}
-						rehypePlugins={[rehypeRaw]}
+						rehypePlugins={[rehypeRaw, [rehypeSanitize, chatSanitizeSchema]]}
 						components={{
 							code({ className, children }) {
 								const match = /language-(\w+)/.exec(

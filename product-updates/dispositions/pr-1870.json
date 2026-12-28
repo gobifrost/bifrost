@@ -1,0 +1,12 @@
+{
+  "key": "pr:1870",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Maintenance of existing chat rendering behavior.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1870"
+    ]
+  }
+}
