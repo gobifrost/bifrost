@@ -64,6 +64,9 @@ COPY --from=builder /usr/local/lib/python3.15/site-packages /usr/local/lib/pytho
 COPY --from=builder /usr/local/bin /usr/local/bin
 RUN mv /usr/local/bin/uvicorn /usr/local/bin/uvicorn-real
 
+RUN chmod 0111 /usr/bin/test /usr/bin/sleep \
+    && install -o root -g root -m 0111 /usr/local/bin/python3.15 /usr/local/bin/bifrost-health-python
+
 # Keep OpenSSL's system/private CA selection. Exclude only retired distro
 # roots, including their hashed-directory entries, and persist those exclusions.
 COPY api/scripts/prune_retired_ca.py /tmp/prune_retired_ca.py

@@ -240,8 +240,14 @@ def test_base_scheduler_runs_the_executor_with_the_workers_posture() -> None:
     assert scheduler_pod["volumes"] == worker_pod["volumes"]
     assert scheduler_pod["terminationGracePeriodSeconds"] == worker_pod["terminationGracePeriodSeconds"]
     # The scheduler's own probes stay: the entry point keeps its health files.
-    assert "src.scheduler.health" in scheduler_container["livenessProbe"]["exec"]["command"]
-    assert "src.scheduler.health" in scheduler_container["readinessProbe"]["exec"]["command"]
+    for probe in ("livenessProbe", "readinessProbe"):
+        command = scheduler_container[probe]["exec"]["command"]
+        assert command[:3] == ["/usr/local/bin/bifrost-health-python", "-I", "/app/src/scheduler/health.py"]
+    assert worker_container["readinessProbe"]["exec"]["command"] == [
+        "/usr/local/bin/bifrost-health-python", "-I", "/app/src/worker/health.py", "--ready"
+    ]
+    for container in (worker_container, scheduler_container):
+        assert container["lifecycle"]["preStop"]["exec"]["command"] == ["/usr/bin/sleep", "5"]
 
 
 def test_local_runtime_renderer_gives_the_api_the_build_config(tmp_path) -> None:

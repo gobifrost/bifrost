@@ -1167,6 +1167,17 @@ def test_a_new_worker_pod_starts_not_evictable() -> None:
     }
 
 
+def test_worker_job_protects_image_and_keeps_work_directories_writable() -> None:
+    manifest = build_worker_job_manifest(uuid4(), SETTINGS, SPEC, memory_limit_bytes=GIB, sized=False)
+    pod = manifest["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    assert container["securityContext"]["readOnlyRootFilesystem"] is True
+    assert {mount["mountPath"] for mount in container["volumeMounts"]} >= {
+        "/home/bifrost", "/tmp", "/workspace",
+    }
+    assert "livenessProbe" not in container and "readinessProbe" not in container
+
+
 async def test_reachability_is_measured_by_reaching_the_database(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     """Only the database counts: Kubernetes or Redis trouble never resets it."""
     from contextlib import asynccontextmanager

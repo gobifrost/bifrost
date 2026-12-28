@@ -64,9 +64,9 @@ spec:
           livenessProbe:
             exec:
               command:
-                - python
-                - -m
-                - src.scheduler.health
+                - /usr/local/bin/bifrost-health-python
+                - -I
+                - /app/src/scheduler/health.py
                 - --max-age
                 - "60"
             initialDelaySeconds: 10
@@ -78,9 +78,9 @@ spec:
           readinessProbe:
             exec:
               command:
-                - python
-                - -m
-                - src.scheduler.health
+                - /usr/local/bin/bifrost-health-python
+                - -I
+                - /app/src/scheduler/health.py
                 - --ready
             periodSeconds: 10
             timeoutSeconds: 5
@@ -88,7 +88,7 @@ spec:
           lifecycle:
             preStop:
               exec:
-                command: ["sleep", "5"]
+                command: ["/usr/bin/sleep", "5"]
           volumeMounts:
             - name: home
               mountPath: /home/bifrost

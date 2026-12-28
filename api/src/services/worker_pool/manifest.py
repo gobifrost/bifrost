@@ -247,6 +247,7 @@ def build_worker_job_manifest(
                             "securityContext": {
                                 "allowPrivilegeEscalation": False,
                                 "capabilities": {"drop": ["ALL"]},
+                                "readOnlyRootFilesystem": True,
                             },
                             "volumeMounts": [
                                 {"name": "home", "mountPath": "/home/bifrost"},
