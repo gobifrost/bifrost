@@ -276,13 +276,13 @@ services:
     security_opt: ["no-new-privileges:true"]
     # C1.4: Drop all Linux capabilities (worker needs none).
     cap_drop: ["ALL"]
-    # Note: read_only: true is NOT set here — it requires writable emptyDir mounts
-    # which are a k8s feature (volumes/volumeMounts). Compose parity for readOnly FS
-    # is deferred to Phase 3 (compose tmpfs support is workable but adds complexity;
-    # the k8s hardening in C1.1 already covers the production case).
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+      - /home/bifrost:uid=1000,gid=1000,mode=0700
     # No workspace volume mount needed - modules loaded from Redis cache
     healthcheck:
-      test: ["CMD", "python", "-m", "src.worker.health", "--ready"]
+      test: ["CMD", "/usr/bin/test", "-f", "/tmp/bifrost-worker-ready"]
       interval: 10s
       timeout: 5s
       retries: 3

@@ -63,6 +63,20 @@ def test_compose_executors_keep_their_health_entrypoints_and_explicit_api_url() 
         assert runtime["environment"]["BIFROST_API_URL"] == API_URL
 
 
+def test_production_compose_worker_runtime_configuration() -> None:
+    worker = _compose_service("docker-compose.yml", "worker")
+    assert worker["read_only"] is True
+    assert set(worker["tmpfs"]) == {
+        "/tmp:mode=1777",
+        "/home/bifrost:uid=1000,gid=1000,mode=0700",
+    }
+    assert worker["healthcheck"]["test"] == [
+        "CMD", "/usr/bin/test", "-f", "/tmp/bifrost-worker-ready",
+    ]
+    dockerfile = _find_repo_file("api/Dockerfile").read_text()
+    assert "chmod 0111 /usr/bin/test /usr/bin/sleep" in dockerfile
+
+
 def test_kubernetes_executors_keep_their_health_entrypoints_and_api_service() -> None:
     config = yaml.safe_load(_find_repo_file("k8s/configmap.yaml").read_text())
     assert config["data"]["BIFROST_API_URL"] == API_URL
