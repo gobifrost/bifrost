@@ -369,7 +369,6 @@ if TYPE_CHECKING:
         IntegrationTestResponse,
         OAuthConfigSummary,
         CleanupOrphanedResponse,
-        DocsIndexResponse,
         OrphanedEntity,
         PreflightIssueResponse,
         PreflightResponse,

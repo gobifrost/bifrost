@@ -8768,26 +8768,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/maintenance/index-docs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Index platform documentation
-         * @description Manually trigger indexing of Bifrost platform documentation into the knowledge store (Platform admin only)
-         */
-        post: operations["index_documentation_api_maintenance_index_docs_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/maintenance/reimport": {
         parameters: {
             query?: never;
@@ -18459,46 +18439,6 @@ export interface components {
              * @description File paths to discard changes for
              */
             paths: string[];
-        };
-        /**
-         * DocsIndexResponse
-         * @description Response from documentation indexing operation.
-         */
-        DocsIndexResponse: {
-            /**
-             * Status
-             * @description Operation status: complete, skipped, failed
-             */
-            status: string;
-            /**
-             * Files Indexed
-             * @description Number of documentation files that were indexed (new or changed)
-             * @default 0
-             */
-            files_indexed: number;
-            /**
-             * Files Unchanged
-             * @description Number of files skipped because content was unchanged
-             * @default 0
-             */
-            files_unchanged: number;
-            /**
-             * Files Deleted
-             * @description Number of orphaned documents removed
-             * @default 0
-             */
-            files_deleted: number;
-            /**
-             * Duration Ms
-             * @description Time taken to complete indexing in milliseconds
-             * @default 0
-             */
-            duration_ms: number;
-            /**
-             * Message
-             * @description Human-readable status message or error description
-             */
-            message?: string | null;
         };
         /**
          * DocumentArtifactSpec
@@ -52273,26 +52213,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    index_documentation_api_maintenance_index_docs_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocsIndexResponse"];
                 };
             };
         };

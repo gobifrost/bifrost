@@ -2037,7 +2037,6 @@ _ELEVATED_SITES: dict[str, tuple[int, str | tuple[str, ...]]] = {
     "src.services.authorization.tokens.parse_human_claims": (1, "current_role_derivation"),
     "src.services.authorization.tokens.principal_from_claims": (1, "actor_facts"),
     "src.services.chat_runs.create_chat_run": (2, "actor_facts"),
-    "src.services.docs_indexer.index_platform_docs": (2, "internal_authorized_resource"),
     "src.services.embeddings.reindex.run_reindex_for_group": (1, "internal_authorized_resource"),
     "src.services.execution.agent_workflow_tools.execute_agent_workflow_tool": (2, "actor_facts"),
     "src.services.execution.async_executor._pending_run": (1, "actor_facts"),

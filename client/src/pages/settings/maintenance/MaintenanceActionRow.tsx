@@ -1,7 +1,7 @@
 import { AlertCircle, CheckCircle2, Loader2, type LucideIcon } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 
-export type MaintenanceOutcome = "complete" | "failed" | "unknown" | "skipped";
+export type MaintenanceOutcome = "complete" | "failed" | "unknown";
 
 export function MaintenanceActionRow({ id, label, description, icon: Icon, checked, disabled, status, onToggle }: {
 	id: string;
@@ -21,7 +21,7 @@ export function MaintenanceActionRow({ id, label, description, icon: Icon, check
 		</label>
 		{status !== "idle" && <p role={status === "failed" || status === "unknown" ? "alert" : "status"} className={`mt-2 flex items-start gap-2 text-sm ${status === "failed" ? "text-destructive" : status === "complete" ? "text-[var(--bf-success)]" : "text-muted-foreground"}`}>
 			{status === "running" ? <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin motion-reduce:animate-none" /> : status === "complete" ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" /> : status === "failed" ? <AlertCircle className="mt-0.5 size-4 shrink-0" /> : null}
-			{status === "unknown" ? "Status unavailable. Check scheduler logs before running again." : status === "failed" ? "Failed. Run the selected action again to retry." : status === "running" ? "Running…" : status === "queued" ? "Queued" : status === "skipped" ? "Skipped" : "Complete"}
+			{status === "unknown" ? "Status unavailable. Check scheduler logs before running again." : status === "failed" ? "Failed. Run the selected action again to retry." : status === "running" ? "Running…" : status === "queued" ? "Queued" : "Complete"}
 		</p>}
 	</div>;
 }
