@@ -1,0 +1,12 @@
+{
+  "key": "pr:1867",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Maintainer guidance on patch delivery. No product or deployment behavior changes.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1867"
+    ]
+  }
+}
