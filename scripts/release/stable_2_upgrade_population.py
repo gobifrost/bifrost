@@ -168,7 +168,8 @@ def invite_user(http: Http, admin_token: str, *, email: str, name: str, organiza
     user_id = object_id(user, http.phase, "/api/users")
     registration_url = user.get("registration_url")
     require(isinstance(registration_url, str), http.phase, "/api/users", "invite omitted registration URL")
-    invite_token = urllib.parse.parse_qs(urllib.parse.urlparse(registration_url).query).get("token", [None])[0]
+    parsed_url = urllib.parse.urlparse(registration_url)
+    invite_token = urllib.parse.parse_qs(parsed_url.fragment).get("token", [None])[0] or urllib.parse.parse_qs(parsed_url.query).get("token", [None])[0]
     require(isinstance(invite_token, str) and invite_token, http.phase, "/auth/register-from-invite", "invite URL omitted token")
     registered = http.json(
         "POST", "/auth/register-from-invite",

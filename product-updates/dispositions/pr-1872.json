@@ -1,0 +1,12 @@
+{
+  "key": "pr:1872",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Maintenance of existing worker deployment behavior.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1872"
+    ]
+  }
+}

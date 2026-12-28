@@ -452,3 +452,16 @@ from shared import github_git_app
 assert github_git_app.http_client.__name__ == "fixture_client"
 """
     subprocess.run([sys.executable, "-c", code, str(script)], check=True, capture_output=True, text=True)
+
+
+def test_invite_and_websocket_nginx_logging_protection():
+    nginx = _find_repo_file("client/nginx.conf").read_text()
+    invite = nginx.split("location ~* ^/accept-invite/?$ {", 1)[1].split("\n    }", 1)[0]
+    assert "access_log /dev/stdout safe_proxy;" in invite
+    assert "error_log /dev/null emerg;" in invite
+    assert 'Referrer-Policy "no-referrer"' in invite
+    assert "etag off;" in invite
+    assert "if_modified_since off;" in invite
+    websocket = nginx.split("location /ws {", 1)[1].split("\n    }", 1)[0]
+    assert "access_log /dev/stdout safe_proxy;" in websocket
+    assert "error_log /dev/null emerg;" in websocket

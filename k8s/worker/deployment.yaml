@@ -71,9 +71,9 @@ spec:
           livenessProbe:
             exec:
               command:
-                - python
-                - -c
-                - "import sys; sys.exit(0)"
+                - /usr/bin/test
+                - -d
+                - /tmp
             initialDelaySeconds: 10
             periodSeconds: 30
             timeoutSeconds: 5
@@ -83,9 +83,9 @@ spec:
           readinessProbe:
             exec:
               command:
-                - python
-                - -m
-                - src.worker.health
+                - /usr/local/bin/bifrost-health-python
+                - -I
+                - /app/src/worker/health.py
                 - --ready
             periodSeconds: 10
             timeoutSeconds: 5
@@ -93,7 +93,7 @@ spec:
           lifecycle:
             preStop:
               exec:
-                command: ["sleep", "5"]
+                command: ["/usr/bin/sleep", "5"]
           # C1.3: Writable emptyDir mounts for pip user-site, credentials file, and tempfiles.
           volumeMounts:
             - name: home

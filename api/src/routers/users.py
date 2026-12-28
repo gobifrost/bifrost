@@ -338,7 +338,9 @@ async def _generate_invite(
 
 def _extract_invite_token(registration_url: str) -> str:
     parsed = urlparse(registration_url)
-    token = parse_qs(parsed.query).get("token", [None])[0]
+    token = parse_qs(parsed.fragment).get("token", [None])[0] or parse_qs(
+        parsed.query
+    ).get("token", [None])[0]
     if not token:
         raise HTTPException(status_code=400, detail="registration_url must include token")
     return token

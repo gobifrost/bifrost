@@ -114,6 +114,8 @@ The payload is also available under `context.parameters["_event"]["body"]` for i
 }
 ```
 
+Treat `registration_url` as an opaque link and deliver it without parsing or changing it.
+
 ### Organization scope
 
 The event is stamped with the invited user's organization. Global users have `organization_id = null`.
