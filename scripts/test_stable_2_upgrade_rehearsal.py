@@ -225,5 +225,23 @@ class RehearsalSafetyTests(unittest.TestCase):
         compose.assert_not_called()
 
 
+class InviteLinkCompatibilityTests(unittest.TestCase):
+    def test_rehearsal_registers_with_fragment_and_legacy_query_links(self):
+        from unittest.mock import Mock
+        from scripts.release.stable_2_upgrade_population import invite_user
+
+        for delimiter in ('#', '?'):
+            with self.subTest(delimiter=delimiter):
+                http = Mock()
+                http.phase = 'test'
+                http.json.side_effect = [
+                    {'id': 'user', 'registration_url': f'https://example.test/accept-invite{delimiter}token=synthetic'},
+                    {'is_registered': True},
+                ]
+                with patch('scripts.release.stable_2_upgrade_population.fixture_password', return_value='synthetic-password'):
+                    self.assertEqual(invite_user(http, 'admin', email='user@example.test', name='User', organization_id='org', label='test'), 'user')
+                self.assertEqual(http.json.call_args.kwargs['payload']['token'], 'synthetic')
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,12 @@
+{
+  "key": "pr:1873",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Maintenance restoring expected handling.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1873"
+    ]
+  }
+}

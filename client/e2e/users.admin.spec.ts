@@ -226,11 +226,9 @@ test.describe("User Invitation", () => {
 			);
 			expect(genResp.ok()).toBe(true);
 			const { registration_url } = await genResp.json();
-			expect(registration_url).toContain("/accept-invite?token=");
-
-			// Extract the token from the URL
-			const token = new URL(registration_url).searchParams.get("token")!;
-			const registerPath = `/accept-invite?token=${token}`;
+			const inviteUrl = new URL(registration_url);
+			expect(inviteUrl.pathname).toBe("/accept-invite");
+			const registerPath = `${inviteUrl.pathname}${inviteUrl.search}${inviteUrl.hash}`;
 
 			// Complete registration in a fresh (unauthenticated) browser context
 			const baseURL =

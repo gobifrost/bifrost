@@ -90,6 +90,24 @@ class ServiceLogFormatter(logging.Formatter):
         return f"{first_line} {' '.join(ids)}{newline}{rest}"
 
 
+class WebSocketQueryFilter(logging.Filter):
+    """Keep WebSocket credentials out of Uvicorn handshake logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name == "uvicorn.access" and isinstance(record.args, tuple) and len(record.args) == 5:
+            client, method, target, version, status = record.args
+            if isinstance(target, str) and target.startswith("/ws/"):
+                target = re.sub(r"\?.*", "?[redacted]", target)
+                record.args = (client, method, target, version, status)
+            return True
+        message = record.getMessage()
+        sanitized = re.sub(r'(/ws/[^?\s"\']*)\?[^\s"\']+', r'\1?[redacted]', message)
+        if sanitized != message:
+            record.msg = sanitized
+            record.args = ()
+        return True
+
+
 def configure_service_logging(
     fmt: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     *,
@@ -100,6 +118,10 @@ def configure_service_logging(
     handler = logging.StreamHandler()
     handler.setFormatter(ServiceLogFormatter(fmt))
     logging.basicConfig(handlers=[handler], level=level, force=force)
+    for name in ("uvicorn.error", "uvicorn.access"):
+        logger = logging.getLogger(name)
+        if not any(isinstance(item, WebSocketQueryFilter) for item in logger.filters):
+            logger.addFilter(WebSocketQueryFilter())
 
 
 def report_handled_error(

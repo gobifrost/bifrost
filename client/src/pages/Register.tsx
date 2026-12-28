@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import { useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { ExternalLink, KeyRound, Loader2 } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Logo } from "@/components/branding/Logo";
@@ -28,7 +28,8 @@ export function Register() {
 	const reducedMotion = useReducedMotion();
 	const applicationName = useApplicationName();
 	const [params] = useSearchParams();
-	const token = params.get("token") ?? "";
+	const { hash } = useLocation();
+	const token = new URLSearchParams(hash.slice(1)).get("token") ?? params.get("token") ?? "";
 	const [error, setError] = useState<string | null>(null);
 	const [pending, setPending] = useState(false);
 	const [finalizing, setFinalizing] = useState<string | null>(null);
