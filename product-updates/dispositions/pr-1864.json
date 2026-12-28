@@ -1,0 +1,12 @@
+{
+  "key": "pr:1864",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine bug fix: a run that reports a value the database can't store now fails with a clear message instead of leaving its worker stuck. No new feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1864"
+    ]
+  }
+}
