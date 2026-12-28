@@ -11,6 +11,14 @@ Before creating or proposing an issue, PR, or public reply, read CONTRIBUTING.md
 When acting under delegated maintainer authority, follow CONTRIBUTING.md to select existing, independently verified maintenance submissions and carry them through repair, focused tests, required reviews, merge and verification. You may select bounded housekeeping without a defect report or separate invitation. Verify reachability and external compatibility, retain coverage of active paths and test equivalent behavior under CONTRIBUTING.md. Record evidence for the decision. Prioritize verified security repairs privately. Measure performance risks on representative workloads. Reserve new features, UI decisions and breaking changes for maintainer discussion. Preserve explicit holds and all required GitHub checks and approvals.
 
 
+## Completing delegated work
+
+Stay within the assigned scope. A review or investigation ends with its requested findings. For an authorized repair, own the work through verification of the requested outcome. A plan, a local patch, an unfinished test or a failed first approach leaves work outstanding.
+
+- Diagnose routine failures, try another compatible approach and complete every independent check before escalating. Wait for local commands and inspect their results. For pending PR checks or reviews, use the native PR watch when available and resume on its event. Recheck the head and the actual GitHub state after each change.
+- Verify affected callers and contracts. Measure performance-sensitive changes before and after on a representative workload. Prefer a durable compatible fix. Preserve confidentiality, holds, required reviews and branch protections.
+- If blocked, preserve the work and report the exact gate, evidence and smallest decision needed. Distinguish local, staged, merged and released work. Verify the final state before claiming completion.
+
 ## Worktree rule (CRITICAL)
 
 All changes — features, fixes, refactors, doc edits — must be made in a git worktree, never directly on `main` (or any shared branch) in the primary checkout. If a task is about to modify files and the current working directory is the primary `bifrost` checkout, stop and create or enter a worktree first. Use `EnterWorktree` (or `git worktree add .claude/worktrees/<name>`). The only edits permitted on `main` are ones the user explicitly requests be made there.
