@@ -56,6 +56,12 @@ all applicable approved UUIDs; a formal release interval never clears history or
 receipts. Every image build runs `scripts.prepare_product_updates_image` before
 Docker packaging, including the exact merge-candidate images promoted to `:dev`.
 
+## Delegated security releases
+
+Use the existing release owner. With standing release authority, deliver verified fixes in the imminent stable release or cut a patch on the supported line immediately. Check compatibility and unrelated changes before selecting a target. Keep individual advisory owners on their existing PRs. Coordinate timing under SECURITY.md and prepare upgrade instructions before the first public push. The normal build interval alone does not require a private build service.
+
+For an explicitly delegated release, reuse approved entries and record the actual review evidence for necessary security and upgrade notices. Never claim personal approval of wording the maintainer has not reviewed. Keep existing approval rules for unrelated announcements. Fix routine check failures and resume from the failed step. A tag, merged PR or draft release alone does not complete delivery.
+
 ## Step 1: Resolve the Requested Operation
 
 For release-data-only requests, use the preparation path above. Resolve a release
@@ -320,7 +326,9 @@ Let it run. The docs PR is independent of the bifrost tag — you can tag in par
 # Do not use git describe here: an RC is not the previous final release.
 PREVIOUS_FINAL=$(gh release list --limit 100 --json tagName,isDraft,isPrerelease,publishedAt \
   --jq '[.[] | select(.isDraft == false and .isPrerelease == false)] | sort_by(.publishedAt) | last | .tagName')
-PREVIOUS_COMMIT=$(git rev-parse "${PREVIOUS_FINAL}^{commit}")
+# Local tags can belong to a fork. Fetch the published tag into an isolated ref.
+git fetch origin "refs/tags/$PREVIOUS_FINAL:refs/release-verify/$PREVIOUS_FINAL"
+PREVIOUS_COMMIT=$(git rev-parse "refs/release-verify/${PREVIOUS_FINAL}^{commit}")
 LEDGER_BASE=$(jq -r .base_ref product-updates/inventory.json)
 TARGET=$(git rev-parse HEAD)
 git merge-base --is-ancestor "$PREVIOUS_COMMIT" "$TARGET"
@@ -425,34 +433,22 @@ This verifies:
 - Unit tests pass
 - The tracked release body exists and matches deterministic approved content
 
-**If it fails:** show the failures and stop. Do not proceed.
+If a check fails, diagnose and repair it before tagging. Recheck the exact merged target, frozen body, image versions and workflow gates.
 
-### 4. Tag and push
+### 4. Tag the verified merge
+
+Fetch main and verify the release commit is on protected main, includes the reviewed patches and has no unreviewed changes since the frozen target. Tag the verified SHA explicitly. Never move an existing published tag.
 
 ```bash
-git tag <tag>
-git push origin <tag>
+git tag "$TAG" "$VERIFIED_RELEASE_SHA"
+git push origin "refs/tags/$TAG"
 ```
 
-### 5. Tell the user what happens next
+### 5. Verify delivery
 
-> "Tag `<tag>` pushed. CI will now:
-> 1. Run **unit tests + E2E tests** (both required for a release, ~12 min total)
-> 2. Build and push images:
->    - `ghcr.io/gobifrost/bifrost-api:<version>` (e.g., `2.1.0`)
->    - `ghcr.io/gobifrost/bifrost-api:2.1` and `ghcr.io/gobifrost/bifrost-api:2`
->    - `ghcr.io/gobifrost/bifrost-api:latest`
->    - Same for `bifrost-client`
-> 3. Create a GitHub Release at https://github.com/gobifrost/bifrost/releases
->
-> After CI completes, K8s pods on `:latest` or `:<version>` will need a rollout:
-> ```bash
-> kubectl rollout restart deployment/bifrost-api deployment/bifrost-worker deployment/bifrost-scheduler deployment/bifrost-client -n bifrost
-> ```
->
-> CLI users on `:latest` will automatically get the new version next `pipx install`.
->
-> Watch CI: https://github.com/gobifrost/bifrost/actions"
+Follow the tag workflow to completion. Verify the public GitHub Release, approved body, assets, signatures and both API and client image digests for all supported architectures. Confirm version and stable tags point to the intended artifacts. Repair failed jobs without claiming the release shipped prematurely.
+
+When delegated, publish the reviewed repository advisories only after verifying affected and patched versions, mitigations, credit and coordination. Exclude private reports and sensitive examples. Confirm the public advisory URLs. Document partial mitigation accurately. Never imply that publication updated operator deployments.
 
 ### 6. Offer to draft a blog post (gobifrost `/blog` skill)
 
