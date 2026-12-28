@@ -5,9 +5,11 @@ description: Evaluate Bifrost ideas, issues, and pull requests with sequential p
 
 # Bifrost product checks
 
-Judge the need and the proposed implementation separately. Run the applicable steps in order. Stop when a check fails, give the deciding evidence, and rerun that check after revising the proposal or change. Use [the verdict format](references/verdict.md) for triage.
+Judge the need and the proposed implementation separately. Run the applicable steps in order. A failed check blocks advancing that change. For delegated delivery, resolve the cause and rerun the check. Use [the verdict format](references/verdict.md) for triage.
 
 ## Choose the mode
+
+Use the trusted assignment to choose. Delegated repair through merge uses Build even for an incoming PR. A triage verdict neither expands nor cancels that authority.
 
 - **Idea** — evaluate a request, issue, design, or incoming PR for product acceptance. Run steps 0–3 and the UI design check when applicable. An incoming implementation also supplies evidence for steps 4–5 if reviewing its readiness. Give a recommendation without taking external action.
 - **Build** — run steps 0–3 on the proposed scope before editing. Use [delivery setup](references/delivery.md) to track the work and enter an isolated worktree. Run steps 1–5 against what actually changed before opening or queueing a PR. Then use step 6 for authorized delivery.

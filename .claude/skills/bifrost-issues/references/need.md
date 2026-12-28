@@ -13,6 +13,7 @@ Read [Contribution Scope](../../../../CONTRIBUTING.md#contribution-scope) and us
   deterministic test can establish this. A maintainer may take up the repair whoever found
   it. Apply the public submission policy separately, including its limits on unsolicited
   automated searches.
+- **Delegated housekeeping** — verify concrete maintenance value in an existing change, trace dynamic and external consumers and test equivalent behavior. Preserve active coverage.
 - **Maintainer request** — a linked invitation; the item stays inside that invitation's
   scope (an invitation to measure is not an invitation to redesign).
 - **Security** — credible impact or a verified gap against an applicable requirement;
@@ -24,7 +25,7 @@ Read [Contribution Scope](../../../../CONTRIBUTING.md#contribution-scope) and us
 - Unsolicited automated proposals for features, refactors, optimizations, or hypothetical
   use cases without an established need → decline. A reproduction, benchmark or finished PR does not by itself
   establish need.
-- Performance claims without representative measurements → clarify (ask for numbers).
+- Performance claims without representative measurements → measure the supported workload first. Ask only for evidence you cannot obtain.
 - Plausible but missing the concrete use → clarify with ONE question asking for the task
   and consequence, but only if steps 2–3 would pass; otherwise stop at the step that
   fails. Missing evidence is not proof the report is false.

@@ -48,9 +48,17 @@ rather stay anonymous).
 Develop and review the fix privately. GitHub's [temporary advisory forks](https://docs.github.com/en/code-security/tutorials/fix-reported-vulnerabilities/collaborate-in-a-fork) skip normal checks and branch protections when merged from the advisory. Keep the protections on `main` intact and use the usual merge queue for delivery.
 
 1. Verify the issue against a supported configuration. Test a compatible repair against current `main`, including regression coverage and representative performance checks where relevant. Have an independent reviewer check the exact patch and disclosure risk. Record the reviewed revision and evidence privately.
-2. Treat the first public push as disclosure of the code. Check agreed timing, reporter and downstream coordination, and whether publishing the diff before merge would put users at risk. Keep the patch private while any restriction, uncertainty or material risk remains. Coordinate a release window when needed.
+2. Treat the first public push as disclosure of the code. Apply the timing decision below to each stage. Verify mixed versions, rollback and residual exposure. A later deployment prerequisite blocks only the steps that depend on it. Never present partial mitigation as complete remediation.
 3. Once cleared for public delivery, a designated maintainer agent may open and queue the reviewed fix without another approval request. Start from clean `main`. Transfer only the reviewed changes and safe tests. Check the complete diff, commit history, branch name, PR text and CI output for private material. Keep advisory identifiers, reporter information, sensitive examples and reproduction details private.
 4. Revalidate changes to the reviewed head. Require the normal checks, reviews and merge queue. Verify the merged result and record the commit and build evidence privately. Coordinate release and advisory publication separately. Confirm the shipped version before describing it as fixed.
+
+### When to disclose
+
+The assigned maintainer and independent reviewer decide timing at every severity. Record their reasoning privately. Severity sets urgency. A draft advisory or missing calendar date alone does not require approval.
+
+- **Proceed immediately** when commitments allow it, the reviewed diff adds no material risk before users can upgrade, and the protected queue and [image publication path](docs/runbooks/ci-deployment-cadence.md) are operational. Verify any required operator steps. Routine rollout by individual operators need not finish before queueing.
+- **Coordinate delivery** when the diff would materially increase exposure. Minimize revealing changes, prepare mitigations and arrange the earliest safe release window with the required parties. Honor embargoes and explicit holds. Until cleared, reconcile privately with current main, retest and renew review. Escalate only an unresolved conflict, missing authority or material risk without a safe path.
+- **After merge**, verify the exact available artifacts and applicable operator instructions. Prepare an advisory with affected and fixed versions, impact, mitigations and agreed credit. Default to coordinated publication as soon as users can obtain the verified fix and commitments permit it. Follow the designated publisher's release process. Merging code alone does not publish the advisory or establish deployment.
 
 ## Security Hardening Baseline
 
