@@ -30,6 +30,7 @@ When acting under delegated maintainer authority, follow CONTRIBUTING.md to sele
 
 Stay within the assigned scope. A review or investigation ends with its requested findings. For an authorized repair, own the work through verification of the requested outcome. A plan, a local patch, an unfinished test or a failed first approach leaves work outstanding.
 
+- Before ending a turn, compare GitHub with the requested outcome. If any listed next step is still authorized and executable, perform it now. A separate workflow run needs its own verified result. A PR watch only covers PR activity. Keep private work on its approved delivery path and preserve disclosure holds.
 - Diagnose routine failures, try another compatible approach and complete every independent check before escalating. Wait for local commands and inspect their results. For pending PR checks or reviews, use the native PR watch when available and resume on its event. Recheck the head and the actual GitHub state after each change.
 - Verify affected callers and contracts. Measure performance-sensitive changes before and after on a representative workload. Prefer a durable compatible fix. Preserve confidentiality, holds, required reviews and branch protections.
 - If blocked, preserve the work and report the exact gate, evidence and smallest decision needed. Distinguish local, staged, merged and released work. Verify the final state before claiming completion.
