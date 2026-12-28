@@ -1,0 +1,12 @@
+{
+  "key": "pr:1595",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Draft design for maintainer review. The change contains no product behavior.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1595"
+    ]
+  }
+}
