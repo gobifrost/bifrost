@@ -397,10 +397,16 @@ cmd_up() {
 }
 
 cmd_down() {
+    local down_status=0
     print_header
     echo "Tearing down stack..."
     export_logs "$COMPOSE_PROJECT_NAME" "$COMPOSE_FILE"
-    docker compose -f "$COMPOSE_FILE" --profile '*' down --volumes --remove-orphans --rmi local || return $?
+    docker compose -f "$COMPOSE_FILE" --profile '*' down --volumes --remove-orphans --rmi local || down_status=$?
+    # Clear the owner before releasing the lock, even if Compose failed.
+    : > "$LOG_DIR/debug-stack.lock"
+    if [ "$down_status" -ne 0 ]; then
+        return "$down_status"
+    fi
     echo "Logs: $LOG_DIR"
     echo "Done."
 }
@@ -510,8 +516,8 @@ if [ "${1:-up}" = up ]; then
         echo "ERROR: another debug session owns this worktree's stack." >&2
         exit 1
     fi
-    printf '%s\n' "$$" > "$LOG_DIR/debug-stack.lock"
     stack_lifecycle_start cmd_down
+    printf '%s\n' "$$" > "$LOG_DIR/debug-stack.lock"
     cmd_up
     stack_session_wait
     exit $?
@@ -531,6 +537,8 @@ if [ "$1" = down ]; then
         kill -TERM "$debug_owner_pid"
         flock "$debug_session_lock_fd"
     fi
+    # Explicit teardown owns the lock but has no foreground owner to signal.
+    : > "$LOG_DIR/debug-stack.lock"
     cmd_down
     exit $?
 fi

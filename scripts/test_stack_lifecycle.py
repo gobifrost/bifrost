@@ -63,6 +63,7 @@ class StackLifecycleTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         project_hash = hashlib.sha256(str(self.root).encode()).hexdigest()[:8]
+        self.debug_log_dir = Path(f"/tmp/bifrost-bifrost-debug-{project_hash}")
         for kind in ("test", "debug"):
             self.addCleanup(
                 shutil.rmtree, f"/tmp/bifrost-bifrost-{kind}-{project_hash}", True,
@@ -283,6 +284,7 @@ class StackLifecycleTests(unittest.TestCase):
                 output.seek(0)
                 self.assertIn("Press Ctrl+C", output.read())
                 self.assert_cleanup()
+                self.assertEqual((self.debug_log_dir / "debug-stack.lock").read_text(), "")
 
     def test_second_debug_launcher_cannot_tear_down_owner(self):
         process, _ = self.start_script("debug.sh")
@@ -296,8 +298,7 @@ class StackLifecycleTests(unittest.TestCase):
 
     def test_debug_down_ends_owner_after_tmp_cleanup(self):
         process, _ = self.start_script("debug.sh", "up")
-        project_hash = hashlib.sha256(str(self.root).encode()).hexdigest()[:8]
-        for path in Path(f"/tmp/bifrost-bifrost-debug-{project_hash}").iterdir():
+        for path in self.debug_log_dir.iterdir():
             # Like systemd-tmpfiles, remove every file that nobody has locked.
             with path.open() as handle:
                 try:
@@ -308,6 +309,15 @@ class StackLifecycleTests(unittest.TestCase):
         result = self.run_script("debug.sh", "down")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(process.wait(timeout=15), 143)
+
+    def test_debug_down_guides_owner_of_legacy_session(self):
+        self.debug_log_dir.mkdir()
+        with (self.debug_log_dir / "debug-stack.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            result = self.run_script("debug.sh", "down")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("Stop this worktree's './debug.sh up' process", result.stdout)
+        self.assertFalse(any("down" in command for command in self.commands()))
 
     def test_explicit_debug_down_ends_owner_before_removing_resources(self):
         process, _ = self.start_script("debug.sh", "up")
@@ -320,6 +330,14 @@ class StackLifecycleTests(unittest.TestCase):
         result = self.run_script("debug.sh", "up", MOCK_SERVICE_EXIT="1")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assert_cleanup()
+
+    def test_debug_cleanup_failure_clears_owner_pid(self):
+        process, output = self.start_script("debug.sh", "up", MOCK_DOWN_STATUS="23")
+        os.kill(process.pid, signal.SIGTERM)
+        self.assertEqual(process.wait(timeout=15), 143)
+        output.seek(0)
+        self.assertIn("stack cleanup failed", output.read())
+        self.assertEqual((self.debug_log_dir / "debug-stack.lock").read_text(), "")
 
     def test_debug_startup_failure_tears_down(self):
         result = self.run_script("debug.sh", "up", MOCK_BOOT_STATUS="19")
