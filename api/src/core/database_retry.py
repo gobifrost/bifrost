@@ -17,6 +17,7 @@ import ssl
 from collections.abc import Awaitable, Callable
 from typing import Protocol, TypeVar
 
+import asyncpg
 from sqlalchemy.exc import DBAPIError
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,8 @@ _UNAVAILABLE_SQLSTATES = frozenset({"57P01", "57P02", "57P03"})
 # transaction to let a conflicting one finish. Its documented remedy is to
 # run the transaction again, which the retry does from the start.
 _CONFLICT_SQLSTATES = frozenset({"40P01", "40001"})
+# "Data exception" and "program limit exceeded".
+_REFUSED_VALUE_SQLSTATE_CLASSES = ("22", "54")
 
 # A connect that fails with one of these never reached a server: asyncio
 # raises a plain OSError for them ("Connect call failed").
@@ -104,6 +107,20 @@ def is_unique_violation(exc: BaseException) -> bool:
             return False
         exc = exc.orig
     return getattr(exc, "sqlstate", None) == "23505"
+
+
+def is_refused_value(exc: BaseException) -> bool:
+    """Whether the database can never store a value it was given: out of
+    range, too long, nested too deeply or holding a character it does not
+    support. Writing the same value again fails the same way."""
+    if not isinstance(exc, DBAPIError) or exc.orig is None:
+        return False
+    # asyncpg checks arguments before it sends them. Those errors have no
+    # SQLSTATE, and SQLAlchemy keeps the original only as the cause.
+    if isinstance(exc.orig.__cause__, asyncpg.DataError):
+        return True
+    sqlstate = getattr(exc.orig, "sqlstate", None)
+    return isinstance(sqlstate, str) and sqlstate.startswith(_REFUSED_VALUE_SQLSTATE_CLASSES)
 
 
 def is_retryable_database_error(exc: BaseException) -> bool:
