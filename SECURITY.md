@@ -56,8 +56,16 @@ Develop and review the fix privately. GitHub's [temporary advisory forks](https:
 
 The assigned maintainer and independent reviewer decide timing at every severity. Record their reasoning privately. Severity sets urgency. A draft advisory or missing calendar date alone does not require approval.
 
+The project accepts the normal interval between the first public push and
+availability of signed releases through the protected queue. A recognizable
+fix, ordinary build time, lack of prebuilt private images and unverified
+operator uptake do not constitute material additional risk, alone or together.
+Reviewers must apply this rule when reconsidering earlier timing holds.
+Prepare the release and operator guidance privately before pushing. Do not
+require proof that operators have applied a workaround.
+
 - **Proceed immediately** when commitments allow it, the reviewed diff adds no material risk before users can upgrade, and the protected queue and [image publication path](docs/runbooks/ci-deployment-cadence.md) are operational. Verify any required operator steps. Routine rollout by individual operators need not finish before queueing.
-- **Coordinate delivery** when the diff would materially increase exposure. Minimize revealing changes, prepare mitigations and arrange the earliest safe release window with the required parties. Honor embargoes and explicit holds. Until cleared, reconcile privately with current main, retest and renew review. Escalate only an unresolved conflict, missing authority or material risk without a safe path.
+- **Coordinate delivery** when there is concrete exceptional exposure or a binding obligation. Record the specific harm and clearance condition privately. Examples include leaked credentials, directly reusable attack instructions, a broken publication path or an embargo. Minimize revealing changes, prepare mitigations and arrange the earliest safe release window with the required parties. Honor embargoes and explicit holds. Until cleared, reconcile privately with current main, retest and renew review. Escalate only an unresolved conflict, missing authority or material risk without a safe path.
 - **After merge**, verify the exact available artifacts and applicable operator instructions. Prepare an advisory with affected and fixed versions, impact, mitigations and agreed credit. Default to coordinated publication as soon as users can obtain the verified fix and commitments permit it. Follow the designated publisher's release process. Merging code alone does not publish the advisory or establish deployment.
 
 ## Security Hardening Baseline
