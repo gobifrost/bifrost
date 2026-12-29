@@ -45,6 +45,7 @@ __all__ = [
     "RESERVED_LOCATIONS",
     "validate_location_name",
     "resolve_s3_key",
+    "validate_file_path",
     "scope_to_org_id",
 ]
 
@@ -52,11 +53,16 @@ WORKSPACE_PREFIX = "_repo/"
 TEMP_PREFIX = "_tmp/"
 UPLOADS_PREFIX = "uploads/"
 
-def _validate_path(path: str) -> None:
+def validate_file_path(path: str) -> None:
     if ".." in path.split("/"):
         raise ValueError(f"Invalid path: path traversal not allowed: {path}")
     if path.startswith("/"):
         raise ValueError(f"Invalid path: must be relative: {path}")
+    segments = path.removesuffix("/").split("/") if path else []
+    if any(segment in ("", ".") for segment in segments):
+        raise ValueError("Invalid path: empty or dot segment")
+    if "\\" in path or any(ord(char) < 32 or ord(char) == 127 for char in path):
+        raise ValueError("Invalid path: unsupported character")
 
 
 def resolve_s3_key(location: str, scope: str | None, path: str) -> str:
@@ -67,7 +73,7 @@ def resolve_s3_key(location: str, scope: str | None, path: str) -> str:
             for a scoped location.
     """
     validate_location_name(location)
-    _validate_path(path)
+    validate_file_path(path)
 
     clean_path = path.lstrip("/")
 
