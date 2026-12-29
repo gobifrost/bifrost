@@ -1,0 +1,10 @@
+{
+  "key": "pr:1882",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine UI fix that restores shared dropdown styling and preserves existing choices and save behavior.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1882"]
+  }
+}
