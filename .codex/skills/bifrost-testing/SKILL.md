@@ -70,7 +70,7 @@ The legacy `./test.sh ci` command shares one stack across its suites. Preflight 
 - Full product browser suite → `./test.sh client nightly`
 - Documentation screenshot capture → `./test.sh client docs`
 - All available suites (manual broad run) → `./test.sh all` (backend) + `./test.sh client unit` + `./test.sh client e2e`
-- Portable CI and security check of a committed PR candidate → `./test.sh pr-preflight` (alias `./test.sh pre-pr`)
+- Optional portable CI and security check of a committed PR candidate → `./test.sh pr-preflight` (alias `./test.sh pre-pr`)
 
 Stateful commands begin from their own clean stack. Run the relevant command again after changing migrations; it rebuilds the template database as part of startup.
 
@@ -89,7 +89,7 @@ Verify the authoring rules above are satisfied for any new code.
 
 ### 4. Before opening or queueing a PR: clean candidate + merge queue
 
-Commit the candidate in a clean worktree containing current `origin/main`. Focused checks must be green for the changed surface. To catch portable CI and security failures before opening or marking ready a PR, run `./test.sh pr-preflight` on that candidate. Use the printed log directory to diagnose failures. A green preflight applies to the tested behavior, dependency versions, and check configuration.
+Commit the candidate in a clean worktree containing current `origin/main`. Pass focused tests for the changed behavior and affected consumers. Use `./test.sh pr-preflight` only for explicit full-suite requests or diagnosing broad CI failures. Do not wait for a host-wide preflight lock for routine PRs. Use the printed log directory to diagnose failures. A green preflight applies to the tested behavior, dependency versions, and check configuration.
 
 Preflight runs the shared CI commands for lint and types, backend and client unit tests, three E2E shards, Azurite, and the production image smoke checks. It also scans the candidate for changed npm and PyPI advisories and uses the pinned GitHub CodeQL configuration for Python, JavaScript/TypeScript, and Actions. The local CodeQL gate reports findings whose primary location or data flow intersects a changed line. GitHub adds PR diff processing, native Windows coverage, secret-scanning push protection, merge-group construction, signing, and registry publication. Update the version and checksum in `.github/codeql/bundle.sh` together when upgrading CodeQL.
 

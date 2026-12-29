@@ -361,7 +361,7 @@ export async function getDataProviders() {
 ./test.sh client e2e e2e/auth.unauth.spec.ts       # Passthrough to Playwright
 
 # Local CI reproductions
-./test.sh pr-preflight                            # Portable CI and security gate on the committed candidate
+./test.sh pr-preflight                            # Optional portable CI and security check on the committed candidate
 ./test.sh pre-pr                                  # Alias for pr-preflight
 ./test.sh ci                                      # Full backend + browser suites
 
@@ -441,6 +441,6 @@ Before marking work complete, select verification from the actual change surface
 
 The selected tests must cover the changed behavior, known consumers, and contract tripwires. During iteration, do not run `./test.sh all`, the full Vitest suite, or the full Playwright suite by default; use targeted coverage to get fast, relevant feedback.
 
-Before opening or queueing a PR, commit the candidate in a clean worktree containing current `origin/main` and pass the focused checks. To catch portable CI and security failures before opening or marking ready a PR, run `./test.sh pr-preflight` on that candidate. Use [Bifrost testing](.claude/skills/bifrost-testing/SKILL.md) for scope and diagnostics. The GitHub merge queue is the authoritative complete-suite gate.
+Before opening or queueing a PR, commit the candidate in a clean worktree containing current `origin/main` and pass focused tests for the changed behavior and affected consumers. Use `./test.sh pr-preflight` only for explicit full-suite requests or diagnosing broad CI failures. Do not wait for a host-wide preflight lock for routine PRs. Use [Bifrost testing](.claude/skills/bifrost-testing/SKILL.md) for scope and diagnostics. The GitHub merge queue is the authoritative complete-suite gate.
 
 In the final handoff, list the exact checks and tests run, state which broader suites were not run, and disclose any known failure. A known out-of-scope failure must be permanently fixed in the current change or split into a dedicated blocking repair change; it cannot be waived as flaky or left as an unowned follow-up.
