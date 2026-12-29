@@ -208,6 +208,12 @@ For the full container-management contract (when to restart what, hot-reload rul
 
 ### Running Tests
 
+Run focused tests locally. Full local preflight is optional. The merge queue
+can reuse successful PR unit, Windows and portable lint results for the same
+repository, base, head and Git tree. Missing evidence, workflow changes or a
+different candidate trigger fresh checks. Dependency advisories, action pins,
+image builds, end-to-end tests and release validation retain their own gates.
+
 The test stack runs in Docker and is separate from your dev stack. Every stateful test command boots its own per-worktree stack and removes containers, networks, volumes, and its per-worktree image tag when the command finishes, fails, or is interrupted; Docker's shared build cache remains reusable. `ci`, `pre-pr`, and `pr-preflight` share one stack for their internal stages, then remove it at the end.
 
 ```bash
@@ -229,7 +235,7 @@ The test stack runs in Docker and is separate from your dev stack. Every statefu
 
 # Broad one-shot commands share one stack internally
 ./test.sh pre-pr                                 # Optional: reproduce the merge gate locally
-./test.sh pr-preflight                            # Local PR gate
+./test.sh pr-preflight                            # Optional full CI reproduction
 ./test.sh ci                                     # All backend + full browser suites
 
 # Diagnostics/manual cleanup only

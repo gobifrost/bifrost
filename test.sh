@@ -33,7 +33,7 @@
 #   ./test.sh client e2e e2e/auth.unauth.spec.ts   Pass through to playwright.
 #
 # CI escape hatch:
-#   ./test.sh pr-preflight              Portable CI and security gate for a committed PR candidate.
+#   ./test.sh pr-preflight              Optional portable CI and security check for a committed PR candidate.
 #   ./test.sh pre-pr                   Alias for pr-preflight.
 #   ./test.sh ci                        Full isolated run: up, all tests, down.
 #

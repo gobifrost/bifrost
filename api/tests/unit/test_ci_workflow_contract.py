@@ -625,7 +625,7 @@ def test_windows_storage_runs_native_checks_and_blocks_the_shared_gate() -> None
     jobs = _load_workflow(CI_WORKFLOW)["jobs"]
     windows = jobs["windows-credentials"]
     assert windows["runs-on"] == "windows-2025"
-    assert windows["if"] == "github.event_name != 'push' || github.ref != 'refs/heads/main'"
+    assert "github.event_name != 'push' || github.ref != 'refs/heads/main'" in windows["if"]
     commands = "\n".join(step.get("run", "") for step in windows["steps"])
     assert "--require-hashes -r requirements-windows-credentials.lock" in commands
     assert "test_windows_credentials.py" in commands
@@ -715,3 +715,25 @@ def test_dependency_lock_regeneration_uses_production_python_image():
         if "pip-compile --generate-hashes" in command:
             assert "--allow-unsafe" in command
             assert "--no-reuse-hashes" in command
+
+
+def test_reuse_is_limited_to_duplicate_pr_checks() -> None:
+    jobs = _load_workflow(CI_WORKFLOW)["jobs"]
+    proof = jobs["pr-evidence"]
+    assert proof["if"] == "github.event_name == 'merge_group'"
+    assert proof["steps"][0]["with"]["ref"] == "${{ github.event.merge_group.base_sha }}"
+    assert set(proof["permissions"].values()) == {"read"}
+    for name, job in jobs.items():
+        if name not in {"test-unit", "test-client-unit", "lint", "windows-credentials"}:
+            assert "pr-evidence" not in str(job.get("needs", []))
+            continue
+        assert job["needs"] == "pr-evidence"
+        assert "!cancelled()" in job["if"]
+        steps = job["steps"]
+        assert steps[-2]["name"] == "Verified PR ${{ github.event.number }} ${{ github.sha }}"
+        assert steps[-2]["if"] == "github.event_name == 'pull_request'"
+        assert steps[-1]["if"] == "needs.pr-evidence.outputs.run_id != ''"
+        if name == "lint":
+            assert all("pr-evidence" not in step.get("if", "") for step in steps[:-3])
+            steps = steps[-3:]
+        assert all(step["if"] == "needs.pr-evidence.outputs.run_id == ''" for step in steps[:-2])

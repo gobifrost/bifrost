@@ -64,23 +64,62 @@ permissions:
   contents: read
 
 jobs:
+  pr-evidence:
+    name: Verify PR test results
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      run_id: ${{ steps.verify.outputs.run_id }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.merge_group.base_sha }}
+          persist-credentials: false
+      - name: Check successful PR jobs against the queue tree
+        id: verify
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        working-directory: api
+        run: |
+          if test -f scripts/verified_pr_checks.py; then
+            python3 -m scripts.verified_pr_checks
+          fi
+
   windows-credentials:
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: pr-evidence
+    if: "!cancelled() && (github.event_name != 'push' || github.ref != 'refs/heads/main')"
     runs-on: windows-2025
     name: Windows Credential Storage
     steps:
       - name: Checkout repository
+        if: needs.pr-evidence.outputs.run_id == ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Python
+        if: needs.pr-evidence.outputs.run_id == ''
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
       - name: Install CLI keyring adapter
+        if: needs.pr-evidence.outputs.run_id == ''
         run: python -m pip install --require-hashes -r requirements-windows-credentials.lock
       - name: Test Windows adapter failure handling
+        if: needs.pr-evidence.outputs.run_id == ''
         run: python -m unittest discover -s api/tests/unit -p test_windows_credentials.py -v
       - name: Test disposable native credential storage
+        if: needs.pr-evidence.outputs.run_id == ''
         run: python scripts/windows_credential_smoke.py
+      - name: Verified PR ${{ github.event.number }} ${{ github.sha }}
+        if: github.event_name == 'pull_request'
+        run: echo "PR checks passed"
+      - name: Report verified PR results
+        if: needs.pr-evidence.outputs.run_id != ''
+        run: echo Reused checks from PR run ${{ needs.pr-evidence.outputs.run_id }}
 
   # =============================================================================
   # Lint & Type Check - Fast, gates all builds alongside unit tests
@@ -88,7 +127,8 @@ jobs:
   lint:
     # Skip on push: main — the merge_group run already covered this
     # commit. Still runs on PRs, queue, tag pushes, and workflow_dispatch.
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: pr-evidence
+    if: "!cancelled() && (github.event_name != 'push' || github.ref != 'refs/heads/main')"
     runs-on: ubuntu-latest
     name: Lint & Type Check
     steps:
@@ -122,7 +162,14 @@ jobs:
         run: scripts/ci-check.sh advisories "$BASE_SHA"
 
       - name: Run portable lint and type checks
+        if: needs.pr-evidence.outputs.run_id == ''
         run: scripts/ci-check.sh lint
+      - name: Verified PR ${{ github.event.number }} ${{ github.sha }}
+        if: github.event_name == 'pull_request'
+        run: echo "PR checks passed"
+      - name: Report verified PR results
+        if: needs.pr-evidence.outputs.run_id != ''
+        run: echo Reused checks from PR run ${{ needs.pr-evidence.outputs.run_id }}
 
   # =============================================================================
   # Client Unit Tests (Vitest) - Fast, runs on host Node — no Docker needed.
@@ -130,14 +177,17 @@ jobs:
   # =============================================================================
   test-client-unit:
     # Skip on push: main — covered by the merge_group run.
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: pr-evidence
+    if: "!cancelled() && (github.event_name != 'push' || github.ref != 'refs/heads/main')"
     runs-on: ubuntu-latest
     name: Client Unit Tests
     steps:
       - name: Checkout repository
+        if: needs.pr-evidence.outputs.run_id == ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
+        if: needs.pr-evidence.outputs.run_id == ''
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.13.1"
@@ -145,7 +195,14 @@ jobs:
           cache-dependency-path: client/package-lock.json
 
       - name: Vitest
+        if: needs.pr-evidence.outputs.run_id == ''
         run: scripts/ci-check.sh client-unit
+      - name: Verified PR ${{ github.event.number }} ${{ github.sha }}
+        if: github.event_name == 'pull_request'
+        run: echo "PR checks passed"
+      - name: Report verified PR results
+        if: needs.pr-evidence.outputs.run_id != ''
+        run: echo Reused checks from PR run ${{ needs.pr-evidence.outputs.run_id }}
 
   # =============================================================================
   # Dev Artifact Candidates - build both images for the exact merge candidate.
@@ -630,19 +687,23 @@ jobs:
   # =============================================================================
   test-unit:
     # Skip on push: main — covered by the merge_group run.
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: pr-evidence
+    if: "!cancelled() && (github.event_name != 'push' || github.ref != 'refs/heads/main')"
     runs-on: ubuntu-latest
     name: Unit Tests
     steps:
       - name: Checkout repository
+        if: needs.pr-evidence.outputs.run_id == ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python 3.11 for the CLI smoke test
+        if: needs.pr-evidence.outputs.run_id == ''
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
       - name: Install and smoke test the CLI at its minimum Python version
+        if: needs.pr-evidence.outputs.run_id == ''
         run: |
           cli_test_dir="$RUNNER_TEMP/bifrost-cli-smoke"
           artifact=$(PYTHONPATH=api python api/scripts/build_cli_artifact.py \
@@ -655,6 +716,7 @@ jobs:
           "$cli_test_dir/venv/bin/bifrost" --help
 
       - name: Set up Docker Buildx
+        if: needs.pr-evidence.outputs.run_id == ''
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # Pre-build the API dev image via build-push-action for GHA layer caching.
@@ -664,6 +726,7 @@ jobs:
       # the local API image instead of rebuilding (which would skip the GHA cache).
       # Cache scope is shared with test-e2e so whichever job runs second gets warm hits.
       - name: Build API dev image (cached)
+        if: needs.pr-evidence.outputs.run_id == ''
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -674,9 +737,16 @@ jobs:
           cache-to: type=gha,scope=test-api-dev,mode=max
 
       - name: Run unit tests
+        if: needs.pr-evidence.outputs.run_id == ''
         env:
           BIFROST_SKIP_BUILD: "1"
         run: scripts/ci-check.sh unit
+      - name: Verified PR ${{ github.event.number }} ${{ github.sha }}
+        if: github.event_name == 'pull_request'
+        run: echo "PR checks passed"
+      - name: Report verified PR results
+        if: needs.pr-evidence.outputs.run_id != ''
+        run: echo Reused checks from PR run ${{ needs.pr-evidence.outputs.run_id }}
 
   # =============================================================================
   # E2E Tests - Sharded across 3 parallel runners. Each shard boots its own
