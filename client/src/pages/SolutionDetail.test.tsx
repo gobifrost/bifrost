@@ -1191,17 +1191,14 @@ describe("SolutionDetail", () => {
 			installName: "My Solution",
 			embedded: true,
 		});
-		await user.selectOptions(
-			screen.getByRole("combobox", { name: "Content type" }),
-			"all",
-		);
+		const contentType = screen.getByRole("combobox", { name: "Content Type" });
+		await user.click(contentType);
+		await user.click(screen.getByRole("option", { name: /^All \(/ }));
 		expect(
 			screen.queryByTestId("solution-files-explorer"),
 		).not.toBeInTheDocument();
-		await user.selectOptions(
-			screen.getByRole("combobox", { name: "Content type" }),
-			"files",
-		);
+		await user.click(contentType);
+		await user.click(screen.getByRole("option", { name: "Files (1)" }));
 		expect(
 			await screen.findByTestId("solution-files-explorer"),
 		).toBeInTheDocument();

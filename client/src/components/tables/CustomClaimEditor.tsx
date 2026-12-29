@@ -7,6 +7,13 @@ import { JsonYamlEditor } from "@/components/shared/JsonYamlEditor";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
 import { ClaimReferenceContent } from "./ClaimReferenceContent";
 import type { components } from "@/lib/v1";
 import type { CustomClaim } from "@/services/claims";
@@ -139,21 +146,24 @@ export function CustomClaimEditor({
 
 			<div className="grid gap-2">
 				<Label htmlFor="claim-type">Type</Label>
-				<select
-					id="claim-type"
+				<Select
 					disabled={isSaving}
 					value={value.type}
-					onChange={(event) =>
+					onValueChange={(type) =>
 						onChange({
 							...value,
-							type: event.target.value as CustomClaim["type"],
+							type: type as CustomClaim["type"],
 						})
 					}
-					className="h-11 w-full rounded-[var(--bf-radius-control)] border border-border/70 bg-background px-3 text-sm transition-colors duration-[var(--bf-motion-feedback)] outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none"
 				>
-					<option value="list">list</option>
-					<option value="scalar">scalar</option>
-				</select>
+					<SelectTrigger id="claim-type" className="min-h-11 w-full">
+						<SelectValue />
+					</SelectTrigger>
+					<SelectContent>
+						<SelectItem value="list">List</SelectItem>
+						<SelectItem value="scalar">Scalar</SelectItem>
+					</SelectContent>
+				</Select>
 			</div>
 
 			<div className="grid gap-2">

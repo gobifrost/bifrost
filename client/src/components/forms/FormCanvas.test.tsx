@@ -57,7 +57,7 @@ it("offers an empty column as a directly addressable field-creation target", asy
 		{ section: 0, row: 0, column: 1 },
 	);
 });
-it("changes a row preset without creating field records", async () => {
+it("replaces custom widths with a row preset without creating field records", async () => {
 	const changed = vi.fn();
 	const { user } = renderWithProviders(
 		<FormCanvas
@@ -68,7 +68,8 @@ it("changes a row preset without creating field records", async () => {
 						rows: [
 							{
 								columns: [
-									{ field: null, width: 6 },
+									{ field: null, width: 3 },
+									{ field: null, width: 3 },
 									{ field: null, width: 6 },
 								],
 							},
@@ -83,12 +84,12 @@ it("changes a row preset without creating field records", async () => {
 			onAnnounce={vi.fn()}
 		/>,
 	);
-	await user.selectOptions(
-		screen.getByRole("combobox", {
-			name: "Columns for row 1 in section 1",
-		}),
-		"4,4,4",
-	);
+	const columns = screen.getByRole("combobox", {
+		name: "Columns for row 1 in section 1",
+	});
+	expect(columns).toHaveTextContent("Custom Widths");
+	await user.click(columns);
+	await user.click(screen.getByRole("option", { name: "3 Columns" }));
 	expect(changed.mock.lastCall![0].sections[0].rows[0].columns).toEqual([
 		{ field: null, width: 4 },
 		{ field: null, width: 4 },

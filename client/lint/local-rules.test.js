@@ -8,6 +8,15 @@ const tester = new RuleTester({
 	},
 });
 const filename = "src/pages/Example.tsx";
+tester.run("no-native-select", local.rules["no-native-select"], {
+	valid: [
+		{ filename, code: "<Select />" },
+		{ filename, code: "<Combobox />" },
+		{ filename: "src/pages/Example.test.tsx", code: "<select />" },
+	],
+	invalid: [{ filename, code: "<select><option>One</option></select>", errors: 1 }],
+});
+
 const viewport = (classes) => ({
 	filename,
 	code: `<div className="${classes}" />`,

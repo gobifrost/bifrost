@@ -6,6 +6,7 @@ import {
 	CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Combobox } from "@/components/ui/combobox";
 import { DatePicker } from "@/components/ui/date-picker";
 import { DateTimeFieldInput } from "@/components/forms/DateTimeFieldInput";
 import { Label } from "@/components/ui/label";
@@ -82,15 +83,12 @@ export function FormPreview({
 				);
 			case "select":
 				return (
-					<select
+					<Combobox
 						id={`preview-${field.name}`}
-						className="flex h-8 w-full rounded-2xl border border-transparent bg-input/50 px-2.5 text-sm transition-[color,box-shadow] duration-200 outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50"
+						options={field.options ?? []}
+						placeholder={field.placeholder || "Select an option..."}
 						disabled
-					>
-						<option>
-							{field.placeholder || "Select an option..."}
-						</option>
-					</select>
+					/>
 				);
 			default:
 				return (

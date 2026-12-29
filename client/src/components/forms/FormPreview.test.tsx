@@ -13,6 +13,21 @@ import { FormPreview } from "./FormPreview";
 import type { FormField } from "@/lib/client-types";
 
 describe("FormPreview", () => {
+	it("shows the form dropdown's placeholder in a disabled combobox", () => {
+		renderWithProviders(
+			<FormPreview
+				formName="F"
+				formDescription=""
+				fields={[
+					{ name: "region", label: "Region", type: "select", placeholder: "Choose a region" },
+				]}
+			/>,
+		);
+		const field = screen.getByRole("combobox", { name: "Region" });
+		expect(field).toHaveTextContent("Choose a region");
+		expect(field).toBeDisabled();
+	});
+
 	it("renders a disabled shared datetime control with the local default", () => {
 		renderWithProviders(
 			<FormPreview

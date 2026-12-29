@@ -16,6 +16,31 @@ function staticClassString(node) {
 export const local = {
 	meta: { name: "local" },
 	rules: {
+		"no-native-select": {
+			meta: {
+				type: "suggestion",
+				docs: {
+					description: "Use the shared Select or Combobox in platform UI.",
+				},
+			},
+			create(context) {
+				const filename = context.filename ?? context.getFilename?.() ?? "";
+				if (/\.(test|spec)\.[jt]sx$/.test(filename)) return {};
+				return {
+					JSXOpeningElement(node) {
+						if (
+							node.name.type !== "JSXIdentifier" ||
+							node.name.name !== "select"
+						) return;
+						context.report({
+							node,
+							message:
+								"Use the shared Select or Combobox instead of a native <select>.",
+						});
+					},
+				};
+			},
+		},
 		"one-primary-action": {
 			meta: {
 				type: "suggestion",

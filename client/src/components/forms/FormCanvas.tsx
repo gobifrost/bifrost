@@ -22,6 +22,13 @@ import { ComponentTypeBadge, FORM_COMPONENT_TYPES } from "./ComponentTypeBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
+import {
 	DropdownMenu,
 	DropdownMenuTrigger,
 	DropdownMenuContent,
@@ -837,80 +844,36 @@ export function FormCanvas({
 																<div className="flex flex-wrap items-center gap-2">
 																	{rowGrip}
 																	<ComponentTypeBadge type="row" />
-																	<select
-																		aria-label={`Columns for row ${ri + 1} in section ${si + 1}`}
-																		className="h-9 rounded border bg-background px-2 text-sm"
-																		value={
-																			preset
-																		}
-																		onChange={(
-																			e,
-																		) => {
-																			const resized =
-																				resizeCanvasRow(
-																					row,
-																					e
-																						.target
-																						.value,
-																				);
-																			if (
-																				resized
-																			)
-																				update(
-																					(
-																						n,
-																					) => {
-																						n.sections[
-																							si
-																						]!.rows[
-																							ri
-																						] =
-																							resized;
-																					},
-																				);
+																	<Select
+																		value={preset || "custom"}
+																		onValueChange={(value) => {
+																			const resized = resizeCanvasRow(row, value);
+																			if (!resized) return;
+																			update((layout) => {
+																				layout.sections[si]!.rows[ri] = resized;
+																			});
 																		}}
 																	>
-																		{!ROW_PRESETS.some(
-																			(
-																				p,
-																			) =>
-																				p.value ===
-																				preset,
-																		) && (
-																			<option
-																				value={
-																					preset
-																				}
-																			>
-																				Custom
-																				Widths
-																			</option>
-																		)}
-																		{ROW_PRESETS.map(
-																			(
-																				p,
-																			) => (
-																				<option
-																					key={
-																						p.value
-																					}
-																					value={
-																						p.value
-																					}
-																					disabled={
-																						occupied >
-																						p
-																							.widths
-																							.length
-																					}
-																				>
-																					{
-																						p.label
-																					}
-																				</option>
-																			),
-																		)}
-																	</select>
+																		<SelectTrigger
+																			aria-label={`Columns for row ${ri + 1} in section ${si + 1}`}
+																			size="sm"
+																			className="min-h-9"
+																		>
+																			<SelectValue />
+																		</SelectTrigger>
+																		<SelectContent>
+																			{!ROW_PRESETS.some((option) => option.value === preset) && (
+																				<SelectItem value={preset || "custom"} disabled>
+																					Custom Widths
+																				</SelectItem>
+																			)}
+																			{ROW_PRESETS.map(({ value, label, widths }) => (
+																				<SelectItem key={value} value={value} disabled={occupied > widths.length}>
+																					{label}
+																				</SelectItem>
+																			))}
+																		</SelectContent>
+																	</Select>
 																	<span className="flex-1" />
 																	<Button
 																		type="button"

@@ -56,7 +56,8 @@ test("form canvas saves a two-column row and previews it responsively @smoke", a
 		);
 		await page
 			.getByRole("combobox", { name: "Columns for row 1 in section 1" })
-			.selectOption("6,6");
+			.click();
+		await page.getByRole("option", { name: "2 Columns", exact: true }).click();
 		for (const [name, label, type, column] of [
 			["first_name", "First Name", "Text Input", 1],
 			["email", "Email", "Email", 2],

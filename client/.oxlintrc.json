@@ -13,6 +13,14 @@
 	"overrides": [
 		{
 			"files": [
+				"src/**/*.{jsx,tsx}"
+			],
+			"rules": {
+				"local/no-native-select": "error"
+			}
+		},
+		{
+			"files": [
 				"**/*.{ts,tsx}"
 			],
 			"rules": {

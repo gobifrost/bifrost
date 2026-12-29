@@ -59,6 +59,14 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import {
 	Card,
@@ -3090,29 +3098,27 @@ export function SolutionDetail() {
 							value="contents"
 							className="flex-1 min-h-0 flex flex-col"
 						>
-							<label className="mb-3 flex flex-col gap-2 text-sm lg:hidden">
-								Content type
-								<select
-									aria-label="Content type"
+							<div className="mb-3 flex flex-col gap-2 lg:hidden">
+								<Label htmlFor="solution-content-type">Content Type</Label>
+								<Select
 									value={contentsFilter}
-									onChange={(event) =>
-										setContentsFilter(
-											event.target.value as
-												EntityKind | "all",
-										)
+									onValueChange={(value) =>
+										setContentsFilter(value as ContentsFilter)
 									}
-									className="min-h-11 w-full rounded-[var(--bf-radius-control)] border bg-background px-3 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 								>
-									<option value="all">
-										All ({totalContents})
-									</option>
-									{ENTITY_TABS.map(({ key, label }) => (
-										<option key={key} value={key}>
-											{label} ({entityCounts[key]})
-										</option>
-									))}
-								</select>
-							</label>
+									<SelectTrigger id="solution-content-type" className="min-h-11 w-full">
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value="all">All ({totalContents})</SelectItem>
+										{ENTITY_TABS.map(({ key, label }) => (
+											<SelectItem key={key} value={key}>
+												{label} ({entityCounts[key]})
+											</SelectItem>
+										))}
+									</SelectContent>
+								</Select>
+							</div>
 							<div
 								className="mb-3 hidden flex-wrap gap-2 lg:flex"
 								role="group"
