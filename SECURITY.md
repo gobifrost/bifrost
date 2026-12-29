@@ -68,6 +68,20 @@ require proof that operators have applied a workaround.
 - **Coordinate delivery** when there is concrete exceptional exposure or a binding obligation. Record the specific harm and clearance condition privately. Examples include leaked credentials, directly reusable attack instructions, a broken publication path or an embargo. Minimize revealing changes, prepare mitigations and arrange the earliest safe release window with the required parties. Honor embargoes and explicit holds. Until cleared, reconcile privately with current main, retest and renew review. Escalate only an unresolved conflict, missing authority or material risk without a safe path.
 - **After merge**, verify the exact available artifacts and applicable operator instructions. Prepare an advisory with affected and fixed versions, impact, mitigations and agreed credit. Default to coordinated publication as soon as users can obtain the verified fix and commitments permit it. Follow the designated publisher's release process. Merging code alone does not publish the advisory or establish deployment.
 
+### Coordinating security patches
+
+Start delivery immediately. Before tagging, one release owner may combine
+compatible fixes on the same supported line if another independently reviewed
+fix is already in final testing. Continue checks and protected merges in
+parallel. Keep a verified fallback for the first fix.
+
+Allow at most two hours from the first fix being ready for release. Record
+one UTC cutoff privately and arrange a one-time wake if waiting. Never reset
+it on retries, rebases or handoffs. Ship as soon as both fixes are ready.
+If there is evidence of active exploitation, a substantive blocker or the
+cutoff is reached, immediately proceed with the ready scope. Deliver any
+remaining fix in the next patch. Preserve required checks and never move a tag.
+
 ## Security Hardening Baseline
 
 Use **OWASP ASVS 5.0.0, applicable Level 1 and Level 2 requirements**, as Bifrost's application-security hardening review baseline. This is a verification target, not a statement that Bifrost has been assessed or certified compliant. Record applicability decisions and intentional exceptions in the security policy; a contributor's claim does not establish applicability.

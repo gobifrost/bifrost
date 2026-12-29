@@ -87,7 +87,7 @@ Docker packaging, including the exact merge-candidate images promoted to `:dev`.
 
 ## Delegated security releases
 
-Use the existing release owner. With standing release authority, deliver verified fixes in the imminent stable release or cut a patch on the supported line immediately. Check compatibility and unrelated changes before selecting a target. Keep individual advisory owners on their existing PRs. Coordinate timing under SECURITY.md and prepare upgrade instructions before the first public push. The normal build interval alone does not require a private build service.
+Use the existing release owner. With standing release authority, start immediately. Apply [the security patch batching rule](../../../SECURITY.md#coordinating-security-patches) before tagging. Confirm one owner, the original cutoff and a verified fallback. Refresh inventory, notes and the tested target for the actual scope before publishing. Check compatibility and unrelated changes before selecting a target. Keep individual advisory owners on their existing PRs. Coordinate timing under SECURITY.md and prepare upgrade instructions before the first public push. The normal build interval alone does not require a private build service.
 
 For an explicitly delegated release, reuse approved entries and record the actual review evidence for necessary security and upgrade notices. Never claim personal approval of wording the maintainer has not reviewed. Keep existing approval rules for unrelated announcements. Fix routine check failures and resume from the failed step. A tag, merged PR or draft release alone does not complete delivery.
 
