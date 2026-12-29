@@ -54,6 +54,18 @@ test("an admin creates and manages an isolated integration instance", async ({
 		await expect(row.getByLabel("External entity ID")).toHaveValue("pbx-account");
 		await page.screenshot({ path: testInfo.outputPath("instance-org-mappings.png"), animations: "disabled" });
 
+		await page.getByRole("button", { name: "Configure Instance" }).click();
+		const configureDialog = page.getByRole("dialog", { name: "Configure PBXs" });
+		const authentication = configureDialog.getByRole("combobox", { name: "Authentication" });
+		await expect(authentication).toHaveText("API Key / Custom Credentials");
+		await authentication.click();
+		await page.getByRole("listbox").getByRole("option", { name: "OAuth" }).click();
+		await configureDialog.getByRole("button", { name: "Update Integration" }).click();
+		await expect(configureDialog).toBeHidden();
+		await page.getByRole("button", { name: "Configure Instance" }).click();
+		await expect(authentication).toHaveText("OAuth");
+		await configureDialog.getByRole("button", { name: "Cancel" }).click();
+
 		await page.getByRole("button", { name: "Selected instance: PBXs" }).click();
 		await page.getByRole("menuitemradio", { name: "Default", exact: true }).click();
 		await expect(page.getByRole("button", { name: "Selected instance: Default" })).toBeVisible();
