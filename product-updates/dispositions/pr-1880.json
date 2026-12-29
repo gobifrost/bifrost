@@ -1,0 +1,12 @@
+{
+  "key": "pr:1880",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Managed file path validation is a maintenance fix with no new user-facing capability.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1880"
+    ]
+  }
+}
