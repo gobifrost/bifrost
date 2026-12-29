@@ -34,10 +34,11 @@ Ordinary fixes and features wait for the weekly review.
    remain only with verified isolation and no hold on inclusion. Use a safe
    supported release point or tested backport for independent fixes when possible.
    Otherwise defer. Never revert features merely to meet the calendar.
-5. From 2.3.0, compatible fixes (including mixed releases) advance the minor
-   version to 2.4.0. Features alone advance the patch version to 2.3.1.
-   This is a project-specific convention. Major releases are always manual.
-   Stop for discussion before any breaking change, regardless of version.
+5. Use Semantic Versioning. Compatible fixes alone advance the patch version
+   (2.3.0 to 2.3.1). Any new compatible feature, including a release with both
+   features and fixes, advances the minor version (2.3.0 to 2.4.0).
+   Major releases are always manual. Stop for discussion before any breaking
+   change, regardless of version.
 6. Follow the full release steps below. Reuse approved wording and preserve
    required approvals. Watch the release PR through merge, then continue through
    tag CI, artifact verification and any coordinated disclosure. Repair routine
