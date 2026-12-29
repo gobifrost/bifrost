@@ -220,8 +220,14 @@ async def authorize_file_policy(
     signing_limits: SigningLimits | None = None,
 ) -> bool:
     """Evaluate file policy access (non-final per-tier probe, no audit)."""
+    from shared.file_paths import validate_file_path
     from src.services.file_policy_service import FilePolicyService
     from src.models.contracts.policies import FileAction
+
+    try:
+        validate_file_path(path)
+    except ValueError as exc:
+        raise FileServiceError(400, str(exc)) from exc
 
     user = caller_or_ctx.user
     db = caller_or_ctx.db
@@ -421,16 +427,21 @@ async def filter_listed_paths(
         FilePolicyEvalCache,
         FilePolicyService,
     )
+    from shared.file_paths import validate_file_path
 
     resolved_solution_id = (
         ctx_solution_id(caller_or_ctx, location)
         if solution_id is _USE_CONTEXT_SOLUTION_ID
         else cast(UUID | None, solution_id)
     )
-    policy_paths = [
-        (listed_path, relative_list_path(listed_path, location=location, scope=scope))
-        for listed_path in paths
-    ]
+    policy_paths = []
+    for listed_path in paths:
+        policy_path = relative_list_path(listed_path, location=location, scope=scope)
+        try:
+            validate_file_path(policy_path)
+        except ValueError:
+            continue
+        policy_paths.append((listed_path, policy_path))
     policy_cache = None
     if location != "workspace":
         organization_id = await _policy_organization_id(

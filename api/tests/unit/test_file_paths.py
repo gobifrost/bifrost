@@ -44,6 +44,14 @@ class TestScopeRequirement:
 
 
 class TestPathValidation:
+    def test_control_character_rejected(self):
+        with pytest.raises(ValueError, match="Invalid path"):
+            resolve_s3_key("reports", "org-a", "folder/file\tname.txt")
+
+    @pytest.mark.parametrize("path", ["", "directory/", "directory/file"])
+    def test_list_prefixes_accepted(self, path):
+        assert resolve_s3_key("reports", "org-a", path) == f"reports/org-a/{path}"
+
     @pytest.mark.parametrize("bad_path", ["../etc/passwd", "a/../b", "../../x"])
     def test_traversal_rejected(self, bad_path):
         with pytest.raises(ValueError, match="path traversal"):
