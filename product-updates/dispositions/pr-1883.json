@@ -1,0 +1,12 @@
+{
+  "key": "pr:1883",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Internal CI optimization and contributor testing guidance only.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1883"
+    ]
+  }
+}
