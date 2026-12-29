@@ -1,7 +1,7 @@
 /**
  * Component tests for IntegrationDefaultsDialog.
  *
- * Covers text field edits, bool field (rendered as a native <select>), the
+ * Covers text field edits, boolean choices, the
  * required-marker, and the save submit. The dialog is controlled so we render
  * it with open=true.
  */
@@ -60,12 +60,15 @@ describe("IntegrationDefaultsDialog — fields", () => {
 		});
 	});
 
-	it("bool fields emit proper true/false payloads", () => {
-		const { onFormValuesChange } = renderDialog();
-		fireEvent.change(screen.getByLabelText(/enabled/i), {
-			target: { value: "true" },
-		});
+	it("bool fields emit proper true/false payloads", async () => {
+		const { user, onFormValuesChange } = renderDialog();
+		const field = screen.getByRole("combobox", { name: /enabled/i });
+		await user.click(field);
+		await user.click(screen.getByRole("option", { name: "True" }));
 		expect(onFormValuesChange).toHaveBeenLastCalledWith({ enabled: true });
+		await user.click(field);
+		await user.click(screen.getByRole("option", { name: "False" }));
+		expect(onFormValuesChange).toHaveBeenLastCalledWith({ enabled: false });
 	});
 });
 
@@ -93,13 +96,14 @@ it("keeps fields disabled and prevents Escape dismissal during saving", async ()
 	expect(onOpenChange).not.toHaveBeenCalled();
 });
 
-it("keeps Not set distinct from false", () => {
-	const { onFormValuesChange } = renderDialog({
-		formValues: { enabled: true },
+it("keeps Not Set distinct from false", async () => {
+	const { user, onFormValuesChange } = renderDialog({
+		formValues: { enabled: false },
 	});
-	fireEvent.change(screen.getByLabelText(/enabled/i), {
-		target: { value: "" },
-	});
+	const field = screen.getByRole("combobox", { name: /enabled/i });
+	expect(field).toHaveTextContent("False");
+	await user.click(field);
+	await user.click(screen.getByRole("option", { name: "Not Set" }));
 	expect(onFormValuesChange).toHaveBeenLastCalledWith({ enabled: "" });
 });
 

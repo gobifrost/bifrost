@@ -49,10 +49,20 @@ describe("CustomClaimEditor", () => {
 		);
 
 		expect(screen.getByDisplayValue("allowed_campus_ids")).toBeVisible();
-		expect(screen.getByDisplayValue("list")).toBeVisible();
+		expect(screen.getByRole("combobox", { name: "Type" })).toHaveTextContent("List");
 		expect(screen.getByLabelText("claim-query.json")).toHaveValue(
 			JSON.stringify(claim.query, null, 2),
 		);
+	});
+
+	it("updates the claim type through the dropdown", async () => {
+		const onChange = vi.fn();
+		const { user } = renderWithProviders(
+			<CustomClaimEditor value={claim} onChange={onChange} onSave={vi.fn()} onCancel={vi.fn()} />,
+		);
+		await user.click(screen.getByRole("combobox", { name: "Type" }));
+		await user.click(screen.getByRole("option", { name: "Scalar" }));
+		expect(onChange).toHaveBeenCalledWith({ ...claim, type: "scalar" });
 	});
 
 	it("disables Save when the query is invalid", () => {

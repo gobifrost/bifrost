@@ -26,6 +26,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
+import {
 	Tooltip,
 	TooltipContent,
 	TooltipTrigger,
@@ -428,15 +435,13 @@ export function Users() {
 										Select Page
 									</RecordSelectAll>
 								)}
-								<label className="flex min-w-0 items-center gap-2 text-sm">
-									Sort
-									<select
-										aria-label="Sort users"
-										className="h-11 min-w-0 rounded-[var(--bf-radius-control)] border bg-background px-2 text-foreground"
+								<div className="flex min-w-0 items-center gap-2 text-sm">
+									<Label htmlFor="sort-users">Sort</Label>
+									<Select
 										value={`${sortColumn}:${sortDirection}`}
-										onChange={(event) => {
+										onValueChange={(value) => {
 											const [column, direction] =
-												event.target.value.split(":");
+												value.split(":");
 											setSortColumn(column as SortColumn);
 											setSortDirection(
 												direction as SortDirection,
@@ -444,31 +449,40 @@ export function Users() {
 											setOffset(0);
 										}}
 									>
-										{(
-											[
-												["name", "Name"],
-												["email", "Email"],
-												["status", "Status"],
-												["created", "Created"],
-												["last_login", "Last Login"],
-											] as const
-										).flatMap(([column, label]) =>
-											(["asc", "desc"] as const).map(
-												(direction) => (
-													<option
-														key={`${column}:${direction}`}
-														value={`${column}:${direction}`}
-													>
-														{label} ·{" "}
-														{direction === "asc"
-															? "ascending"
-															: "descending"}
-													</option>
+										<SelectTrigger
+											id="sort-users"
+											aria-label="Sort users"
+											className="min-h-11 min-w-0"
+										>
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											{(
+												[
+													["name", "Name"],
+													["email", "Email"],
+													["status", "Status"],
+													["created", "Created"],
+													["last_login", "Last Login"],
+												] as const
+											).flatMap(([column, label]) =>
+												(["asc", "desc"] as const).map(
+													(direction) => (
+														<SelectItem
+															key={`${column}:${direction}`}
+															value={`${column}:${direction}`}
+														>
+															{label} ·{" "}
+															{direction === "asc"
+																? "ascending"
+																: "descending"}
+														</SelectItem>
+													),
 												),
-											),
-										)}
-									</select>
-								</label>
+											)}
+										</SelectContent>
+									</Select>
+								</div>
 							</RecordListBar>
 							<ul aria-label="Users" className="divide-y">
 								{users.map((user) => (

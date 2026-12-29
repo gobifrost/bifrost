@@ -82,3 +82,30 @@ it("offers the schema choices while editing an override", async () => {
 	await user.click(screen.getByRole("option", { name: "eu" }));
 	expect(onChange).toHaveBeenLastCalledWith("eu");
 });
+
+it("lets Escape close the boolean dropdown before it cancels the editor", async () => {
+	const onCancel = vi.fn();
+	const onChange = vi.fn();
+	const { user } = renderWithProviders(
+		<OverrideValueEditor
+			name="enabled"
+			type="bool"
+			value={false}
+			pending={false}
+			error={null}
+			onChange={onChange}
+			onSave={vi.fn()}
+			onCancel={onCancel}
+		/>,
+	);
+	const field = screen.getByRole("combobox", { name: "Value for enabled" });
+	await user.click(field);
+	await user.keyboard("{Escape}");
+	expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+	expect(onCancel).not.toHaveBeenCalled();
+	await user.click(field);
+	await user.click(screen.getByRole("option", { name: "True" }));
+	expect(onChange).toHaveBeenCalledWith(true);
+	await user.keyboard("{Escape}");
+	expect(onCancel).toHaveBeenCalledOnce();
+});

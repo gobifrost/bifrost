@@ -5,6 +5,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
 
 export function OverrideValueEditor({
 	name,
@@ -67,6 +74,7 @@ export function OverrideValueEditor({
 		<div
 			className="space-y-3"
 			onKeyDown={(e) => {
+				if (e.defaultPrevented) return;
 				if (e.key === "Escape" && !pending) {
 					e.preventDefault();
 					onCancel();
@@ -93,16 +101,19 @@ export function OverrideValueEditor({
 						onChange={onChange}
 					/>
 				) : type === "bool" ? (
-					<select
-						id={id}
-						autoFocus
+					<Select
+						disabled={pending}
 						value={String(Boolean(value))}
-						onChange={(e) => onChange(e.target.value === "true")}
-						className="min-h-11 w-full rounded-[var(--bf-radius-control)] border border-input bg-background px-3"
+						onValueChange={(next) => onChange(next === "true")}
 					>
-						<option value="true">True</option>
-						<option value="false">False</option>
-					</select>
+						<SelectTrigger id={id} autoFocus className="min-h-11 w-full">
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="true">True</SelectItem>
+							<SelectItem value="false">False</SelectItem>
+						</SelectContent>
+					</Select>
 				) : type === "json" ? (
 					<Textarea
 						id={id}

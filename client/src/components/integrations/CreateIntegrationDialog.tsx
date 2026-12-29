@@ -21,6 +21,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
 import { IntegrationReadError } from "./IntegrationReadError";
 import { IntegrationSchemaEditor } from "./IntegrationSchemaEditor";
 import { Combobox } from "@/components/ui/combobox";
@@ -549,17 +556,39 @@ function CreateIntegrationForm({
 						</div>
 						{scope === "instance" && (
 							<div className="space-y-2">
-								<Label htmlFor="authenticationMethod">Authentication</Label>
-								<select
-									id="authenticationMethod"
-									className="h-11 w-full rounded-[var(--bf-radius-control)] border border-border/70 bg-background px-3 text-sm"
+								<Label htmlFor="authenticationMethod">
+									Authentication
+								</Label>
+								<Select
+									disabled={isLoading}
 									value={authenticationMethod}
-									onChange={(event) => setAuthenticationMethod(event.target.value as "config" | "oauth")}
+									onValueChange={(value) =>
+										setAuthenticationMethod(
+											value as typeof authenticationMethod,
+										)
+									}
 								>
-									<option value="config">API Key / Custom Credentials</option>
-									<option value="oauth">OAuth</option>
-								</select>
-								<p className="text-xs text-muted-foreground">Choose OAuth to set up this instance's provider and connection.</p>
+									<SelectTrigger
+										id="authenticationMethod"
+										aria-describedby="authenticationMethod-help"
+										className="min-h-11 w-full"
+									>
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectItem value="config">
+											API Key / Custom Credentials
+										</SelectItem>
+										<SelectItem value="oauth">OAuth</SelectItem>
+									</SelectContent>
+								</Select>
+								<p
+									id="authenticationMethod-help"
+									className="text-xs text-muted-foreground"
+								>
+									Choose OAuth to set up this instance's provider and
+									connection.
+								</p>
 							</div>
 						)}
 						</>}

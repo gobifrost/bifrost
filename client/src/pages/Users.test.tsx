@@ -516,10 +516,8 @@ describe("Users", () => {
 		expect(
 			screen.getByRole("region", { name: "Bulk user actions" }),
 		).toHaveTextContent("1 selected");
-		await user.selectOptions(
-			screen.getByRole("combobox", { name: "Sort users" }),
-			"last_login:desc",
-		);
+		await user.click(screen.getByRole("combobox", { name: "Sort users" }));
+		await user.click(screen.getByRole("option", { name: "Last Login · descending" }));
 		expect(mockUseUsersPage).toHaveBeenLastCalledWith(
 			expect.objectContaining({
 				sortBy: "last_login",

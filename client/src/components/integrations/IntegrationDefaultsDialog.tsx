@@ -13,6 +13,13 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
 import { IntegrationSetupNotesContext } from "./IntegrationSetupNotes";
 
 type ConfigSchemaField = Pick<ConfigSchemaItem, "key" | "type" | "options" | "option_labels"> & Partial<Pick<ConfigSchemaItem, "required">>;
@@ -101,29 +108,30 @@ export function IntegrationDefaultsDialog({
 											}
 										/>
 									) : field.type === "bool" ? (
-										<select
-											id={`default-${field.key}`}
+										<Select
+											disabled={isSaving}
 											value={String(
 												formValues[field.key] ?? "",
-											)}
-											onChange={(e) =>
+											) || "unset"}
+											onValueChange={(value) =>
 												onFormValuesChange({
 													...formValues,
 													[field.key]:
-														e.target.value === ""
+														value === "unset"
 															? ""
-															: e.target.value ===
-																"true",
+															: value === "true",
 												})
 											}
-											className="flex min-h-11 w-full rounded-[var(--bf-radius-control)] border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/25 disabled:opacity-50"
 										>
-											<option value="">
-												— Not set —
-											</option>
-											<option value="true">True</option>
-											<option value="false">False</option>
-										</select>
+											<SelectTrigger id={`default-${field.key}`} className="min-h-11 w-full">
+												<SelectValue />
+											</SelectTrigger>
+											<SelectContent>
+												<SelectItem value="unset">Not Set</SelectItem>
+												<SelectItem value="true">True</SelectItem>
+												<SelectItem value="false">False</SelectItem>
+											</SelectContent>
+										</Select>
 									) : field.type === "json" ? (
 										<Textarea
 											id={`default-${field.key}`}

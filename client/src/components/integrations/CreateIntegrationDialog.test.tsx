@@ -366,6 +366,40 @@ describe("CreateIntegrationDialog — save recovery", () => {
 	});
 });
 
+describe("CreateIntegrationDialog — instance settings", () => {
+	it("updates the instance authentication method through the dropdown", async () => {
+		mockIntegration = {
+			id: "int-1",
+			name: "Original",
+			authentication_method: "config",
+		};
+		const { user } = renderWithProviders(
+			<CreateIntegrationDialog
+				open
+				onOpenChange={() => {}}
+				editIntegrationId="int-1"
+				scope="instance"
+			/>,
+		);
+		const authentication = screen.getByRole("combobox", {
+			name: "Authentication",
+		});
+		expect(authentication).toHaveTextContent("API Key / Custom Credentials");
+		await user.click(authentication);
+		await user.click(await screen.findByRole("option", { name: "OAuth" }));
+		expect(authentication).toHaveTextContent("OAuth");
+
+		await user.click(
+			screen.getByRole("button", { name: "Update Integration" }),
+		);
+		expect(mockUpdate).toHaveBeenCalledWith(
+			expect.objectContaining({
+				body: expect.objectContaining({ authentication_method: "oauth" }),
+			}),
+		);
+	});
+});
+
 describe("CreateIntegrationDialog — edit safeguards", () => {
 	it("shows the server's 409 field-removal confirmation, then retries with force_remove_keys", async () => {
 		mockIntegration = {
