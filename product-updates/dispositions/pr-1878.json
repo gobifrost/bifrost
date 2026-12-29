@@ -1,0 +1,10 @@
+{
+  "key": "pr:1878",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Release version and SDK documentation maintenance.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1878"]
+  }
+}
