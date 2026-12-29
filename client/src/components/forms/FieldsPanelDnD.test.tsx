@@ -312,11 +312,13 @@ describe("unified form builder", () => {
 		const columns = screen.getByRole("combobox", {
 			name: "Columns for row 1 in section 1",
 		});
+		await user.click(columns);
 		expect(
-			within(columns).getByRole("option", {
+			within(screen.getByRole("listbox")).getByRole("option", {
 				name: "1 Column",
 			}),
-		).toBeDisabled();
+		).toHaveAttribute("aria-disabled", "true");
+		await user.keyboard("{Escape}");
 		await user.click(
 			screen.getByRole("button", { name: "Choose a Component" }),
 		);
