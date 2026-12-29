@@ -1,17 +1,19 @@
 {
-  "target_ref": "ef39659f7069373a0acb160196ee0d092aecd2f7",
+  "target_ref": "8b691a4898a7a40a3dfcb8e3a363822304ee547c",
   "review": {
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1875",
       "https://github.com/gobifrost/bifrost/pull/1876",
-      "https://github.com/gobifrost/bifrost/pull/1878"
+      "https://github.com/gobifrost/bifrost/pull/1878",
+      "https://github.com/gobifrost/bifrost/pull/1880"
     ]
   },
   "security": {
     "status": "approved",
     "evidence": [
-      "https://github.com/gobifrost/bifrost/pull/1876"
+      "https://github.com/gobifrost/bifrost/pull/1876",
+      "https://github.com/gobifrost/bifrost/pull/1880"
     ],
     "fixed_cves": [
       "No CVE identifiers are included in this release."
@@ -21,8 +23,9 @@
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1876",
-      "https://github.com/gobifrost/bifrost/pull/1878"
+      "https://github.com/gobifrost/bifrost/pull/1878",
+      "https://github.com/gobifrost/bifrost/pull/1880"
     ],
-    "summary": "File operations use Bifrost managed storage. Omit the storage mode or pass `cloud`. For standalone filesystem access, use your language’s filesystem APIs."
+    "summary": "File operations use Bifrost managed storage. Omit the storage mode or pass `cloud`. For standalone filesystem access, use your language’s filesystem APIs. Use canonical relative paths for managed files."
   }
 }

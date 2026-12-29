@@ -2,9 +2,9 @@
   "schema_version": 1,
   "repository": "gobifrost/bifrost",
   "base_ref": "ade714a08b95c84daa285e859ebece55f45c6754",
-  "target_ref": "ef39659f7069373a0acb160196ee0d092aecd2f7",
-  "collected_at": "2026-12-29T18:12:55Z",
-  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...ef39659f7069373a0acb160196ee0d092aecd2f7",
+  "target_ref": "8b691a4898a7a40a3dfcb8e3a363822304ee547c",
+  "collected_at": "2026-12-29T19:34:08Z",
+  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...8b691a4898a7a40a3dfcb8e3a363822304ee547c",
   "commits": [
     {
       "sha": "2399fbb049e6b6c121ca07980ffa649844c0d477",
@@ -5688,6 +5688,27 @@
       "subject": "Prepare Bifrost 2.3.1 plugin versions and SDK documentation (#1878)",
       "prs": [
         1878
+      ]
+    },
+    {
+      "sha": "a54f60775a23efec075be65a8124e6cb2f087fb3",
+      "subject": "Freeze Bifrost 2.3.1 release notes (#1879)",
+      "prs": [
+        1879
+      ]
+    },
+    {
+      "sha": "e2ccb5d308765a842da91798ea5999862e25d52f",
+      "subject": "Clarify security release timing and exceptional holds (#1877)",
+      "prs": [
+        1877
+      ]
+    },
+    {
+      "sha": "8b691a4898a7a40a3dfcb8e3a363822304ee547c",
+      "subject": "Validate managed file paths consistently (#1880)",
+      "prs": [
+        1880
       ]
     }
   ],
@@ -16389,6 +16410,19 @@
       "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1876"
     },
     {
+      "number": 1877,
+      "title": "Clarify security release timing and exceptional holds",
+      "url": "https://github.com/gobifrost/bifrost/pull/1877",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-29T19:03:21Z",
+      "merge_commit": "e2ccb5d308765a842da91798ea5999862e25d52f",
+      "body": "Clarify the accepted build window and exceptional disclosure risks. Allow one release owner to batch compatible security fixes in final testing for at most two hours, with immediate fallback on active exploitation or substantive blockers. Keep release guidance in sync. All 11 local jobs passed before the base moved. On the final documentation update, checked the policy anchor, diff and generated skill mirrors. Full local suite not repeated on the documentation change.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1877"
+    },
+    {
       "number": 1878,
       "title": "Prepare Bifrost 2.3.1 plugin versions and SDK documentation",
       "url": "https://github.com/gobifrost/bifrost/pull/1878",
@@ -16400,6 +16434,32 @@
       "merge_commit": "ef39659f7069373a0acb160196ee0d092aecd2f7",
       "body": "Bump the plugin manifests to 2.3.1 and update the Python and App SDK documentation to describe managed file storage. SDK signatures and request behavior are unchanged by this PR.\n\nValidation: checked the manifest version updates and verified the diff contains only version and documentation changes.\n\nContribution basis: maintainer-requested release preparation.",
       "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1878"
+    },
+    {
+      "number": 1879,
+      "title": "Freeze Bifrost 2.3.1 release notes",
+      "url": "https://github.com/gobifrost/bifrost/pull/1879",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-29T18:42:48Z",
+      "merge_commit": "a54f60775a23efec075be65a8124e6cb2f087fb3",
+      "body": "Freeze the release inventory and generated notes for v2.3.1 at ef39659. The release interval contains the managed file request validation, the SDK documentation and plugin versions, and an internal release policy update.\n\nValidation: the deterministic release body generator and release material validation passed.\n\nContribution basis: maintainer-requested release preparation.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1879"
+    },
+    {
+      "number": 1880,
+      "title": "Validate managed file paths consistently",
+      "url": "https://github.com/gobifrost/bifrost/pull/1880",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-29T19:31:54Z",
+      "merge_commit": "8b691a4898a7a40a3dfcb8e3a363822304ee547c",
+      "body": "Apply the same managed file path validation before policy checks and storage key resolution. Ignore invalid names when listing so valid entries remain available. Resolver tests cover file name validation and supported directory prefixes.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1880"
     }
   ]
 }

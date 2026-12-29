@@ -1,0 +1,10 @@
+{
+  "key": "pr:1881",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Release inventory and generated notes maintenance.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1881"]
+  }
+}
