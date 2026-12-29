@@ -1,14 +1,12 @@
 """
 File management SDK for Bifrost.
 
-Provides async Python API for file operations with two storage modes:
-- local: Local filesystem (CWD, /tmp/bifrost/temp, /tmp/bifrost/uploads)
-- cloud: S3 storage (default)
+Provides async Python API operations backed by Bifrost managed storage.
 
 Location options:
-- "workspace": Persistent workspace files (CWD in local mode, _repo/ in cloud mode)
-- "temp": Temporary files (_tmp/ prefix in cloud, /tmp/bifrost/temp in local)
-- "uploads": Files uploaded via form file fields (uploads/ prefix in cloud, /tmp/bifrost/uploads in local)
+- "workspace": Persistent workspace files
+- "temp": Temporary files
+- "uploads": Files uploaded via form file fields
 - Custom names like "reports" or "exports": scoped user-defined storage locations
 
 Internal bucket prefixes "_repo", "_tmp", and "_apps" are blocked as
@@ -17,11 +15,8 @@ custom location names.
 Usage:
     from bifrost import files
 
-    # Write to workspace (cloud mode by default)
+    # Write to the managed workspace
     await files.write("exports/report.csv", data)
-
-    # Write to workspace (local mode)
-    await files.write("exports/report.csv", data, mode="local")
 
     # Read from temp location
     content = await files.read("temp-data.txt", location="temp")
@@ -153,9 +148,8 @@ class files:
     """
     File management operations (async).
 
-    Provides safe file access with two storage modes:
-    - local: Local filesystem (for CLI usage)
-    - cloud: S3 storage (for platform execution, default)
+    File operations use Bifrost managed storage. Omit the storage mode or
+    pass "cloud". For standalone filesystem access, use pathlib.
 
     Every operation sends the ordinary HTTP request through the shared
     ``BifrostClient``: over the worker's private Unix socket when the
@@ -184,7 +178,7 @@ class files:
             location: Storage location. Special: "workspace", "temp", "uploads".
                 Freeform names (e.g. "reports") are also allowed; internal
                 prefixes "_repo", "_tmp", and "_apps" are blocked.
-            mode: Storage mode (local or cloud, default: cloud)
+            mode: Managed storage selection. Omit this argument or pass "cloud".
             scope: Org scope. Defaults to the current execution's org.
                 Provider orgs may pass an explicit scope to read from another org.
 
@@ -222,7 +216,7 @@ class files:
         Args:
             path: File path relative to location root
             location: Storage location (special or freeform)
-            mode: Storage mode (local or cloud, default: cloud)
+            mode: Managed storage selection. Omit this argument or pass "cloud".
             scope: Org scope; provider-org override allowed.
 
         Returns:
@@ -258,7 +252,7 @@ class files:
         Args:
             path: File path relative to location root
             location: Storage location (special or freeform)
-            mode: Storage mode (local or cloud, default: cloud)
+            mode: Managed storage selection. Omit this argument or pass "cloud".
             scope: Org scope; provider-org override allowed.
         """
         effective_scope = resolve_scope(scope)
@@ -289,7 +283,7 @@ class files:
             path: File path relative to location root
             content: Text content to write
             location: Storage location (special or freeform)
-            mode: Storage mode (local or cloud, default: cloud)
+            mode: Managed storage selection. Omit this argument or pass "cloud".
             expected_version: Opaque version from ``files.stat`` required for
                 a guarded replacement.
             create_only: Create a new file and fail if the path already exists.
@@ -330,7 +324,7 @@ class files:
             path: File path relative to location root
             content: Binary content to write
             location: Storage location (special or freeform)
-            mode: Storage mode (local or cloud, default: cloud)
+            mode: Managed storage selection. Omit this argument or pass "cloud".
             expected_version: Opaque version from ``files.stat`` required for
                 a guarded replacement.
             create_only: Create a new file and fail if the path already exists.
@@ -369,7 +363,7 @@ class files:
         Args:
             directory: Directory path relative to location root (default: root)
             location: Storage location (special or freeform)
-            mode: Storage mode (local or cloud, default: cloud)
+            mode: Managed storage selection. Omit this argument or pass "cloud".
 
         Returns:
             list[str]: List of file and directory names
@@ -407,7 +401,7 @@ class files:
         Args:
             path: File path relative to location root
             location: Storage location (special or freeform)
-            mode: Storage mode (local or cloud, default: cloud)
+            mode: Managed storage selection. Omit this argument or pass "cloud".
             expected_version: Opaque version from ``files.stat`` required for
                 a guarded delete.
             scope: Org scope; provider-org override allowed.
@@ -556,7 +550,7 @@ class files:
         Args:
             path: File path relative to location root
             location: Storage location (special or freeform)
-            mode: Storage mode (local or cloud, default: cloud)
+            mode: Managed storage selection. Omit this argument or pass "cloud".
             scope: Org scope; provider-org override allowed.
         """
         effective_scope = resolve_scope(scope)
