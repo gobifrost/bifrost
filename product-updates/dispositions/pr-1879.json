@@ -1,0 +1,10 @@
+{
+  "key": "pr:1879",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Release bookkeeping and generated notes.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1879"]
+  }
+}
