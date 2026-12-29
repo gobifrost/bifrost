@@ -1,12 +1,15 @@
 {
   "key": "pr:1872",
-  "classification": "omit",
-  "entry_ids": [],
-  "reason": "Maintenance of existing worker deployment behavior.",
+  "classification": "highlight",
+  "entry_ids": [
+    "7a642abd-454b-4df8-9043-ddc2b676dc56"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
-      "https://github.com/gobifrost/bifrost/pull/1872"
+      "Release review under delegated maintainer authority for 2.3.0. Verified source coverage, upgrade steps and package versions against the preceding final release.",
+      "https://github.com/gobifrost/bifrost/pull/1872",
+      "https://github.com/gobifrost/bifrost/pull/1873"
     ]
   }
 }

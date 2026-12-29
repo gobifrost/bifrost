@@ -1,0 +1,12 @@
+{
+  "key": "pr:1874",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Release packaging and previously reviewed changes only.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1874"
+    ]
+  }
+}

@@ -1,7 +1,9 @@
 {
   "key": "pr:1711",
-  "classification": "omit",
-  "entry_ids": [],
+  "classification": "highlight",
+  "entry_ids": [
+    "1714bfbc-4c67-46dc-b455-19256d04eb22"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
@@ -13,7 +15,6 @@
       "https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-hhg5-78fg-8wp7"
     ]
   },
-  "reason": "Updates Bifrost’s bundled Python dependencies, including upstream Pydantic AI security fixes. The upgrade does not require customer changes.",
   "security_review": {
     "status": "required",
     "review_ref": "https://github.com/gobifrost/bifrost/pull/1711"

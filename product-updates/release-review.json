@@ -1,59 +1,54 @@
 {
-  "target_ref": "9e172dc405dd3bfe6395dff230fbd5782d8c2069",
+  "target_ref": "c3e36e10183a57e2b630045c5ab6f4c49f3bd61e",
   "review": {
     "status": "approved",
     "evidence": [
-      "Jack approved the revised 2.2.0 release preview in T3 Code on 2026-12-13 after reviewing the feature rollup, contributor credits, security notes, CVEs and upgrade guidance. The thread SDK is new functionality for stable users.",
-      "Verified all 139 landed PRs since v2.1.0 against the merge commits and their canonical dispositions.",
-      "https://github.com/gobifrost/bifrost/actions/runs/49085017320",
-      "https://github.com/gobifrost/bifrost/actions/runs/49086395846",
-      "https://github.com/gobifrost/bifrost/actions/runs/49091416955",
-      "Rehearsed a populated 2.1.0 database and object restore, then upgraded to a 2.2.0 build. Verified the active App and preserved records. The mixed-worker and queued dispatch recovery checks each recorded one completion on the CI build for 280a4b7bf."
+      "Release review under delegated maintainer authority for 2.3.0. Verified source coverage, upgrade steps and package versions against the preceding final release.",
+      "https://github.com/gobifrost/bifrost/pull/1872",
+      "https://github.com/gobifrost/bifrost/pull/1873"
     ]
   },
   "security": {
     "status": "approved",
     "evidence": [
-      "https://nginx.org/en/security_advisories.html",
-      "https://nodejs.org/en/blog/release/v26.14.0",
-      "https://github.com/advisories/GHSA-qm7q-q8h9-jg8q",
-      "https://github.com/advisories/GHSA-hrxw-jjj6-2g2j",
-      "https://github.com/advisories/GHSA-37g9-w4hg-h9qr",
-      "https://github.com/advisories/GHSA-ghv9-86vm-4v8m",
-      "https://github.com/gobifrost/bifrost/actions/runs/49086395826",
-      "The fixed CVEs describe component updates. The bundled client serves HTTP and does not configure TLS early data. Development-only tools are listed separately from deployed dependencies.",
-      "https://github.com/gobifrost/bifrost/pull/1519",
-      "https://github.com/gobifrost/bifrost/pull/1544",
-      "https://github.com/gobifrost/bifrost/pull/1600",
-      "https://github.com/gobifrost/bifrost/pull/1605",
-      "https://github.com/gobifrost/bifrost/pull/1700",
-      "https://github.com/gobifrost/bifrost/pull/1658",
-      "https://github.com/gobifrost/bifrost/pull/1663",
-      "https://github.com/gobifrost/bifrost/pull/1667",
-      "https://github.com/gobifrost/bifrost/pull/1668"
+      "https://github.com/gobifrost/bifrost/pull/1872",
+      "https://github.com/gobifrost/bifrost/pull/1873",
+      "https://github.com/advisories/GHSA-mc5p-3gj7-h877",
+      "https://github.com/advisories/GHSA-wp8c-jm64-5g84",
+      "https://github.com/advisories/GHSA-67xj-gfww-g738",
+      "https://github.com/advisories/GHSA-p4f5-76q4-ffq7",
+      "https://github.com/advisories/GHSA-82w8-qh3p-5jfq",
+      "https://github.com/advisories/GHSA-5rvq-cxj2-64vf",
+      "https://github.com/advisories/GHSA-83vg-56qc-22m7",
+      "https://github.com/advisories/GHSA-c3jg-qh8m-j3h2",
+      "https://github.com/advisories/GHSA-ffc3-869f-jxw9",
+      "https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-7rc6-jpf2-2wcw",
+      "https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-h696-j8vf-685g",
+      "https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-hhg5-78fg-8wp7"
     ],
     "fixed_cves": [
-      "[CVE-2026-137663](https://www.cve.org/CVERecord?id=CVE-2026-137663) — NGINX client image base.",
-      "[CVE-2026-141128](https://www.cve.org/CVERecord?id=CVE-2026-141128) — NGINX client image base.",
-      "[CVE-2026-141132](https://www.cve.org/CVERecord?id=CVE-2026-141132) — NGINX client image base.",
-      "[CVE-2026-141133](https://www.cve.org/CVERecord?id=CVE-2026-141133) — NGINX client image base.",
-      "[CVE-2026-141135](https://www.cve.org/CVERecord?id=CVE-2026-141135) — NGINX client image base.",
-      "[CVE-2026-141138](https://www.cve.org/CVERecord?id=CVE-2026-141138) — NGINX client image base.",
-      "[CVE-2026-140391](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q) — DOMPurify in the web app.",
-      "[CVE-2026-144292](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j) — DOMPurify in the web app.",
-      "[CVE-2026-140009](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) — ws in development tooling.",
-      "[CVE-2026-137199](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) — cross-spawn in Windows development tooling."
+      "[CVE-2026-144776](https://github.com/advisories/GHSA-mc5p-3gj7-h877) — es-toolkit in the web client.",
+      "[CVE-2026-133245](https://github.com/advisories/GHSA-wp8c-jm64-5g84) — parse5 in the web client.",
+      "[CVE-2026-144684](https://github.com/advisories/GHSA-67xj-gfww-g738) — postcss-selector-parser in client development tools.",
+      "[CVE-2026-140097](https://github.com/advisories/GHSA-p4f5-76q4-ffq7) — Vite in the Rewst migration example.",
+      "[CVE-2026-54283](https://github.com/advisories/GHSA-82w8-qh3p-5jfq) — starlette.",
+      "[CVE-2026-53539](https://github.com/advisories/GHSA-5rvq-cxj2-64vf) — python-multipart.",
+      "[CVE-2026-114145](https://github.com/advisories/GHSA-83vg-56qc-22m7) — Gitpython.",
+      "[CVE-2026-107378](https://github.com/advisories/GHSA-c3jg-qh8m-j3h2) — cairosvg.",
+      "[CVE-2026-102268](https://github.com/advisories/GHSA-ffc3-869f-jxw9) — PyJWT.",
+      "[CVE-2026-148141](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-7rc6-jpf2-2wcw) — Pydantic AI.",
+      "[CVE-2026-148142](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-h696-j8vf-685g) — Pydantic AI.",
+      "[CVE-2026-148247](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-hhg5-78fg-8wp7) — Pydantic AI."
     ]
   },
   "breaking_changes": {
     "status": "approved",
     "evidence": [
-      "Jack approved the revised 2.2.0 release preview in T3 Code on 2026-12-13 after reviewing the feature rollup, contributor credits, security notes, CVEs and upgrade guidance. The thread SDK is new functionality for stable users.",
-      "https://github.com/gobifrost/bifrost/pull/1696",
-      "docs/runbooks/addressed-agent-intake.md",
-      "api/tests/e2e/platform/test_agent_history_cutover_migration.py",
-      "api/tests/unit/cli/test_cli_contract_gate.py"
+      "Release review under delegated maintainer authority for 2.3.0. Verified source coverage, upgrade steps and package versions against the preceding final release.",
+      "https://github.com/gobifrost/bifrost/pull/1772",
+      "https://github.com/gobifrost/bifrost/pull/1872",
+      "https://github.com/gobifrost/bifrost/pull/1873"
     ],
-    "summary": "### Update the CLI\n\nThe CLI now requires Python 3.11 or later. After upgrading Bifrost, install the CLI from your instance. The minimum supported CLI version is 2.1.1.\n\n### Before upgrading\n\nBack up the database and object storage. Restoring the backup is the rollback path for the conversation history migration. If you use Chat to generate videos, let any pending videos finish first. The migration stops if a video is still pending."
+    "summary": "Signed form embeds now show the confirmation message by default. To keep opening the workflow run page, enable **Show Execution After Submission** in the HMAC tab. For Solution-managed forms, update the setting in the Solution."
   }
 }

@@ -1,11 +1,14 @@
 {
   "key": "pr:1873",
-  "classification": "omit",
-  "entry_ids": [],
-  "reason": "Maintenance restoring expected handling.",
+  "classification": "highlight",
+  "entry_ids": [
+    "47891f67-07e4-4029-9652-b243841af1f3"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
+      "Release review under delegated maintainer authority for 2.3.0. Verified source coverage, upgrade steps and package versions against the preceding final release.",
+      "https://github.com/gobifrost/bifrost/pull/1872",
       "https://github.com/gobifrost/bifrost/pull/1873"
     ]
   }
