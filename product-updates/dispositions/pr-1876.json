@@ -1,0 +1,12 @@
+{
+  "key": "pr:1876",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "File request validation maintenance. Managed storage behavior is unchanged.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1876"
+    ]
+  }
+}
