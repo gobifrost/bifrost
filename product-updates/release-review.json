@@ -1,54 +1,28 @@
 {
-  "target_ref": "c3e36e10183a57e2b630045c5ab6f4c49f3bd61e",
+  "target_ref": "ef39659f7069373a0acb160196ee0d092aecd2f7",
   "review": {
     "status": "approved",
     "evidence": [
-      "Release review under delegated maintainer authority for 2.3.0. Verified source coverage, upgrade steps and package versions against the preceding final release.",
-      "https://github.com/gobifrost/bifrost/pull/1872",
-      "https://github.com/gobifrost/bifrost/pull/1873"
+      "https://github.com/gobifrost/bifrost/pull/1875",
+      "https://github.com/gobifrost/bifrost/pull/1876",
+      "https://github.com/gobifrost/bifrost/pull/1878"
     ]
   },
   "security": {
     "status": "approved",
     "evidence": [
-      "https://github.com/gobifrost/bifrost/pull/1872",
-      "https://github.com/gobifrost/bifrost/pull/1873",
-      "https://github.com/advisories/GHSA-mc5p-3gj7-h877",
-      "https://github.com/advisories/GHSA-wp8c-jm64-5g84",
-      "https://github.com/advisories/GHSA-67xj-gfww-g738",
-      "https://github.com/advisories/GHSA-p4f5-76q4-ffq7",
-      "https://github.com/advisories/GHSA-82w8-qh3p-5jfq",
-      "https://github.com/advisories/GHSA-5rvq-cxj2-64vf",
-      "https://github.com/advisories/GHSA-83vg-56qc-22m7",
-      "https://github.com/advisories/GHSA-c3jg-qh8m-j3h2",
-      "https://github.com/advisories/GHSA-ffc3-869f-jxw9",
-      "https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-7rc6-jpf2-2wcw",
-      "https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-h696-j8vf-685g",
-      "https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-hhg5-78fg-8wp7"
+      "https://github.com/gobifrost/bifrost/pull/1876"
     ],
     "fixed_cves": [
-      "[CVE-2026-144776](https://github.com/advisories/GHSA-mc5p-3gj7-h877) — es-toolkit in the web client.",
-      "[CVE-2026-133245](https://github.com/advisories/GHSA-wp8c-jm64-5g84) — parse5 in the web client.",
-      "[CVE-2026-144684](https://github.com/advisories/GHSA-67xj-gfww-g738) — postcss-selector-parser in client development tools.",
-      "[CVE-2026-140097](https://github.com/advisories/GHSA-p4f5-76q4-ffq7) — Vite in the Rewst migration example.",
-      "[CVE-2026-54283](https://github.com/advisories/GHSA-82w8-qh3p-5jfq) — starlette.",
-      "[CVE-2026-53539](https://github.com/advisories/GHSA-5rvq-cxj2-64vf) — python-multipart.",
-      "[CVE-2026-114145](https://github.com/advisories/GHSA-83vg-56qc-22m7) — Gitpython.",
-      "[CVE-2026-107378](https://github.com/advisories/GHSA-c3jg-qh8m-j3h2) — cairosvg.",
-      "[CVE-2026-102268](https://github.com/advisories/GHSA-ffc3-869f-jxw9) — PyJWT.",
-      "[CVE-2026-148141](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-7rc6-jpf2-2wcw) — Pydantic AI.",
-      "[CVE-2026-148142](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-h696-j8vf-685g) — Pydantic AI.",
-      "[CVE-2026-148247](https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-hhg5-78fg-8wp7) — Pydantic AI."
+      "No CVE identifiers are included in this release."
     ]
   },
   "breaking_changes": {
     "status": "approved",
     "evidence": [
-      "Release review under delegated maintainer authority for 2.3.0. Verified source coverage, upgrade steps and package versions against the preceding final release.",
-      "https://github.com/gobifrost/bifrost/pull/1772",
-      "https://github.com/gobifrost/bifrost/pull/1872",
-      "https://github.com/gobifrost/bifrost/pull/1873"
+      "https://github.com/gobifrost/bifrost/pull/1876",
+      "https://github.com/gobifrost/bifrost/pull/1878"
     ],
-    "summary": "Signed form embeds now show the confirmation message by default. To keep opening the workflow run page, enable **Show Execution After Submission** in the HMAC tab. For Solution-managed forms, update the setting in the Solution."
+    "summary": "File operations use Bifrost managed storage. Omit the storage mode or pass `cloud`. For standalone filesystem access, use your language’s filesystem APIs."
   }
 }

@@ -2,9 +2,9 @@
   "schema_version": 1,
   "repository": "gobifrost/bifrost",
   "base_ref": "ade714a08b95c84daa285e859ebece55f45c6754",
-  "target_ref": "c3e36e10183a57e2b630045c5ab6f4c49f3bd61e",
-  "collected_at": "2026-12-28T23:31:47Z",
-  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...c3e36e10183a57e2b630045c5ab6f4c49f3bd61e",
+  "target_ref": "ef39659f7069373a0acb160196ee0d092aecd2f7",
+  "collected_at": "2026-12-29T18:12:55Z",
+  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...ef39659f7069373a0acb160196ee0d092aecd2f7",
   "commits": [
     {
       "sha": "2399fbb049e6b6c121ca07980ffa649844c0d477",
@@ -5660,6 +5660,34 @@
       "subject": "fix(auth): improve connection and invitation handling (#1873)",
       "prs": [
         1873
+      ]
+    },
+    {
+      "sha": "0469faaa619e0c506832e72b4d031adc31e0b664",
+      "subject": "Prepare Bifrost 2.3.0 release notes and plugin versions (#1874)",
+      "prs": [
+        1874
+      ]
+    },
+    {
+      "sha": "9f09bbf7e55bcbf2c2f90071edad8f7a82c26c25",
+      "subject": "Define weekly stable release decisions and separate security delivery (#1875)",
+      "prs": [
+        1875
+      ]
+    },
+    {
+      "sha": "f0341e7a6b1cc49bd7589de584b50070ef904ef4",
+      "subject": "Validate managed file storage requests (#1876)",
+      "prs": [
+        1876
+      ]
+    },
+    {
+      "sha": "ef39659f7069373a0acb160196ee0d092aecd2f7",
+      "subject": "Prepare Bifrost 2.3.1 plugin versions and SDK documentation (#1878)",
+      "prs": [
+        1878
       ]
     }
   ],
@@ -16320,6 +16348,58 @@
       "merge_commit": "c3e36e10183a57e2b630045c5ab6f4c49f3bd61e",
       "body": "Improve invitation handling and connection diagnostics while preserving existing link compatibility.\n\nValidated with focused backend and contract tests, browser coverage, nginx configuration and request checks.",
       "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1873"
+    },
+    {
+      "number": 1874,
+      "title": "Prepare Bifrost 2.3.0 release notes and plugin versions",
+      "url": "https://github.com/gobifrost/bifrost/pull/1874",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-29T00:27:49Z",
+      "merge_commit": "0469faaa619e0c506832e72b4d031adc31e0b664",
+      "body": "Freeze the release inventory through c3e36e101, covering 143 merged PRs since 2.2.0. Include upgrade guidance, reviewed dependency fixes and contributor credits. Update all three plugin manifests and the release verification instructions. Product Updates omit for the release packaging itself. The release material gate and deterministic renderer passed.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1874"
+    },
+    {
+      "number": 1875,
+      "title": "Define weekly stable release decisions and separate security delivery",
+      "url": "https://github.com/gobifrost/bifrost/pull/1875",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-29T05:02:42Z",
+      "merge_commit": "9f09bbf7e55bcbf2c2f90071edad8f7a82c26c25",
+      "body": "Replace monthly guidance with weekly release decisions. Use patch versions for compatible fixes, minor versions for new features, and manual major releases. Keep verified security fixes independent of the calendar. Check complete workflows, downstream consumers and unresolved objections before publication. Both skill mirrors match and all 11 local preflight checks passed.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1875"
+    },
+    {
+      "number": 1876,
+      "title": "Validate managed file storage requests",
+      "url": "https://github.com/gobifrost/bifrost/pull/1876",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-29T17:42:12Z",
+      "merge_commit": "f0341e7a6b1cc49bd7589de584b50070ef904ef4",
+      "body": "File requests now validate the managed storage selection consistently. The default and explicit `cloud` requests continue to work, and the generated client types match the request schema.\n\nValidation: 103 focused router, SDK, and contract tests passed.\n\nContribution basis: maintainer-requested maintenance.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1876"
+    },
+    {
+      "number": 1878,
+      "title": "Prepare Bifrost 2.3.1 plugin versions and SDK documentation",
+      "url": "https://github.com/gobifrost/bifrost/pull/1878",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-29T18:11:37Z",
+      "merge_commit": "ef39659f7069373a0acb160196ee0d092aecd2f7",
+      "body": "Bump the plugin manifests to 2.3.1 and update the Python and App SDK documentation to describe managed file storage. SDK signatures and request behavior are unchanged by this PR.\n\nValidation: checked the manifest version updates and verified the diff contains only version and documentation changes.\n\nContribution basis: maintainer-requested release preparation.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1878"
     }
   ]
 }
