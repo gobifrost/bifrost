@@ -18,6 +18,7 @@ export type SignedUrlMethod = "PUT" | "GET";
 
 export interface FileOptions {
 	location?: string;
+	/** Managed storage selection. Omit this option or pass "cloud". */
 	mode?: FileMode;
 	scope?: string | null;
 	solution?: string;
