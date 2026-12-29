@@ -80,7 +80,7 @@ router = APIRouter(prefix="/api/files", tags=["Files"])
 # Request Models with Mode Parameter
 # =============================================================================
 
-Mode = Literal["local", "cloud"]
+Mode = Literal["cloud"]
 
 # Location is now a free string; managed-vs-freeform validation lives in
 # `shared.file_paths.validate_location_name` and is applied by the resolver.
@@ -96,7 +96,7 @@ class FileReadRequest(BaseModel):
     path: str = Field(..., description="File path relative to location root")
     location: str = Field(default="workspace", description=FILE_LOCATION_DESCRIPTION)
     scope: str | None = Field(default=None, description="Org scope. Required for non-workspace, non-uploads locations.")
-    mode: Mode = Field(default="cloud", description="Storage mode: local or cloud")
+    mode: Mode = Field(default="cloud", description="Storage mode: cloud")
     binary: bool = Field(default=False, description="If true, return base64-encoded content")
 
 
@@ -106,7 +106,7 @@ class FileWriteRequest(BaseModel):
     content: str = Field(..., description="File content (text or base64 for binary)")
     location: str = Field(default="workspace", description=FILE_LOCATION_DESCRIPTION)
     scope: str | None = Field(default=None, description="Org scope. Required for non-workspace, non-uploads locations.")
-    mode: Mode = Field(default="cloud", description="Storage mode: local or cloud")
+    mode: Mode = Field(default="cloud", description="Storage mode: cloud")
     binary: bool = Field(default=False, description="If true, content is base64-encoded")
     expected_version: str | None = Field(
         default=None,
@@ -123,7 +123,7 @@ class FileDeleteRequest(BaseModel):
     path: str = Field(..., description="File path relative to location root")
     location: str = Field(default="workspace", description=FILE_LOCATION_DESCRIPTION)
     scope: str | None = Field(default=None, description="Org scope. Required for non-workspace, non-uploads locations.")
-    mode: Mode = Field(default="cloud", description="Storage mode: local or cloud")
+    mode: Mode = Field(default="cloud", description="Storage mode: cloud")
     expected_version: str | None = Field(
         default=None,
         description="Delete only when the current content has this version",
@@ -181,7 +181,7 @@ class FileListRequest(BaseModel):
     directory: str = Field(default="", description="Directory path relative to location root")
     location: str = Field(default="workspace", description=FILE_LOCATION_DESCRIPTION)
     scope: str | None = Field(default=None, description="Org scope. Required for non-workspace, non-uploads locations.")
-    mode: Mode = Field(default="cloud", description="Storage mode: local or cloud")
+    mode: Mode = Field(default="cloud", description="Storage mode: cloud")
     include_metadata: bool = Field(default=False, description="If true, return ETags + last_modified per file")
 
 
@@ -190,7 +190,7 @@ class FileExistsRequest(BaseModel):
     path: str = Field(..., description="File path relative to location root")
     location: str = Field(default="workspace", description=FILE_LOCATION_DESCRIPTION)
     scope: str | None = Field(default=None, description="Org scope. Required for non-workspace, non-uploads locations.")
-    mode: Mode = Field(default="cloud", description="Storage mode: local or cloud")
+    mode: Mode = Field(default="cloud", description="Storage mode: cloud")
 
 
 class FileReadResponse(BaseModel):
@@ -1002,7 +1002,7 @@ async def list_files_simple(
     """List files in a directory (simple SDK-focused endpoint)."""
     # The workspace `include_metadata=True` branch stays in the router for
     # now; the Python SDK never requests it.
-    if request.include_metadata and request.mode == "cloud" and request.location == "workspace":
+    if request.include_metadata and request.location == "workspace":
         return await _list_files_workspace_metadata(request, ctx, db)
     from shared.sdk_files import sdk_list_files
 
