@@ -20513,11 +20513,11 @@ export interface components {
             scope?: string | null;
             /**
              * Mode
-             * @description Storage mode: local or cloud
+             * @description Storage mode: cloud
              * @default cloud
-             * @enum {string}
+             * @constant
              */
-            mode: "local" | "cloud";
+            mode: "cloud";
             /**
              * Expected Version
              * @description Delete only when the current content has this version
@@ -20583,11 +20583,11 @@ export interface components {
             scope?: string | null;
             /**
              * Mode
-             * @description Storage mode: local or cloud
+             * @description Storage mode: cloud
              * @default cloud
-             * @enum {string}
+             * @constant
              */
-            mode: "local" | "cloud";
+            mode: "cloud";
         };
         /**
          * FileExistsResponse
@@ -20651,11 +20651,11 @@ export interface components {
             scope?: string | null;
             /**
              * Mode
-             * @description Storage mode: local or cloud
+             * @description Storage mode: cloud
              * @default cloud
-             * @enum {string}
+             * @constant
              */
-            mode: "local" | "cloud";
+            mode: "cloud";
             /**
              * Include Metadata
              * @description If true, return ETags + last_modified per file
@@ -20915,11 +20915,11 @@ export interface components {
             scope?: string | null;
             /**
              * Mode
-             * @description Storage mode: local or cloud
+             * @description Storage mode: cloud
              * @default cloud
-             * @enum {string}
+             * @constant
              */
-            mode: "local" | "cloud";
+            mode: "cloud";
             /**
              * Binary
              * @description If true, return base64-encoded content
@@ -21111,11 +21111,11 @@ export interface components {
             scope?: string | null;
             /**
              * Mode
-             * @description Storage mode: local or cloud
+             * @description Storage mode: cloud
              * @default cloud
-             * @enum {string}
+             * @constant
              */
-            mode: "local" | "cloud";
+            mode: "cloud";
             /**
              * Binary
              * @description If true, content is base64-encoded

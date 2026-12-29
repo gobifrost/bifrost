@@ -172,7 +172,7 @@ async def test_write_adapter_delegates_and_maps_errors(monkeypatch) -> None:
             binary=False,
             location="reports",
             scope="scope-1",
-            mode="local",
+            mode="cloud",
             expected_version="v1",
             create_only=False,
         ),
@@ -187,7 +187,7 @@ async def test_write_adapter_delegates_and_maps_errors(monkeypatch) -> None:
         "binary": False,
         "location": "reports",
         "scope": "scope-1",
-        "mode": "local",
+        "mode": "cloud",
         "expected_version": "v1",
         "create_only": False,
     }
@@ -219,7 +219,7 @@ async def test_delete_adapter_delegates_and_maps_errors(monkeypatch) -> None:
 
     await files.delete_file(
         files.FileDeleteRequest(
-            path="a.txt", location="reports", scope="scope-1", mode="local"
+            path="a.txt", location="reports", scope="scope-1", mode="cloud"
         ),
         MagicMock(),
         MagicMock(),
@@ -230,7 +230,7 @@ async def test_delete_adapter_delegates_and_maps_errors(monkeypatch) -> None:
         "path": "a.txt",
         "location": "reports",
         "scope": "scope-1",
-        "mode": "local",
+        "mode": "cloud",
         "expected_version": None,
     }
 
