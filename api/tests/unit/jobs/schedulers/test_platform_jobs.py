@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from shared.app_build_errors import APP_BUILD_JOB_TYPES, app_build_memory_message
@@ -446,6 +446,105 @@ async def test_stale_remote_owner_cannot_requeue_a_live_platform_job(
     assert job.status == "running"
     assert job.lease_token == claim.lease_token
     assert job.lease_expires_at == original_expiry
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("supervise", ["heartbeat", "runner_loss"])
+@pytest.mark.parametrize("owner_replaced", [False, True])
+async def test_waiting_for_a_busy_job_row_does_not_block_the_worker(
+    db_session: AsyncSession,
+    async_session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    supervise: str,
+    owner_replaced: bool,
+) -> None:
+    """A runner holds its job row while it commits fenced work (``hold_lease``).
+
+    However long that takes, only the job's own supervisor may wait for it:
+    the worker's heartbeat and ownership renewal must still go through, or one
+    slow job makes the whole worker look lost. An owner replaced during the
+    wait must not touch the job afterwards.
+    """
+    from src.services.platform_job_lease import hold_lease
+    from src.services.worker_pool.claims import heartbeat_worker
+    from src.worker.remote.fencing import LeaseRef, remote_owner_context
+    from src.worker.remote.ownership import acquire_remote_owner, renew_remote_owner
+
+    job = await _queued_job(db_session)
+    claim = await scheduler.claim_platform_job(fits_bytes=AMPLE)
+    assert claim is not None
+    worker_id = uuid4()
+    db_session.add(
+        ExecutionWorker(id=worker_id, form="static", state="ready", resource_class="standard")
+    )
+    await db_session.commit()
+    lease = await acquire_remote_owner(
+        worker_id=worker_id, owner_id=uuid4(), launcher_id=uuid4(),
+        nonce_digest="a" * 64, hello_sequence=1,
+    )
+    assert lease is not None
+    # The supervisor waits on its own connection, as it does in production.
+    monkeypatch.setattr(scheduler, "get_db_context", async_session_factory.begin)
+
+    async def supervisor_is_waiting(runner_pid: int) -> None:
+        async with async_session_factory() as observer:
+            while not await observer.scalar(
+                text("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE :pid = ANY(pg_blocking_pids(pid)))"),
+                {"pid": runner_pid},
+            ):
+                await asyncio.sleep(0.02)
+
+    supervising: asyncio.Task[object] | None = None
+    try:
+        async with async_session_factory() as runner:
+            await hold_lease(runner, claim.id, claim.lease_token)
+            runner_pid = await runner.scalar(text("SELECT pg_backend_pid()"))
+            assert runner_pid is not None
+            with remote_owner_context(LeaseRef(lease)):
+                if supervise == "heartbeat":
+                    supervising = asyncio.create_task(scheduler._heartbeat(claim.id, claim.lease_token))
+                else:
+                    supervising = asyncio.create_task(
+                        scheduler._handle_runner_loss(
+                            claim.id, claim.lease_token, error_code="timeout", error_message="Timed out.",
+                        )
+                    )
+                await asyncio.wait_for(supervisor_is_waiting(runner_pid), timeout=5)
+
+                state = await asyncio.wait_for(
+                    heartbeat_worker(
+                        worker_id, active_runs=1, runs_handled=0, package_generation=None,
+                        memory_pressured=False, memory_budget_bytes=None, memory_reserved_bytes=0,
+                    ),
+                    timeout=5,
+                )
+                assert state == "ready"
+                assert await asyncio.wait_for(renew_remote_owner(lease), timeout=5)
+            if owner_replaced:
+                async with async_session_factory.begin() as replacement:
+                    worker = await replacement.get(ExecutionWorker, worker_id)
+                    assert worker is not None
+                    worker.remote_owner_id = uuid4()
+            assert not supervising.done()
+            await runner.commit()
+
+        result = await asyncio.wait_for(supervising, timeout=5)
+        await db_session.refresh(job)
+        if owner_replaced:
+            assert not result
+            assert (job.status, job.lease_token) == ("running", claim.lease_token)
+        elif supervise == "heartbeat":
+            assert result == job.status == "running"
+        else:
+            assert result == job.retry_on_runner_loss
+            assert job.lease_token is None
+    finally:
+        if supervising is not None and not supervising.done():
+            supervising.cancel()
+            await asyncio.gather(supervising, return_exceptions=True)
+        async with async_session_factory.begin() as cleanup:
+            await cleanup.execute(delete(PlatformJob).where(PlatformJob.id == claim.id))
+            await cleanup.execute(delete(ExecutionWorker).where(ExecutionWorker.id == worker_id))
 
 
 @pytest.mark.asyncio
