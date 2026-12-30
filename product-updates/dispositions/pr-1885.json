@@ -1,0 +1,12 @@
+{
+  "key": "pr:1885",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine bug fix: a platform job that holds its own database row for a long time no longer makes its worker lose its connection. No new feature or contract change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1885"
+    ]
+  }
+}

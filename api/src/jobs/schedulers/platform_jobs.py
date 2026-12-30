@@ -14,6 +14,7 @@ from typing import Protocol
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.app_build_errors import APP_BUILD_JOB_TYPES, app_build_memory_message
 from shared.process_credentials import exec_with_credentials
@@ -417,27 +418,39 @@ async def claim_platform_job(
     return None
 
 
+async def _lock_supervised_job(
+    db: AsyncSession, job_id: UUID, lease_token: UUID
+) -> PlatformJob | None:
+    """Lock an attempt's row; None if the lease or this API owner is stale.
+
+    The runner holds this row for as long as its fenced work takes
+    (``hold_lease``), so waiting here can take a while. Wait for it before
+    locking the worker row: the worker's own heartbeat and ownership renewal
+    need that row, and would time out behind this wait.
+    """
+    from src.worker.remote.fencing import fence_remote_owner
+
+    job = await db.scalar(
+        select(PlatformJob)
+        .where(
+            PlatformJob.id == job_id,
+            PlatformJob.lease_token == lease_token,
+            PlatformJob.status.in_(("running", "cancel_requested")),
+        )
+        .with_for_update()
+    )
+    if job is None or not await fence_remote_owner(db):
+        return None
+    return job
+
+
 async def _heartbeat(
     job_id: UUID,
     lease_token: UUID,
     memory_sample: tuple[int, int] | None = None,
 ) -> str | None:
     async with get_db_context() as db:
-        from src.worker.remote.fencing import fence_remote_owner
-
-        if not await fence_remote_owner(db):
-            return None
-        job = (
-            await db.execute(
-                select(PlatformJob)
-                .where(
-                    PlatformJob.id == job_id,
-                    PlatformJob.lease_token == lease_token,
-                    PlatformJob.status.in_(("running", "cancel_requested")),
-                )
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
+        job = await _lock_supervised_job(db, job_id, lease_token)
         if job is None:
             return None
         now = _now()
@@ -532,21 +545,7 @@ async def _handle_runner_loss(
     limit, so the job learns it needs more (a retry asks for it).
     """
     async with get_db_context() as db:
-        from src.worker.remote.fencing import fence_remote_owner
-
-        if not await fence_remote_owner(db):
-            return False
-        job = (
-            await db.execute(
-                select(PlatformJob)
-                .where(
-                    PlatformJob.id == job_id,
-                    PlatformJob.lease_token == lease_token,
-                    PlatformJob.status.in_(("running", "cancel_requested")),
-                )
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
+        job = await _lock_supervised_job(db, job_id, lease_token)
         if job is None:
             return False
         if error_code == "memory_pressure" and job.job_type in APP_BUILD_JOB_TYPES:
