@@ -34,6 +34,18 @@ class OAuthProvider(Base):
     )
     client_id: Mapped[str] = mapped_column(String(255))
     encrypted_client_secret: Mapped[bytes] = mapped_column(LargeBinary)
+    token_endpoint_auth_method: Mapped[str] = mapped_column(
+        String(50), default="client_secret_post", server_default=text("'client_secret_post'")
+    )
+    # Stored separately from the client secret so a private_key_jwt connection
+    # cannot accidentally hand key material to SDK/workflow credential payloads.
+    encrypted_private_key: Mapped[bytes | None] = mapped_column(LargeBinary, default=None)
+    certificate: Mapped[str | None] = mapped_column(Text, default=None)
+    signing_algorithm: Mapped[str] = mapped_column(
+        String(10), default="RS256", server_default=text("'RS256'")
+    )
+    key_id: Mapped[str | None] = mapped_column(String(255), default=None)
+    assertion_audience: Mapped[str | None] = mapped_column(String(500), default=None)
     authorization_url: Mapped[str | None] = mapped_column(String(500), default=None)
     token_url: Mapped[str | None] = mapped_column(String(500), default=None)
     audience: Mapped[str | None] = mapped_column(String(500), default=None)

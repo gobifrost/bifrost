@@ -98,9 +98,17 @@ class OAuthProviderExportItem(BaseModel):
     oauth_flow_type: str = "authorization_code"
     client_id: str
     encrypted_client_secret: str  # Exported as base64 of encrypted bytes
+    # Private-key PEM is deliberately not exportable. A private_key_jwt
+    # newly created connection needs private-key setup after import.
+    token_endpoint_auth_method: str = "client_secret_post"
+    certificate: str | None = None
+    signing_algorithm: str = "RS256"
+    key_id: str | None = None
+    assertion_audience: str | None = None
     authorization_url: str | None = None
     token_url: str | None = None
     token_url_defaults: dict = Field(default_factory=dict)
+    audience: str | None = None
     redirect_uri: str | None = None
     scopes: list[str] = Field(default_factory=list)
     organization_id: str | None = None

@@ -322,3 +322,51 @@ async def test_table_policy_changes_track_existing_affected_table(db_session):
     resolver.table_policy_changes.clear()
     await resolver._resolve_table(table.name, table)
     assert resolver.table_policy_changes == set()
+
+
+@pytest.mark.asyncio
+async def test_manifest_integration_import_preserves_private_key_jwt_public_options():
+    """The manifest importer persists public JWT config but never a private key."""
+    from unittest.mock import AsyncMock, MagicMock
+    from uuid import uuid4
+
+    from bifrost.manifest import ManifestIntegration, ManifestOAuthProvider
+    from src.services.manifest_import import ManifestResolver
+
+    integration_id = uuid4()
+    manifest = ManifestIntegration(
+        id=str(integration_id),
+        name="JWT integration",
+        oauth_provider=ManifestOAuthProvider(
+            provider_name="jwt-integration",
+            oauth_flow_type="client_credentials",
+            client_id="client-id",
+            token_endpoint_auth_method="private_key_jwt",
+            certificate="public certificate",
+            signing_algorithm="PS256",
+            key_id="key-1",
+            assertion_audience="https://issuer.example.test/token",
+            token_url="https://issuer.example.test/token",
+        ),
+    )
+    db = AsyncMock()
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = []
+    db.execute.return_value = result
+    cache = {
+        "integ_by_name": {},
+        "integ_definition_id": {},
+        "integ_cs": {integration_id: {}},
+        "integ_mappings": {integration_id: {}},
+    }
+
+    await ManifestResolver(db)._resolve_integration(manifest.name, manifest, cache)
+
+    statements = [str(call.args[0]) for call in db.execute.await_args_list]
+    oauth_insert = next(statement for statement in statements if "oauth_providers" in statement)
+    for field in (
+        "token_endpoint_auth_method", "certificate", "signing_algorithm",
+        "key_id", "assertion_audience",
+    ):
+        assert field in oauth_insert
+    assert "encrypted_private_key" in oauth_insert

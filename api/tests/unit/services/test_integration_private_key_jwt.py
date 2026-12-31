@@ -1,0 +1,388 @@
+"""Private-key JWT integration OAuth contracts."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from itertools import count
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import jwt
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+
+from shared.sdk_integrations import build_oauth_data
+from src.core.security import encrypt_secret
+from src.models.contracts.oauth import UpdateOAuthConnectionRequest
+from src.services.oauth_provider import (
+    OAuthProviderClient,
+    apply_private_key_update,
+    certificate_expiry,
+    certificate_thumbprint,
+    refresh_oauth_token_http,
+    validate_private_key_jwt_configuration,
+)
+
+
+def _key_and_certificate() -> tuple[str, str, object]:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_key = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test")])
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(datetime.now(timezone.utc) - timedelta(minutes=1))
+        .not_valid_after(datetime.now(timezone.utc) + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+        .public_bytes(serialization.Encoding.PEM)
+        .decode()
+    )
+    return private_key, certificate, key.public_key()
+
+
+def _context(private_key: str, certificate: str) -> dict:
+    return {
+        "token_id": None,
+        "provider_id": "provider-id",
+        "provider_name": "integration",
+        "oauth_flow_type": "client_credentials",
+        "client_id": "client-id",
+        "encrypted_client_secret": b"",
+        "token_endpoint_auth_method": "private_key_jwt",
+        "encrypted_private_key": encrypt_secret(private_key).encode(),
+        "certificate": certificate,
+        "signing_algorithm": "PS256",
+        "key_id": "configured-kid",
+        "assertion_audience": "https://auth0.example.test/custom-audience",
+        "token_url": "https://idp.example.test/token",
+        "token_url_defaults": {},
+        "scopes": ["read"],
+        "audience": "https://resource.example.test/api",
+        "encrypted_refresh_token": None,
+        "context_error": None,
+    }
+
+
+def test_private_key_jwt_rejects_encrypted_or_undersized_rsa_keys():
+    small_key = rsa.generate_private_key(public_exponent=65537, key_size=1024)
+    small_pem = small_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    with pytest.raises(ValueError, match="at least 2048"):
+        validate_private_key_jwt_configuration(small_pem, None, "RS256")
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    encrypted_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(b"passphrase"),
+    ).decode()
+    with pytest.raises(ValueError, match="unencrypted"):
+        validate_private_key_jwt_configuration(encrypted_pem, None, "RS256")
+
+
+@pytest.mark.parametrize("flow", ["authorization_code", "refresh_token"])
+def test_private_key_jwt_requires_client_credentials_grant(flow):
+    from src.models.contracts.oauth import CreateOAuthConnectionRequest
+
+    with pytest.raises(ValueError, match="only for client_credentials"):
+        CreateOAuthConnectionRequest(
+            integration_id="integration-id",
+            client_id="client-id",
+            oauth_flow_type=flow,
+            token_endpoint_auth_method="private_key_jwt",
+            token_url="https://issuer.example/token",
+        )
+
+
+@pytest.mark.asyncio
+async def test_private_key_jwt_uses_ps256_certificate_thumbprint_and_fresh_assertions():
+    private_key, certificate, public_key = _key_and_certificate()
+    captured: dict[str, object] = {}
+
+    class FakeClient:
+        async def get_client_credentials_token(self, **kwargs):
+            captured.update(kwargs)
+            return True, {
+                "access_token": "fresh-access-token",
+                "expires_at": datetime.now(timezone.utc) + timedelta(minutes=5),
+            }
+
+    with patch("src.services.oauth_provider.OAuthProviderClient", return_value=FakeClient()):
+        outcome = await refresh_oauth_token_http(_context(private_key, certificate))
+
+    assert outcome["success"] is True
+    assert captured["audience"] == "https://resource.example.test/api"
+    factory = captured["client_assertion_factory"]
+    assertion_one = factory()
+    assertion_two = factory()
+    one_claims = jwt.decode(
+        assertion_one,
+        public_key,
+        algorithms=["PS256"],
+        audience="https://auth0.example.test/custom-audience",
+    )
+    two_claims = jwt.decode(
+        assertion_two,
+        public_key,
+        algorithms=["PS256"],
+        audience="https://auth0.example.test/custom-audience",
+    )
+    header = jwt.get_unverified_header(assertion_one)
+    assert header["kid"] == "configured-kid"
+    assert header["x5t#S256"] == certificate_thumbprint(certificate)
+    assert one_claims["iss"] == one_claims["sub"] == "client-id"
+    assert one_claims["jti"] != two_claims["jti"]
+    assert one_claims["exp"] - one_claims["iat"] == 60
+
+
+@pytest.mark.asyncio
+async def test_client_request_factory_mints_a_new_assertion_on_each_retry():
+    client = OAuthProviderClient(max_retries=2)
+    assertions: list[str] = []
+    sequence = count()
+
+    class Response:
+        def __init__(self, status: int):
+            self.status = status
+
+        async def json(self):
+            return (
+                {"access_token": "fresh", "expires_in": 60}
+                if self.status == 200
+                else {"error_description": "retry"}
+            )
+
+    class ResponseContext:
+        def __init__(self, response):
+            self.response = response
+
+        async def __aenter__(self):
+            return self.response
+
+        async def __aexit__(self, *_args):
+            return False
+
+    statuses = iter([500, 200])
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        def post(self, _url, *, data, headers, allow_redirects):
+            assert allow_redirects is False
+            assertions.append(data["client_assertion"])
+            assert data["scope"] == "read"
+            assert data["audience"] == "resource-audience"
+            assert headers["Content-Type"] == "application/x-www-form-urlencoded"
+            return ResponseContext(Response(next(statuses)))
+
+    with (
+        patch("src.services.oauth_provider.aiohttp.ClientSession", return_value=Session()),
+        patch("src.services.oauth_provider.asyncio.sleep", new=AsyncMock()),
+    ):
+        success, result = await client.get_client_credentials_token(
+            token_url="https://idp.example.test/token",
+            client_id="client-id",
+            client_assertion_factory=lambda: str(next(sequence)),
+            scopes="read",
+            audience="resource-audience",
+        )
+    assert success is True
+    assert result["access_token"] == "fresh"
+    assert assertions == ["0", "1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("malformed_response", [False, True])
+async def test_private_key_jwt_provider_echo_is_not_returned_or_logged(caplog, malformed_response):
+    echoed_assertion = "assertion-that-must-not-leak"
+
+    class Response:
+        status = 400
+
+        async def json(self):
+            if malformed_response:
+                raise ValueError(echoed_assertion)
+            return {"error_description": echoed_assertion}
+
+    class ResponseContext:
+        async def __aenter__(self):
+            return Response()
+
+        async def __aexit__(self, *_args):
+            return False
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        def post(self, *_args, **_kwargs):
+            return ResponseContext()
+
+    with patch("src.services.oauth_provider.aiohttp.ClientSession", return_value=Session()):
+        success, result = await OAuthProviderClient().get_client_credentials_token(
+            token_url="https://idp.example.test/token",
+            client_id="client-id",
+            client_assertion_factory=lambda: echoed_assertion,
+        )
+    assert success is False
+    assert result["error_description"] == (
+        "Client assertion token request failed"
+        if malformed_response else "Token endpoint rejected client assertion"
+    )
+    assert echoed_assertion not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_sdk_auto_refresh_returns_only_access_credentials_not_private_key():
+    private_key, certificate, _ = _key_and_certificate()
+    provider = SimpleNamespace(
+        provider_name="private-jwt",
+        client_id="client-id",
+        token_url="https://idp.example.test/{entity_id}/token",
+        token_url_defaults={},
+        oauth_flow_type="client_credentials",
+        token_endpoint_auth_method="private_key_jwt",
+        encrypted_client_secret=b"",
+        encrypted_private_key=encrypt_secret(private_key).encode(),
+        certificate=certificate,
+        signing_algorithm="RS256",
+        key_id=None,
+        assertion_audience=None,
+        authorization_url=None,
+        scopes=["read"],
+        audience=None,
+    )
+    client = AsyncMock()
+    client.get_client_credentials_token.return_value = (
+        True,
+        {"access_token": "fresh", "expires_at": datetime.now(timezone.utc)},
+    )
+    with patch("src.services.oauth_provider.OAuthProviderClient", return_value=client):
+        data = await build_oauth_data(
+            provider,
+            None,
+            "tenant",
+            lambda *, url, entity_id, defaults: url.replace("{entity_id}", entity_id),
+            lambda value: __import__("src.core.security", fromlist=["decrypt_secret"]).decrypt_secret(value),
+            can_read_secrets=True,
+        )
+    assert data["access_token"] == "fresh"
+    assert "private_key" not in data
+    assert private_key not in repr(data)
+
+
+def test_noop_private_key_jwt_edit_preserves_existing_tokens_and_key():
+    private_key, certificate, _ = _key_and_certificate()
+    encrypted_key = encrypt_secret(private_key).encode()
+    provider = SimpleNamespace(
+        id="provider-id",
+        oauth_flow_type="client_credentials",
+        client_id="client-id",
+        encrypted_client_secret=b"",
+        token_endpoint_auth_method="private_key_jwt",
+        encrypted_private_key=encrypted_key,
+        certificate=certificate,
+        signing_algorithm="RS256",
+        key_id="key-1",
+        assertion_audience="https://issuer.example.test/token",
+        token_url="https://issuer.example.test/token",
+        scopes=["read"],
+        audience="https://resource.example.test",
+        status="completed",
+        status_message=None,
+    )
+    request = UpdateOAuthConnectionRequest(
+        oauth_flow_type="client_credentials",
+        client_id="client-id",
+        token_endpoint_auth_method="private_key_jwt",
+        certificate=certificate,
+        signing_algorithm="RS256",
+        key_id="key-1",
+        assertion_audience="https://issuer.example.test/token",
+        token_url="https://issuer.example.test/token",
+        scopes=["read"],
+        audience="https://resource.example.test",
+    )
+
+    changed = apply_private_key_update(provider, request, uses_key=True)
+
+    assert changed is False
+    assert provider.encrypted_private_key == encrypted_key
+    assert provider.status == "completed"
+
+
+def test_private_key_jwt_auth_edit_invalidates_existing_tokens():
+    private_key, _certificate, _ = _key_and_certificate()
+    provider = SimpleNamespace(
+        id="provider-id",
+        oauth_flow_type="client_credentials",
+        client_id="client-id",
+        encrypted_client_secret=b"",
+        token_endpoint_auth_method="private_key_jwt",
+        encrypted_private_key=encrypt_secret(private_key).encode(),
+        certificate=None,
+        signing_algorithm="RS256",
+        key_id="old-key",
+        assertion_audience=None,
+        token_url="https://issuer.example.test/token",
+        scopes=[],
+        audience=None,
+        status="completed",
+        status_message=None,
+    )
+
+    changed = apply_private_key_update(
+        provider, UpdateOAuthConnectionRequest(key_id="new-key"), uses_key=True
+    )
+
+    assert changed is True
+    assert provider.key_id == "new-key"
+
+
+def test_certificate_must_match_and_contain_no_other_pem():
+    key, certificate, _ = _key_and_certificate()
+    other_key, _, _ = _key_and_certificate()
+    with pytest.raises(ValueError, match="does not match"):
+        validate_private_key_jwt_configuration(other_key, certificate, "RS256")
+    with pytest.raises(ValueError, match="single public"):
+        validate_private_key_jwt_configuration(key, certificate + key, "RS256")
+    assert certificate_expiry(certificate) == x509.load_pem_x509_certificate(certificate.encode()).not_valid_after_utc
+
+
+@pytest.mark.asyncio
+async def test_workspace_import_preserves_an_existing_private_key():
+    from shared.export_import import _import_oauth_provider
+    from src.models.contracts.export_import import ImportResult, OAuthProviderExportItem
+
+    provider = SimpleNamespace(organization_id=None, encrypted_private_key=b"retained-encrypted-key")
+    integration = SimpleNamespace(name="JWT integration", oauth_provider=provider)
+    item = OAuthProviderExportItem(
+        provider_name="jwt-integration", client_id="client-id",
+        encrypted_client_secret="", token_endpoint_auth_method="private_key_jwt",
+    )
+    with (
+        patch("shared.export_import._resolve_org_id", new=AsyncMock(return_value=None)),
+        patch("shared.export_import.require_permission"),
+    ):
+        await _import_oauth_provider(AsyncMock(), object(), integration, item, None, ImportResult(entity_type="integrations"))
+    assert provider.encrypted_private_key == b"retained-encrypted-key"

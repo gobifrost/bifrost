@@ -1,3 +1,5 @@
+import { CertificateExpiry } from "../oauth/CertificateExpiry";
+import type { components } from "@/lib/v1";
 import type { ComponentType } from "react";
 import {
 	AlertTriangle,
@@ -78,7 +80,7 @@ const formatDateTime = (dateStr?: string | null) => {
 	});
 };
 
-interface OAuthConfig {
+interface OAuthConfig extends Partial<Pick<components["schemas"]["OAuthConfigSummary"], "certificate_expires_at" | "uses_private_key_jwt">> {
 	status: string;
 	client_id?: string;
 	expires_at?: string | null;
@@ -418,6 +420,7 @@ function DefaultsStatusChip(props: IntegrationOverviewProps) {
 						<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
 							<dt className="text-muted-foreground">Flow</dt>
 							<dd>{flowLabel(oauthConfig.oauth_flow_type)}</dd>
+							{oauthConfig.uses_private_key_jwt && <><dt className="text-muted-foreground">Authentication</dt><dd>Private Key JWT</dd></>}
 							{oauthConfig.oauth_flow_type !== "workload_identity" &&
 								oauthConfig.expires_at && (
 								<>
@@ -438,6 +441,7 @@ function DefaultsStatusChip(props: IntegrationOverviewProps) {
 							default authentication.
 						</p>
 					)}
+					{oauthConfig?.certificate_expires_at && <CertificateExpiry expiresAt={oauthConfig.certificate_expires_at} />}
 					{status.detail && (
 						<p className={`text-sm ${TONE_TEXT[status.tone]}`}>
 							{status.detail}

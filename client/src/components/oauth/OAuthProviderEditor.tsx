@@ -39,19 +39,27 @@ import { useWorkloadIdentityChanges } from "@/hooks/useWorkloadIdentityChanges";
 import { copyToClipboard } from "@/lib/clipboard";
 import { TokenEndpointAuth, type TokenMethod } from "./TokenEndpointAuth";
 import { apiClient } from "@/lib/api-client";
-import type { components } from "@/lib/v1";
+import { CertificateExpiry } from "./CertificateExpiry";
 import { toast } from "sonner";
+import type { components } from "@/lib/v1";
+import { PemFileInput } from "./PemFileInput";
+
+type ConnectionRequest = components["schemas"]["CreateOAuthConnectionRequest"];
 
 export type OAuthFlowType =
-	| "authorization_code"
-	| "client_credentials"
-	| "workload_identity";
+	"authorization_code" | "client_credentials" | "workload_identity";
 
 export interface OAuthProviderData {
-	token_endpoint_auth_method?: TokenMethod;
+	token_endpoint_auth_method?: TokenMethod | "private_key_jwt";
 	oauth_flow_type: OAuthFlowType;
 	client_id: string;
 	client_secret: string;
+	private_key: string;
+	certificate: string;
+	signing_algorithm: NonNullable<ConnectionRequest["signing_algorithm"]>;
+	key_id: string;
+	assertion_audience: string;
+	has_private_key?: boolean;
 	authorization_url: string | null;
 	token_url: string;
 	scopes: string;
@@ -100,6 +108,12 @@ const DEFAULT_VALUES: OAuthProviderData = {
 	oauth_flow_type: "authorization_code",
 	client_id: "",
 	client_secret: "",
+	token_endpoint_auth_method: "client_secret_post",
+	private_key: "",
+	certificate: "",
+	signing_algorithm: "RS256",
+	key_id: "",
+	assertion_audience: "",
 	authorization_url: "",
 	token_url: "",
 	scopes: "",
@@ -166,34 +180,39 @@ export function OAuthProviderEditor({
 	>(null);
 	const [isDiscoveringBifrostIdentity, setIsDiscoveringBifrostIdentity] =
 		useState(false);
+	const initialAuthentication = computedInitial.assertion_source_id
+		? "workload_jwt"
+		: computedInitial.token_endpoint_auth_method === "private_key_jwt"
+			? "private_key_jwt"
+			: "client_secret";
 	const [clientAuthentication, setClientAuthentication] = useState<
-		"client_secret" | "workload_jwt"
-	>(
-		computedInitial.assertion_source_id
-			? "workload_jwt"
-			: "client_secret",
+		"client_secret" | "workload_jwt" | "private_key_jwt"
+	>(initialAuthentication);
+	const [identitySourceError, setIdentitySourceError] = useState<
+		string | null
+	>(null);
+	const [copiedRedirect, setCopiedRedirect] = useState<string | null>(null);
+	const [fileIssues, setFileIssues] = useState<Record<string, string | null>>(
+		{},
 	);
-	const [identitySourceError, setIdentitySourceError] = useState<string | null>(
+	const [submitError, setSubmitError] = useState<string | null>(null);
+	const [copyError, setCopyError] = useState<string | null>(null);
+	const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
 		null,
 	);
-	const [copiedRedirect, setCopiedRedirect] = useState<string | null>(null);
-	const [copyError, setCopyError] = useState<string | null>(null);
-	const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const [previousInitial, setPreviousInitial] = useState(computedInitial);
 	if (previousInitial !== computedInitial) {
 		setPreviousInitial(computedInitial);
 		setData(computedInitial);
-		setClientAuthentication(
-			computedInitial.assertion_source_id
-				? "workload_jwt"
-				: "client_secret",
-		);
+		setClientAuthentication(initialAuthentication);
 		setUsesBifrostClientIdentity(initialUsesBifrostClientIdentity);
 		setBifrostIssuer("");
 		setBifrostRedirectUri(null);
 		setBifrostDiscoveryError(null);
 		setIdentitySourceError(null);
+		setFileIssues({});
+		setSubmitError(null);
 	}
 	const [previousUri, setPreviousUri] = useState(redirectUri);
 	if (previousUri !== redirectUri) {
@@ -202,10 +221,14 @@ export function OAuthProviderEditor({
 		setCopyError(null);
 	}
 	const copyGeneration = useRef(0);
-	useEffect(() => () => {
-		copyGeneration.current += 1;
-		if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current);
-	}, [redirectUri]);
+	useEffect(
+		() => () => {
+			copyGeneration.current += 1;
+			if (copyResetTimerRef.current)
+				clearTimeout(copyResetTimerRef.current);
+		},
+		[redirectUri],
+	);
 
 	const assertionSourcesQuery = useQuery({
 		queryKey: ["oauth-assertion-sources"],
@@ -216,7 +239,10 @@ export function OAuthProviderEditor({
 	const handleIdentityRegistration = useCallback(() => {
 		void refreshAssertionSources();
 	}, [refreshAssertionSources]);
-	useWorkloadIdentityChanges(handleIdentityRegistration, data.oauth_flow_type === "client_credentials");
+	useWorkloadIdentityChanges(
+		handleIdentityRegistration,
+		data.oauth_flow_type === "client_credentials",
+	);
 	const assertionSources = assertionSourcesQuery.data ?? [];
 	const selectedAssertionSource = assertionSources.find(
 		(source) => source.id === data.assertion_source_id,
@@ -228,7 +254,14 @@ export function OAuthProviderEditor({
 		<WorkloadIdentitySettingsLink
 			allowedUse={{ kind: "integration" }}
 			tokenEndpoint={data.token_url}
-			scope={isAssertionAuthentication ? data.scopes : data.scopes.split(/[\s,]+/).filter(Boolean).join(" ")}
+			scope={
+				isAssertionAuthentication
+					? data.scopes
+					: data.scopes
+							.split(/[\s,]+/)
+							.filter(Boolean)
+							.join(" ")
+			}
 		/>
 	);
 	const hasSavedAssertionSource = Boolean(data.assertion_source_id);
@@ -278,7 +311,8 @@ export function OAuthProviderEditor({
 		}, 2000);
 	};
 
-	const hasBifrostClientId = bifrostClientId !== null && data.client_id === bifrostClientId;
+	const hasBifrostClientId =
+		bifrostClientId !== null && data.client_id === bifrostClientId;
 	const showEndpoints = !usesBifrostClientIdentity || hasBifrostClientId;
 
 	const clearDiscoveredClient = () => {
@@ -304,11 +338,30 @@ export function OAuthProviderEditor({
 			);
 			return;
 		}
+		if (disabled) return;
+		if (isPrivateKeyJwt) {
+			const issue = Object.values(fileIssues).find(Boolean);
+			if (issue || (!data.private_key && !data.has_private_key)) {
+				setSubmitError(
+					issue ||
+						"Upload a private key before saving this connection.",
+				);
+				return;
+			}
+		}
+		setSubmitError(null);
 		onSubmit({
 			...data,
-			token_endpoint_auth_method: data.oauth_flow_type === "authorization_code" && !usesBifrostClientIdentity
-				? data.token_endpoint_auth_method ?? "client_secret_post"
-				: undefined,
+			token_endpoint_auth_method: isPrivateKeyJwt
+				? "private_key_jwt"
+				: data.oauth_flow_type === "client_credentials" &&
+					  !isAssertionAuthentication
+					? "client_secret_post"
+					: data.oauth_flow_type === "authorization_code" &&
+						  !usesBifrostClientIdentity
+						? (data.token_endpoint_auth_method ??
+							"client_secret_post")
+						: undefined,
 			authorization_url:
 				data.oauth_flow_type === "authorization_code"
 					? data.authorization_url
@@ -319,7 +372,9 @@ export function OAuthProviderEditor({
 					? ""
 					: data.client_secret,
 			token_url:
-				data.oauth_flow_type === "workload_identity" ? "" : data.token_url,
+				data.oauth_flow_type === "workload_identity"
+					? ""
+					: data.token_url,
 		});
 	};
 
@@ -376,13 +431,20 @@ export function OAuthProviderEditor({
 		isAuthCode &&
 		personalOAuthEnabled &&
 		Boolean(integrationId) &&
-		(!isEditMode || !computedInitial.client_id || initialUsesBifrostClientIdentity);
+		(!isEditMode ||
+			!computedInitial.client_id ||
+			initialUsesBifrostClientIdentity);
 	const redirectUris = usesBifrostClientIdentity
 		? [bifrostRedirectUri ?? personalRedirectUri]
 		: [redirectUri, personalOAuthEnabled ? personalRedirectUri : null];
-	const registeredUris = redirectUris.filter((uri): uri is string => Boolean(uri));
+	const registeredUris = redirectUris.filter((uri): uri is string =>
+		Boolean(uri),
+	);
 	const workloadIdentityHelp =
 		"Authentication is handled by your workflow’s provider SDK using a configured runtime identity. Configure identity trust and permissions externally. Bifrost does not obtain or refresh tokens in this mode.";
+	const isPrivateKeyJwt =
+		data.oauth_flow_type === "client_credentials" &&
+		clientAuthentication === "private_key_jwt";
 
 	return (
 		<form
@@ -398,8 +460,12 @@ export function OAuthProviderEditor({
 						<div className="space-y-3">
 							{registeredUris.map((uri) => (
 								<div key={uri} className="space-y-1">
-		<p className="text-sm font-semibold leading-6">
-										{uri === personalRedirectUri ? "Personal Redirect URI" : registeredUris.length > 1 ? "Shared Redirect URI" : "Your Redirect URI"}
+									<p className="text-sm font-semibold leading-6">
+										{uri === personalRedirectUri
+											? "Personal Redirect URI"
+											: registeredUris.length > 1
+												? "Shared Redirect URI"
+												: "Your Redirect URI"}
 									</p>
 									<div className="flex items-start gap-2">
 										<code className="min-w-0 flex-1 rounded-[var(--bf-radius-control)] border border-border/70 bg-background px-2.5 py-2 text-xs leading-5 [overflow-wrap:anywhere]">
@@ -409,12 +475,17 @@ export function OAuthProviderEditor({
 											type="button"
 											variant="outline"
 											size="icon-lg"
-											onClick={() => handleCopyRedirectUri(uri)}
+											onClick={() =>
+												handleCopyRedirectUri(uri)
+											}
 											className="shrink-0"
 											aria-label={
 												copiedRedirect === uri
 													? "Redirect URI copied"
-													: uri === personalRedirectUri ? "Copy personal redirect URI" : "Copy redirect URI"
+													: uri ===
+														  personalRedirectUri
+														? "Copy personal redirect URI"
+														: "Copy redirect URI"
 											}
 										>
 											{copiedRedirect === uri ? (
@@ -428,7 +499,9 @@ export function OAuthProviderEditor({
 							))}
 							{copyError ? (
 								<Alert variant="destructive" className="py-2">
-									<AlertDescription>{copyError}</AlertDescription>
+									<AlertDescription>
+										{copyError}
+									</AlertDescription>
 								</Alert>
 							) : null}
 							<p className="text-xs leading-5 text-muted-foreground">
@@ -451,6 +524,9 @@ export function OAuthProviderEditor({
 							setData({
 								...data,
 								oauth_flow_type: oauthFlowType,
+								private_key: "",
+								token_endpoint_auth_method:
+									"client_secret_post",
 								assertion_source_id:
 									oauthFlowType === "client_credentials"
 										? data.assertion_source_id
@@ -458,6 +534,8 @@ export function OAuthProviderEditor({
 							});
 							if (oauthFlowType !== "client_credentials") {
 								setClientAuthentication("client_secret");
+								setFileIssues({});
+								setSubmitError(null);
 								setIdentitySourceError(null);
 							}
 							if (oauthFlowType !== "authorization_code") {
@@ -468,7 +546,10 @@ export function OAuthProviderEditor({
 						}}
 						disabled={disabled}
 					>
-						<SelectTrigger id="oauth_flow_type" className="h-11 w-full rounded-[var(--bf-radius-control)]">
+						<SelectTrigger
+							id="oauth_flow_type"
+							className="h-11 w-full rounded-[var(--bf-radius-control)]"
+						>
 							<SelectValue />
 						</SelectTrigger>
 						<SelectContent>
@@ -489,8 +570,8 @@ export function OAuthProviderEditor({
 						{isWorkloadIdentity
 							? "The workflow provider SDK uses the Bifrost host runtime identity."
 							: isAuthCode
-							? "Requires user authorization. Use for delegated permissions."
-							: "No user authorization required. Use for application permissions."}
+								? "Requires user authorization. Use for delegated permissions."
+								: "No user authorization required. Use for application permissions."}
 					</p>
 				</div>
 			)}
@@ -513,7 +594,9 @@ export function OAuthProviderEditor({
 										<Info className="size-4" />
 									</Button>
 								</TooltipTrigger>
-								<TooltipContent>{workloadIdentityHelp}</TooltipContent>
+								<TooltipContent>
+									{workloadIdentityHelp}
+								</TooltipContent>
 							</Tooltip>
 						</TooltipProvider>
 					</AlertDescription>
@@ -522,8 +605,9 @@ export function OAuthProviderEditor({
 			{isWorkloadIdentity && isEditMode && (
 				<Alert variant="destructive">
 					<AlertDescription>
-						Switching to SDK-Managed Workload Identity removes this connection’s stored
-						OAuth credentials. Workflows must use their provider SDK.
+						Switching to SDK-Managed Workload Identity removes this
+						connection’s stored OAuth credentials. Workflows must
+						use their provider SDK.
 					</AlertDescription>
 				</Alert>
 			)}
@@ -536,7 +620,9 @@ export function OAuthProviderEditor({
 								Use Bifrost Client Identity
 							</Label>
 							<p className="text-xs leading-5 text-muted-foreground">
-								Bifrost can supply the client ID if the provider supports discovery. Turn this off to use an app registration.
+								Bifrost can supply the client ID if the provider
+								supports discovery. Turn this off to use an app
+								registration.
 							</p>
 						</div>
 						<Switch
@@ -553,7 +639,9 @@ export function OAuthProviderEditor({
 					{usesBifrostClientIdentity && (
 						<div className="space-y-3">
 							<div className="space-y-2">
-								<Label htmlFor="bifrost-issuer">Issuer URL</Label>
+								<Label htmlFor="bifrost-issuer">
+									Issuer URL
+								</Label>
 								<Input
 									id="bifrost-issuer"
 									value={bifrostIssuer}
@@ -563,23 +651,38 @@ export function OAuthProviderEditor({
 									}}
 									placeholder="https://issuer.example.com"
 									inputMode="url"
-									disabled={disabled || isDiscoveringBifrostIdentity}
+									disabled={
+										disabled || isDiscoveringBifrostIdentity
+									}
 									className="h-11"
 								/>
 							</div>
 							<Button
 								type="button"
 								variant="outline"
-								onClick={() => void handleDiscoverBifrostClientIdentity()}
-								disabled={disabled || isDiscoveringBifrostIdentity}
+								onClick={() =>
+									void handleDiscoverBifrostClientIdentity()
+								}
+								disabled={
+									disabled || isDiscoveringBifrostIdentity
+								}
 							>
-								{isDiscoveringBifrostIdentity ? "Discovering..." : "Discover Bifrost Client Identity"}
+								{isDiscoveringBifrostIdentity
+									? "Discovering..."
+									: "Discover Bifrost Client Identity"}
 							</Button>
-							{hasBifrostClientId && data.authorization_url && data.token_url && (
-								<p className="text-sm text-success">Bifrost Client Identity is ready.</p>
-							)}
+							{hasBifrostClientId &&
+								data.authorization_url &&
+								data.token_url && (
+									<p className="text-sm text-success">
+										Bifrost Client Identity is ready.
+									</p>
+								)}
 							{bifrostDiscoveryError && (
-								<p role="alert" className="text-sm text-destructive">
+								<p
+									role="alert"
+									className="text-sm text-destructive"
+								>
 									{bifrostDiscoveryError}
 								</p>
 							)}
@@ -593,62 +696,78 @@ export function OAuthProviderEditor({
 					<Label htmlFor="client_authentication">
 						Client Authentication
 					</Label>
-					{canSelectAssertionAuthentication ? (
-						<>
-							<Select
-								value={clientAuthentication}
-								onValueChange={(value) => {
-									const authentication = value as
-										| "client_secret"
-										| "workload_jwt";
-									setClientAuthentication(authentication);
-									setIdentitySourceError(null);
-									setData({
-										...data,
-										assertion_source_id:
-											authentication === "client_secret"
-												? null
-												: data.assertion_source_id,
-										client_secret:
-											authentication === "workload_jwt" ? "" : data.client_secret,
-									});
-								}}
-								disabled={disabled}
+					<Select
+						value={clientAuthentication}
+						onValueChange={(value) => {
+							const authentication =
+								value as typeof clientAuthentication;
+							setClientAuthentication(authentication);
+							setFileIssues({});
+							setSubmitError(null);
+							setIdentitySourceError(null);
+							setData({
+								...data,
+								assertion_source_id:
+									authentication !== "workload_jwt"
+										? null
+										: data.assertion_source_id,
+								client_secret: "",
+								private_key: "",
+							});
+						}}
+						disabled={disabled}
+					>
+						<SelectTrigger
+							id="client_authentication"
+							className="h-11 w-full rounded-[var(--bf-radius-control)]"
+						>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="client_secret">
+								Client Secret
+							</SelectItem>
+							<SelectItem value="private_key_jwt">
+								Private Key JWT (Certificate or Key Pair)
+							</SelectItem>
+							<SelectItem
+								value="workload_jwt"
+								disabled={!canSelectAssertionAuthentication}
 							>
-								<SelectTrigger
-									id="client_authentication"
-									className="h-11 w-full rounded-[var(--bf-radius-control)]"
-								>
-									<SelectValue />
-								</SelectTrigger>
-								<SelectContent>
-									<SelectItem value="client_secret">Client Secret</SelectItem>
-									<SelectItem value="workload_jwt">Workload JWT</SelectItem>
-								</SelectContent>
-							</Select>
-							<p className="text-xs leading-5 text-muted-foreground">
-								{isAssertionAuthentication
-									? "Bifrost verifies this deployment-managed identity before saving the connection."
-									: "Use a client secret unless your deployment administrator registered a workload identity source."}
+								Workload JWT
+							</SelectItem>
+						</SelectContent>
+					</Select>
+					<p className="text-xs leading-5 text-muted-foreground">
+						{isAssertionAuthentication
+							? "Bifrost verifies this deployment-managed identity before saving the connection."
+							: isPrivateKeyJwt
+								? "Bifrost signs each request and renews access tokens. Workflows receive only the access token."
+								: "Use the client secret registered with your provider."}
+					</p>
+					{!canSelectAssertionAuthentication &&
+						!isPrivateKeyJwt &&
+						(assertionSourcesQuery.isLoading ? (
+							<p className="text-sm text-muted-foreground">
+								Loading identity sources…
 							</p>
-						</>
-					) : assertionSourcesQuery.isLoading ? (
-						<p className="text-sm text-muted-foreground">
-							Loading identity sources…
-						</p>
-					) : assertionSourcesQuery.isError ? (
-						<Alert variant="destructive">
-							<AlertDescription>
-								Could not load identity sources. Client Secret remains available;
-								try again before switching authentication methods.
-							</AlertDescription>
-						</Alert>
-					) : (
-						<p className="text-xs leading-5 text-muted-foreground">
-							No workload identities are available for this connection.
-						</p>
-					)}
-					{!isAssertionAuthentication && quickAddWorkloadIdentity}
+						) : assertionSourcesQuery.isError ? (
+							<Alert variant="destructive">
+								<AlertDescription>
+									Could not load identity sources. Client
+									Secret remains available; try again before
+									switching authentication methods.
+								</AlertDescription>
+							</Alert>
+						) : (
+							<p className="text-xs leading-5 text-muted-foreground">
+								No workload identities are available for this
+								connection.
+							</p>
+						))}
+					{!isAssertionAuthentication &&
+						!isPrivateKeyJwt &&
+						quickAddWorkloadIdentity}
 				</div>
 			)}
 
@@ -682,8 +801,13 @@ export function OAuthProviderEditor({
 						</SelectTrigger>
 						<SelectContent>
 							{sourceUnavailable && (
-								<SelectItem value={data.assertion_source_id!} disabled>
-									Identity Source Unavailable — {data.assertion_source_name ?? data.assertion_source_id}
+								<SelectItem
+									value={data.assertion_source_id!}
+									disabled
+								>
+									Identity Source Unavailable —{" "}
+									{data.assertion_source_name ??
+										data.assertion_source_id}
 								</SelectItem>
 							)}
 							{assertionSources.map((source) => (
@@ -702,85 +826,122 @@ export function OAuthProviderEditor({
 					{sourceUnavailable && (
 						<Alert variant="destructive">
 							<AlertDescription>
-								Identity Source Unavailable. The saved source is no longer
-								available from this deployment. Select an authorized source
-								before verifying the connection.
+								Identity Source Unavailable. The saved source is
+								no longer available from this deployment. Select
+								an authorized source before verifying the
+								connection.
 							</AlertDescription>
 						</Alert>
 					)}
 					{assertionSourcesQuery.isError && (
 						<Alert variant="destructive">
 							<AlertDescription>
-								Could not load identity sources. Keep this form open and try
-								again after the deployment configuration is available.
+								Could not load identity sources. Keep this form
+								open and try again after the deployment
+								configuration is available.
 							</AlertDescription>
 						</Alert>
 					)}
 				</div>
 			)}
 
-			{!usesBifrostClientIdentity && <div className="grid gap-4 md:grid-cols-2">
-				<div className="space-y-2">
-					<Label htmlFor="client_id">
-						Client ID {isWorkloadIdentity ? "(optional)" : isAssertionAuthentication ? "" : "*"}
-					</Label>
-					<Input
-						id="client_id"
-						value={data.client_id}
-						onChange={(e) =>
-							setData({ ...data, client_id: e.target.value })
-						}
-						placeholder="abc123..."
-						required={!isWorkloadIdentity}
-						className="h-11 font-mono text-xs"
-						readOnly={isAssertionAuthentication}
-						disabled={disabled}
-					/>
-				</div>
+			{!usesBifrostClientIdentity && (
+				<div className="grid gap-4 md:grid-cols-2">
+					<div className="space-y-2">
+						<Label htmlFor="client_id">
+							Client ID{" "}
+							{isWorkloadIdentity
+								? "(optional)"
+								: isAssertionAuthentication
+									? ""
+									: "*"}
+						</Label>
+						<Input
+							id="client_id"
+							value={data.client_id}
+							onChange={(e) =>
+								setData({ ...data, client_id: e.target.value })
+							}
+							placeholder="abc123..."
+							required={!isWorkloadIdentity}
+							className="h-11 font-mono text-xs"
+							readOnly={isAssertionAuthentication}
+							disabled={disabled}
+						/>
+					</div>
 
-				{data.oauth_flow_type === "authorization_code" && (
-					<TokenEndpointAuth
-						method={data.token_endpoint_auth_method ?? "client_secret_post"}
-						disabled={disabled || (isEditMode && computedInitial.token_endpoint_auth_method === "none")}
-						allowPublic={!isEditMode || computedInitial.token_endpoint_auth_method === "none"}
-						onChange={(method) => setData({
-							...data,
-							token_endpoint_auth_method: method,
-							client_secret: method === "none" ? "" : data.client_secret,
-						})}
-					/>
-				)}
-				{!isWorkloadIdentity && !isAssertionAuthentication &&
-				(data.oauth_flow_type !== "authorization_code" || data.token_endpoint_auth_method !== "none") && <div className="space-y-2">
-					<Label htmlFor="client_secret">
-						Client Secret{" "}
-						{!isEditMode && "*"}
-					</Label>
-					<Input
-						id="client_secret"
-						type="password"
-						value={data.client_secret}
-						onChange={(e) =>
-							setData({ ...data, client_secret: e.target.value })
-						}
-						placeholder={
-							isEditMode
-								? "Leave empty to keep existing..."
-								: "Enter the client secret"
-						}
-						required={!isEditMode}
-						disabled={disabled}
-						className="h-11"
-					/>
-					<p className="text-xs leading-5 text-muted-foreground">
-						{isEditMode
-							? "Leave empty to keep the existing secret, or enter a new one to update"
-							: data.oauth_flow_type === "client_credentials"
-								? "Required: Client credentials flow requires a client secret"
-								: "For an app without a secret, select Public Client (PKCE)."}
-					</p>
-				</div>}
-			</div>}
+					{data.oauth_flow_type === "authorization_code" && (
+						<TokenEndpointAuth
+							method={
+								data.token_endpoint_auth_method ===
+								"private_key_jwt"
+									? "client_secret_post"
+									: (data.token_endpoint_auth_method ??
+										"client_secret_post")
+							}
+							disabled={
+								disabled ||
+								(isEditMode &&
+									computedInitial.token_endpoint_auth_method ===
+										"none")
+							}
+							allowPublic={
+								!isEditMode ||
+								computedInitial.token_endpoint_auth_method ===
+									"none"
+							}
+							onChange={(method) =>
+								setData({
+									...data,
+									token_endpoint_auth_method: method,
+									client_secret:
+										method === "none"
+											? ""
+											: data.client_secret,
+								})
+							}
+						/>
+					)}
+					{!isPrivateKeyJwt &&
+						!isWorkloadIdentity &&
+						!isAssertionAuthentication &&
+						(data.oauth_flow_type !== "authorization_code" ||
+							data.token_endpoint_auth_method !== "none") && (
+							<div className="space-y-2">
+								<Label htmlFor="client_secret">
+									Client Secret {!isEditMode && "*"}
+								</Label>
+								<Input
+									id="client_secret"
+									type="password"
+									value={data.client_secret}
+									onChange={(e) =>
+										setData({
+											...data,
+											client_secret: e.target.value,
+										})
+									}
+									placeholder={
+										isEditMode
+											? "Leave empty to keep existing..."
+											: "Enter the client secret"
+									}
+									required={!isEditMode}
+									disabled={disabled}
+									className="h-11"
+								/>
+								<p className="text-xs leading-5 text-muted-foreground">
+									{isEditMode
+										? "Leave empty to keep the existing secret, or enter a new one to update"
+										: data.oauth_flow_type ===
+											  "client_credentials"
+											? "Required: Client credentials flow requires a client secret"
+											: "For an app without a secret, select Public Client (PKCE)."}
+								</p>
+							</div>
+						)}
+				</div>
+			)}
 
 			{isWorkloadIdentity && (
 				<div className="space-y-2">
@@ -788,17 +949,157 @@ export function OAuthProviderEditor({
 					<Input
 						id="tenant_id"
 						value={data.tenant_id ?? ""}
-						onChange={(e) => setData({ ...data, tenant_id: e.target.value })}
+						onChange={(e) =>
+							setData({ ...data, tenant_id: e.target.value })
+						}
 						placeholder="tenant-id"
 						className="h-11 font-mono text-xs"
 						disabled={disabled}
 					/>
 				</div>
 			)}
+			{isPrivateKeyJwt && (
+				<div className="space-y-4">
+					<div className="grid gap-4 md:grid-cols-2">
+						<PemFileInput
+							id="private_key"
+							label="Private Key *"
+							disabled={disabled}
+							configured={data.has_private_key}
+							onChange={(pem) => {
+								setData((current) => ({
+									...current,
+									private_key: pem,
+								}));
+								setSubmitError(null);
+							}}
+							onIssue={(issue) =>
+								setFileIssues((current) => ({
+									...current,
+									private_key: issue,
+								}))
+							}
+						/>
+						<PemFileInput
+							id="certificate"
+							label="Public Certificate"
+							disabled={disabled}
+							configured={!!data.certificate}
+							onRemove={() =>
+								setData((current) => ({
+									...current,
+									certificate: "",
+								}))
+							}
+							onChange={(pem) =>
+								setData((current) => ({
+									...current,
+									certificate: pem,
+								}))
+							}
+							onIssue={(issue) =>
+								setFileIssues((current) => ({
+									...current,
+									certificate: issue,
+								}))
+							}
+						/>
+					</div>
+					{data.certificate && (
+						<CertificateExpiry pem={data.certificate} />
+					)}
+					<p className="text-xs leading-5 text-muted-foreground">
+						Bifrost encrypts your private key. Register the matching
+						public key or certificate with your provider.
+					</p>
+					<div className="grid gap-4 md:grid-cols-2">
+						<div className="space-y-2">
+							<Label htmlFor="signing_algorithm">
+								Signing Algorithm
+							</Label>
+							<Select
+								value={data.signing_algorithm}
+								disabled={disabled}
+								onValueChange={(
+									value: OAuthProviderData["signing_algorithm"],
+								) =>
+									setData({
+										...data,
+										signing_algorithm: value,
+									})
+								}
+							>
+								<SelectTrigger
+									id="signing_algorithm"
+									className="h-11 w-full"
+								>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="RS256">RS256</SelectItem>
+									<SelectItem value="PS256">PS256</SelectItem>
+								</SelectContent>
+							</Select>
+							<p className="text-xs leading-5 text-muted-foreground">
+								Use the algorithm registered with your provider.
+							</p>
+						</div>
+						<div className="space-y-2">
+							<Label htmlFor="key_id">Key ID</Label>
+							<Input
+								id="key_id"
+								value={data.key_id}
+								disabled={disabled}
+								onChange={(event) =>
+									setData({
+										...data,
+										key_id: event.target.value,
+									})
+								}
+								placeholder="Provider's registered key ID"
+								className="h-11 font-mono text-xs"
+							/>
+							<p className="text-xs leading-5 text-muted-foreground">
+								Sent as the JWT kid header. A certificate also
+								supplies its SHA-256 thumbprint.
+							</p>
+						</div>
+					</div>
+					<div className="space-y-2">
+						<Label htmlFor="assertion_audience">
+							Assertion Audience
+						</Label>
+						<Input
+							id="assertion_audience"
+							value={data.assertion_audience}
+							disabled={disabled}
+							onChange={(event) =>
+								setData({
+									...data,
+									assertion_audience: event.target.value,
+								})
+							}
+							placeholder="Defaults to the resolved token URL"
+							className="h-11 font-mono text-xs"
+						/>
+						<p className="text-xs leading-5 text-muted-foreground">
+							Override only if your provider requires a different
+							assertion audience.
+						</p>
+					</div>
+				</div>
+			)}
+			{submitError && (
+				<Alert variant="destructive">
+					<AlertDescription>{submitError}</AlertDescription>
+				</Alert>
+			)}
 
 			{isAuthCode && showEndpoints && (
 				<div className="space-y-2">
-					<Label htmlFor="authorization_url">Authorization URL *</Label>
+					<Label htmlFor="authorization_url">
+						Authorization URL *
+					</Label>
 					<Input
 						id="authorization_url"
 						value={data.authorization_url ?? ""}
@@ -822,13 +1123,18 @@ export function OAuthProviderEditor({
 					{showEndpoints && (
 						<div className="space-y-2">
 							<Label htmlFor="token_url">
-								{isAssertionAuthentication ? "Token Endpoint" : "Token URL *"}
+								{isAssertionAuthentication
+									? "Token Endpoint"
+									: "Token URL *"}
 							</Label>
 							<Input
 								id="token_url"
 								value={data.token_url}
 								onChange={(e) =>
-									setData({ ...data, token_url: e.target.value })
+									setData({
+										...data,
+										token_url: e.target.value,
+									})
 								}
 								placeholder="https://provider.com/oauth/token"
 								pattern="https://.*"
@@ -839,8 +1145,9 @@ export function OAuthProviderEditor({
 							/>
 							{usesBifrostClientIdentity && (
 								<p className="text-xs leading-5 text-muted-foreground">
-									To use each organization’s mapping, replace the tenant in
-									both URLs with <code>{"{entity_id}"}</code>.
+									To use each organization’s mapping, replace
+									the tenant in both URLs with{" "}
+									<code>{"{entity_id}"}</code>.
 								</p>
 							)}
 						</div>
@@ -857,7 +1164,10 @@ export function OAuthProviderEditor({
 								id="audience"
 								value={data.audience ?? ""}
 								onChange={(e) =>
-									setData({ ...data, audience: e.target.value })
+									setData({
+										...data,
+										audience: e.target.value,
+									})
 								}
 								placeholder="https://api.example.com"
 								className="h-11 font-mono text-xs"
@@ -873,7 +1183,9 @@ export function OAuthProviderEditor({
 
 					<div className="space-y-2">
 						<Label htmlFor="scopes">
-							{isAssertionAuthentication ? "Scope" : "Scopes (comma or space separated)"}
+							{isAssertionAuthentication
+								? "Scope"
+								: "Scopes (comma or space separated)"}
 						</Label>
 						<Textarea
 							id="scopes"
@@ -884,12 +1196,13 @@ export function OAuthProviderEditor({
 							placeholder="read write"
 							rows={isAssertionAuthentication ? 1 : 2}
 							className="font-mono text-xs"
-						readOnly={isAssertionAuthentication}
+							readOnly={isAssertionAuthentication}
 							disabled={disabled}
 						/>
 						{!isAssertionAuthentication && (
 							<p className="text-xs leading-5 text-muted-foreground">
-								OAuth permissions to request. Leave empty for default scopes.
+								OAuth permissions to request. Leave empty for
+								default scopes.
 							</p>
 						)}
 					</div>

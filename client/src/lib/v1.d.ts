@@ -17856,8 +17856,6 @@ export interface components {
              * @enum {string}
              */
             oauth_flow_type: "authorization_code" | "client_credentials" | "refresh_token" | "workload_identity";
-            /** Token Endpoint Auth Method */
-            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post") | null;
             /**
              * Client Id
              * @description OAuth client ID (not sensitive)
@@ -17866,9 +17864,34 @@ export interface components {
             client_id: string;
             /**
              * Client Secret
-             * @description OAuth client secret (optional for PKCE flow, required for client_credentials, will be stored securely in Key Vault)
+             * @description OAuth client secret (optional for PKCE; required for client_credentials with client_secret_post; encrypted at rest)
              */
             client_secret?: string | null;
+            /** Token Endpoint Auth Method */
+            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post" | "private_key_jwt") | null;
+            /**
+             * Private Key
+             * @description Unencrypted RSA private-key PEM for private_key_jwt; never returned
+             */
+            private_key?: string | null;
+            /**
+             * Certificate
+             * @description Optional public certificate PEM matching private_key
+             */
+            certificate?: string | null;
+            /**
+             * Signing Algorithm
+             * @default RS256
+             * @enum {string}
+             */
+            signing_algorithm: "RS256" | "PS256";
+            /** Key Id */
+            key_id?: string | null;
+            /**
+             * Assertion Audience
+             * @description JWT assertion audience; defaults to the resolved token URL
+             */
+            assertion_audience?: string | null;
             /**
              * Authorization Url
              * @description OAuth authorization endpoint URL (required for authorization_code, not used for client_credentials)
@@ -26508,6 +26531,13 @@ export interface components {
              * @description Last token refresh time
              */
             last_refresh_at?: string | null;
+            /** Certificate Expires At */
+            certificate_expires_at?: string | null;
+            /**
+             * Uses Private Key Jwt
+             * @default false
+             */
+            uses_private_key_jwt: boolean;
             /**
              * Has Refresh Token
              * @description Whether a refresh token is available
@@ -26598,8 +26628,6 @@ export interface components {
              * @enum {string}
              */
             oauth_flow_type: "authorization_code" | "client_credentials" | "refresh_token" | "workload_identity";
-            /** Token Endpoint Auth Method */
-            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post") | null;
             /**
              * Client Id
              * @description OAuth client ID (safe to expose)
@@ -26626,6 +26654,25 @@ export interface components {
             tenant_id?: string | null;
             /** Assertion Source Id */
             assertion_source_id?: string | null;
+            /** Token Endpoint Auth Method */
+            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post" | "private_key_jwt") | null;
+            /** Certificate */
+            certificate?: string | null;
+            /**
+             * Signing Algorithm
+             * @default RS256
+             * @enum {string}
+             */
+            signing_algorithm: "RS256" | "PS256";
+            /** Key Id */
+            key_id?: string | null;
+            /** Assertion Audience */
+            assertion_audience?: string | null;
+            /**
+             * Has Private Key
+             * @default false
+             */
+            has_private_key: boolean;
             /**
              * Status
              * @enum {string}
@@ -33692,12 +33739,22 @@ export interface components {
              * @description OAuth 2.0 flow type
              */
             oauth_flow_type?: ("authorization_code" | "client_credentials" | "refresh_token" | "workload_identity") | null;
-            /** Token Endpoint Auth Method */
-            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post") | null;
             /** Client Id */
             client_id?: string | null;
             /** Client Secret */
             client_secret?: string | null;
+            /** Token Endpoint Auth Method */
+            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post" | "private_key_jwt") | null;
+            /** Private Key */
+            private_key?: string | null;
+            /** Certificate */
+            certificate?: string | null;
+            /** Signing Algorithm */
+            signing_algorithm?: ("RS256" | "PS256") | null;
+            /** Key Id */
+            key_id?: string | null;
+            /** Assertion Audience */
+            assertion_audience?: string | null;
             /** Authorization Url */
             authorization_url?: string | null;
             /** Token Url */

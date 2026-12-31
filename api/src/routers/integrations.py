@@ -981,7 +981,11 @@ async def get_integration(
         # Token status is Global connection metadata, so it only follows the
         # response when the caller can read Global itself.
         token = provider.tokens[0] if provider.tokens and mapping_reach.covers(None) else None
+        from src.services.oauth_provider import certificate_expiry
+
         oauth_config = OAuthConfigSummary(
+            certificate_expires_at=certificate_expiry(provider.certificate),
+            uses_private_key_jwt=provider.token_endpoint_auth_method == "private_key_jwt",
             provider_name=provider.provider_name,
             oauth_flow_type=provider.oauth_flow_type,
             client_id=provider.client_id,

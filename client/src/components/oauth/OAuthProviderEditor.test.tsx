@@ -55,9 +55,7 @@ describe("OAuthProviderEditor", () => {
 			</>,
 		);
 
-		expect(
-			screen.getByText(/your redirect uri/i),
-		).toBeInTheDocument();
+		expect(screen.getByText(/your redirect uri/i)).toBeInTheDocument();
 		const copyButton = screen.getByRole("button", {
 			name: "Copy redirect URI",
 		});
@@ -92,7 +90,9 @@ describe("OAuthProviderEditor", () => {
 			"Could not copy redirect URI",
 		);
 		expect(
-			await screen.findByText("Could not copy the redirect URI. Copy it manually."),
+			await screen.findByText(
+				"Could not copy the redirect URI. Copy it manually.",
+			),
 		).toBeInTheDocument();
 	});
 
@@ -108,7 +108,9 @@ describe("OAuthProviderEditor", () => {
 			</>,
 		);
 
-		await user.click(screen.getByRole("button", { name: "Copy redirect URI" }));
+		await user.click(
+			screen.getByRole("button", { name: "Copy redirect URI" }),
+		);
 		await screen.findByRole("button", { name: "Redirect URI copied" });
 
 		rerender(
@@ -126,7 +128,9 @@ describe("OAuthProviderEditor", () => {
 			screen.getByRole("button", { name: "Copy redirect URI" }),
 		).toBeInTheDocument();
 		expect(
-			screen.queryByText("Could not copy the redirect URI. Copy it manually."),
+			screen.queryByText(
+				"Could not copy the redirect URI. Copy it manually.",
+			),
 		).not.toBeInTheDocument();
 	});
 
@@ -148,8 +152,14 @@ describe("OAuthProviderEditor", () => {
 
 		await user.type(screen.getByLabelText(/client id/i), "client-123");
 		await user.type(screen.getByLabelText(/client secret/i), "secret-123");
-		await user.type(screen.getByLabelText(/token url/i), "https://token.example.com");
-		await user.type(screen.getByLabelText(/audience/i), "https://api.example.com");
+		await user.type(
+			screen.getByLabelText(/token url/i),
+			"https://token.example.com",
+		);
+		await user.type(
+			screen.getByLabelText(/audience/i),
+			"https://api.example.com",
+		);
 		await user.type(screen.getByLabelText(/scopes/i), "read write");
 		await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -404,7 +414,7 @@ describe("OAuthProviderEditor", () => {
 		);
 
 		await screen.findByText(
-			"Use a client secret unless your deployment administrator registered a workload identity source.",
+			"Use the client secret registered with your provider.",
 		);
 		await user.click(screen.getByLabelText("Client Authentication"));
 		await user.click(screen.getByRole("option", { name: "Workload JWT" }));
@@ -531,15 +541,134 @@ describe("OAuthProviderEditor", () => {
 	});
 	it("ignores a clipboard operation completing after unmount", async () => {
 		let finish!: (value: boolean) => void;
-		vi.mocked(copyToClipboard).mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
-		const { user, unmount } = renderWithProviders(<OAuthProviderEditor flowType="authorization_code" redirectUri="https://example.test/callback" onSubmit={vi.fn()} />);
-		await user.click(screen.getByRole("button", {name:"Copy redirect URI"}));
+		vi.mocked(copyToClipboard).mockImplementationOnce(
+			() =>
+				new Promise<boolean>((resolve) => {
+					finish = resolve;
+				}),
+		);
+		const { user, unmount } = renderWithProviders(
+			<OAuthProviderEditor
+				flowType="authorization_code"
+				redirectUri="https://example.test/callback"
+				onSubmit={vi.fn()}
+			/>,
+		);
+		await user.click(
+			screen.getByRole("button", { name: "Copy redirect URI" }),
+		);
 		unmount();
 		finish(true);
 		await Promise.resolve();
 		expect(toast.success).not.toHaveBeenCalled();
 	});
 
+	it("selects private key authentication and submits a PEM with provider options", async () => {
+		const onSubmit = vi.fn();
+		const { user } = renderWithProviders(
+			<>
+				<OAuthProviderEditor
+					flowType="client_credentials"
+					onSubmit={onSubmit}
+					formId="jwt-form"
+					initialValues={{
+						client_id: "service-client",
+						token_url: "https://issuer.example/token",
+						client_secret: "old-secret",
+					}}
+				/>
+				<button type="submit" form="jwt-form">
+					Save
+				</button>
+			</>,
+		);
+		await user.click(
+			screen.getByRole("combobox", { name: "Client Authentication" }),
+		);
+		await user.click(
+			screen.getByRole("option", {
+				name: "Private Key JWT (Certificate or Key Pair)",
+			}),
+		);
+		expect(
+			screen.queryByLabelText(/client secret/i),
+		).not.toBeInTheDocument();
+		const pem =
+			"-----BEGIN PRIVATE KEY-----\nexample\n-----END PRIVATE KEY-----";
+		await user.upload(
+			screen.getByLabelText("Private Key *"),
+			new File([pem], "signer.pem"),
+		);
+		await screen.findByText("signer.pem");
+		await user.type(screen.getByLabelText("Key ID"), "registered-key");
+		await user.type(
+			screen.getByLabelText("Assertion Audience"),
+			"https://issuer.example/",
+		);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(onSubmit).toHaveBeenCalledWith(
+			expect.objectContaining({
+				token_endpoint_auth_method: "private_key_jwt",
+				client_secret: "",
+				private_key: pem,
+				key_id: "registered-key",
+				assertion_audience: "https://issuer.example/",
+			}),
+		);
+	});
+
+	it("requires a private key for a new JWT connection", async () => {
+		const onSubmit = vi.fn();
+		const { user } = renderWithProviders(
+			<>
+				<OAuthProviderEditor
+					flowType="client_credentials"
+					onSubmit={onSubmit}
+					formId="jwt-form"
+					initialValues={{
+						token_endpoint_auth_method: "private_key_jwt",
+						client_id: "service",
+						token_url: "https://issuer.example/token",
+					}}
+				/>
+				<button type="submit" form="jwt-form">
+					Save
+				</button>
+			</>,
+		);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			"Upload a private key",
+		);
+		expect(onSubmit).not.toHaveBeenCalled();
+	});
+
+	it("preserves an existing server-held key without loading it into the editor", async () => {
+		const onSubmit = vi.fn();
+		const { user } = renderWithProviders(
+			<>
+				<OAuthProviderEditor
+					flowType="client_credentials"
+					isEditMode
+					onSubmit={onSubmit}
+					formId="jwt-form"
+					initialValues={{
+						token_endpoint_auth_method: "private_key_jwt",
+						has_private_key: true,
+						client_id: "service",
+						token_url: "https://issuer.example/token",
+					}}
+				/>
+				<button type="submit" form="jwt-form">
+					Save
+				</button>
+			</>,
+		);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(onSubmit).toHaveBeenCalledWith(
+			expect.objectContaining({ private_key: "", has_private_key: true }),
+		);
+	});
 });
 
 

@@ -41,9 +41,12 @@
   "name": "rt-integration-golden",
   "notes": null,
   "oauth_provider": {
+    "assertion_audience": null,
     "authorization_url": "https://auth.example.com/authorize",
+    "certificate": null,
     "client_id": "test-client-id",
     "display_name": "RT Golden OAuth",
+    "key_id": null,
     "oauth_flow_type": "authorization_code",
     "provider_name": "rt-golden-oauth",
     "redirect_uri": "https://app.example.com/callback",
@@ -51,7 +54,9 @@
       "openid",
       "email"
     ],
+    "signing_algorithm": "RS256",
     "tenant_id": null,
+    "token_endpoint_auth_method": "client_secret_post",
     "token_url": "https://auth.example.com/token",
     "token_url_defaults": null
   },

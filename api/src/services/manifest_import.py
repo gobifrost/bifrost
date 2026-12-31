@@ -2249,6 +2249,14 @@ class ManifestResolver:
                 oauth_flow_type=op_data.oauth_flow_type,
                 client_id=op_data.client_id,
                 encrypted_client_secret=b"",  # placeholder — needs manual setup
+                # Private-key PEM is intentionally never present in manifests.
+                # A private_key_jwt connection needs key setup after import.
+                token_endpoint_auth_method=op_data.token_endpoint_auth_method,
+                encrypted_private_key=None,
+                certificate=op_data.certificate,
+                signing_algorithm=op_data.signing_algorithm,
+                key_id=op_data.key_id,
+                assertion_audience=op_data.assertion_audience,
                 authorization_url=op_data.authorization_url,
                 token_url=op_data.token_url,
                 token_url_defaults=op_data.token_url_defaults or {},
@@ -2264,6 +2272,24 @@ class ManifestResolver:
                 set_={
                     "display_name": op_data.display_name,
                     "oauth_flow_type": op_data.oauth_flow_type,
+                    "token_endpoint_auth_method": op_data.token_endpoint_auth_method,
+                    # Manifests never carry credentials. Preserve the retained
+                    # private key when private_key_jwt remains selected, but
+                    # clear obsolete credentials on an auth-method switch.
+                    "encrypted_client_secret": (
+                        b""
+                        if op_data.token_endpoint_auth_method == "private_key_jwt"
+                        else OAuthProvider.encrypted_client_secret
+                    ),
+                    "encrypted_private_key": (
+                        OAuthProvider.encrypted_private_key
+                        if op_data.token_endpoint_auth_method == "private_key_jwt"
+                        else None
+                    ),
+                    "certificate": op_data.certificate,
+                    "signing_algorithm": op_data.signing_algorithm,
+                    "key_id": op_data.key_id,
+                    "assertion_audience": op_data.assertion_audience,
                     **(
                         {"client_id": op_data.client_id}
                         if (

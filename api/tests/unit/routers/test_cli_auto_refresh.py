@@ -17,6 +17,7 @@ class TestAutoRefreshTokenForTemplatedUrl:
         provider = MagicMock()
         provider.token_url = "https://login.microsoftonline.com/{entity_id}/oauth2/v2.0/token"
         provider.oauth_flow_type = "client_credentials"
+        provider.token_endpoint_auth_method = "client_secret_post"
 
         entity_id = "customer-tenant-123"
 
@@ -30,6 +31,7 @@ class TestAutoRefreshTokenForTemplatedUrl:
         provider = MagicMock()
         provider.token_url = "https://oauth.example.com/token"
         provider.oauth_flow_type = "client_credentials"
+        provider.token_endpoint_auth_method = "client_secret_post"
 
         result = should_auto_refresh_token(provider, "some-entity")
 
@@ -123,6 +125,7 @@ class TestBuildOAuthDataAutoRefresh:
         provider.token_url = "https://login.microsoftonline.com/{entity_id}/oauth2/v2.0/token"
         provider.token_url_defaults = {}
         provider.oauth_flow_type = "client_credentials"
+        provider.token_endpoint_auth_method = "client_secret_post"
         provider.authorization_url = None
         provider.scopes = ["https://graph.microsoft.com/.default"]
         provider.encrypted_client_secret = "encrypted-secret"
@@ -174,6 +177,7 @@ class TestBuildOAuthDataAutoRefresh:
             provider_name="Contoso", client_id="client-id", token_url="https://login.example/token",
             token_url_defaults={}, oauth_flow_type="client_credentials", authorization_url=None,
             scopes=[], encrypted_client_secret="encrypted", audience=None,
+            token_endpoint_auth_method="client_secret_post",
         )
         with patch("src.services.oauth_provider.OAuthProviderClient") as client_class:
             with pytest.raises(Exception, match="permission"):
@@ -193,6 +197,7 @@ class TestBuildOAuthDataAutoRefresh:
         provider.token_url = "https://oauth.example.com/token"  # No {entity_id}
         provider.token_url_defaults = {}
         provider.oauth_flow_type = "client_credentials"
+        provider.token_endpoint_auth_method = "client_secret_post"
         provider.authorization_url = None
         provider.scopes = ["read", "write"]
         provider.encrypted_client_secret = "encrypted-secret"
@@ -234,6 +239,7 @@ class TestBuildOAuthDataAutoRefresh:
         provider.token_url = "https://login.microsoftonline.com/{entity_id}/oauth2/v2.0/token"
         provider.token_url_defaults = {}
         provider.oauth_flow_type = "client_credentials"
+        provider.token_endpoint_auth_method = "client_secret_post"
         provider.authorization_url = None
         provider.scopes = ["https://graph.microsoft.com/.default"]
         provider.encrypted_client_secret = "encrypted-secret"
@@ -280,6 +286,7 @@ class TestBuildOAuthDataAutoRefresh:
         provider.token_url = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
         provider.token_url_defaults = {}
         provider.oauth_flow_type = "client_credentials"
+        provider.token_endpoint_auth_method = "client_secret_post"
         provider.authorization_url = None
         provider.scopes = ["https://graph.microsoft.com/.default"]  # Default scope
         provider.encrypted_client_secret = "encrypted-secret"
@@ -333,6 +340,7 @@ class TestBuildOAuthDataAutoRefresh:
         provider.token_url = "https://login.microsoftonline.com/{entity_id}/oauth2/v2.0/token"
         provider.token_url_defaults = {}
         provider.oauth_flow_type = "client_credentials"
+        provider.token_endpoint_auth_method = "client_secret_post"
         provider.authorization_url = None
         provider.scopes = ["https://graph.microsoft.com/.default"]  # Default scope
         provider.encrypted_client_secret = "encrypted-secret"

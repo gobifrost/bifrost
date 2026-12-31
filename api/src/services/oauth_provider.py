@@ -4,6 +4,8 @@ Handles HTTP communication with OAuth providers for token exchange and refresh
 """
 
 import asyncio
+import base64
+from collections.abc import Callable
 import logging
 import re
 from datetime import datetime, timedelta, timezone
@@ -13,6 +15,10 @@ from urllib.parse import quote_plus
 from uuid import UUID
 
 import aiohttp
+from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from sqlalchemy import select
 
 from src.core.security import decrypt_secret, encrypt_secret
@@ -20,9 +26,143 @@ from src.core.security import decrypt_secret, encrypt_secret
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from src.models.contracts.oauth import UpdateOAuthConnectionRequest
     from src.models.orm.oauth import OAuthProvider, OAuthToken
 
 logger = logging.getLogger(__name__)
+
+
+class OAuthProviderConfigurationError(ValueError):
+    """Safe, actionable validation failure for OAuth provider configuration."""
+
+
+def validate_private_key_jwt_configuration(
+    private_key: str,
+    certificate: str | None,
+    signing_algorithm: str,
+) -> None:
+    """Validate private_key_jwt material without retaining or logging it."""
+    if signing_algorithm not in {"RS256", "PS256"}:
+        raise ValueError("signing_algorithm must be RS256 or PS256")
+    try:
+        key = serialization.load_pem_private_key(private_key.encode(), password=None)
+    except TypeError as exc:
+        raise ValueError("private_key must be an unencrypted PEM private key") from exc
+    except (ValueError, UnsupportedAlgorithm) as exc:
+        raise ValueError("private_key must be a valid PEM private key") from exc
+    if not isinstance(key, RSAPrivateKey):
+        raise ValueError("private_key must be an RSA private key")
+    if key.key_size < 2048:
+        raise ValueError("private_key RSA key size must be at least 2048 bits")
+    if certificate:
+        try:
+            cert = x509.load_pem_x509_certificate(certificate.encode())
+        except ValueError as exc:
+            raise ValueError("certificate must be a valid PEM certificate") from exc
+        if cert.public_bytes(serialization.Encoding.PEM).strip() != certificate.replace("\r\n", "\n").strip().encode():
+            raise ValueError("Upload only a single public PEM certificate")
+        key_public = key.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        cert_public = cert.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        if key_public != cert_public:
+            raise ValueError("certificate does not match private_key")
+
+
+def certificate_expiry(certificate: str | None) -> datetime | None:
+    if not certificate:
+        return None
+    try:
+        return x509.load_pem_x509_certificate(certificate.encode()).not_valid_after_utc
+    except ValueError:
+        # An invalid imported certificate must not prevent opening the editor.
+        return None
+
+
+def certificate_thumbprint(certificate: str | None) -> str | None:
+    """Return RFC 8705's base64url SHA-256 certificate thumbprint."""
+    if not certificate:
+        return None
+    cert = x509.load_pem_x509_certificate(certificate.encode())
+    digest = cert.fingerprint(hashes.SHA256())
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def client_assertion_factory(
+    *, client_id: str, audience: str, private_key: str, algorithm: str,
+    key_id: str | None, certificate: str | None,
+) -> Callable[[], str]:
+    """Bind one credential and mint a short-lived assertion for each HTTP attempt."""
+    from functools import partial
+
+    from src.services.oauth_client_assertion import encode_client_assertion
+
+    return partial(
+        encode_client_assertion, client_id=client_id, token_endpoint=audience,
+        private_key=private_key, alg=algorithm, kid=key_id,
+        certificate_thumbprint=certificate_thumbprint(certificate), lifetime_seconds=60,
+    )
+
+
+def apply_private_key_update(
+    provider: "OAuthProvider", request: "UpdateOAuthConnectionRequest", *, uses_key: bool
+) -> bool:
+    """Apply only the signing settings. Return whether existing tokens must be retired."""
+    if not uses_key:
+        if provider.token_endpoint_auth_method != "private_key_jwt":
+            return False
+        provider.token_endpoint_auth_method = "client_secret_post"
+        provider.encrypted_private_key = None
+        provider.certificate = provider.key_id = provider.assertion_audience = None
+        provider.signing_algorithm = "RS256"
+        return True
+
+    fields = request.model_fields_set
+    certificate = request.certificate if "certificate" in fields else provider.certificate
+    algorithm = request.signing_algorithm or provider.signing_algorithm
+    private_key = request.private_key
+    if private_key is None:
+        if not provider.encrypted_private_key:
+            raise OAuthProviderConfigurationError("Upload a private key for Private Key JWT.")
+        if certificate != provider.certificate:
+            private_key = decrypt_secret(provider.encrypted_private_key.decode())
+    if private_key is not None:
+        try:
+            validate_private_key_jwt_configuration(private_key, certificate, algorithm)
+        except ValueError as exc:
+            raise OAuthProviderConfigurationError(str(exc)) from None
+
+    changed = (
+        provider.token_endpoint_auth_method != "private_key_jwt"
+        or request.private_key is not None
+        or certificate != provider.certificate
+        or algorithm != provider.signing_algorithm
+        or any(
+            getattr(request, field) != getattr(provider, field)
+            for field in ("key_id", "assertion_audience", "audience") if field in fields
+        )
+        or any(
+            getattr(request, field) is not None and getattr(request, field) != getattr(provider, field)
+            for field in ("client_id", "token_url", "scopes")
+        )
+    )
+    provider.token_endpoint_auth_method = "private_key_jwt"
+    provider.encrypted_client_secret = b""
+    if request.private_key:
+        provider.encrypted_private_key = encrypt_secret(request.private_key).encode()
+    provider.certificate = certificate
+    provider.signing_algorithm = algorithm
+    if "key_id" in fields:
+        provider.key_id = request.key_id
+    if "assertion_audience" in fields:
+        provider.assertion_audience = request.assertion_audience
+    if "audience" in fields:
+        provider.audience = request.audience
+    return changed
 
 
 def resolve_url_template(
@@ -251,9 +391,11 @@ class OAuthProviderClient:
         self,
         token_url: str,
         client_id: str,
-        client_secret: str,
+        client_secret: str | None = None,
         scopes: str = "",
         audience: str | None = None,
+        *,
+        client_assertion_factory: Callable[[], str] | None = None,
     ) -> tuple[bool, dict]:
         """
         Get token using client credentials flow (service-to-service)
@@ -270,8 +412,15 @@ class OAuthProviderClient:
         payload = {
             "grant_type": "client_credentials",
             "client_id": client_id,
-            "client_secret": client_secret
         }
+        if client_assertion_factory:
+            payload["client_assertion_type"] = (
+                "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+            )
+        elif client_secret:
+            payload["client_secret"] = client_secret
+        else:
+            raise ValueError("client credentials require client_secret or client_assertion")
 
         if scopes:
             # Normalize scopes to space-separated (OAuth 2.0 standard)
@@ -280,12 +429,23 @@ class OAuthProviderClient:
         if audience:
             payload["audience"] = audience
 
+        logger.info("Requesting client credentials token")
+
+        if client_assertion_factory:
+            return await self._make_token_request(
+                token_url,
+                lambda: {**payload, "client_assertion": client_assertion_factory()},
+                redact_provider_errors=True,
+            )
+
         return await self._make_token_request(token_url, payload)
 
     async def _make_token_request(
         self,
         token_url: str,
-        payload: dict
+        payload: dict | Callable[[], dict],
+        *,
+        redact_provider_errors: bool = False,
     ) -> tuple[bool, dict]:
         """
         Make token request with retry logic
@@ -299,7 +459,7 @@ class OAuthProviderClient:
         """
         headers = {"Content-Type": "application/x-www-form-urlencoded"}
         if self.client_secret_basic:
-            if not payload.get("client_id") or not payload.get("client_secret"):
+            if callable(payload) or not payload.get("client_id") or not payload.get("client_secret"):
                 return False, {"error": "invalid_client"}
             # RFC 6749 section 2.3.1 encodes both components before HTTP Basic.
             payload = payload.copy()
@@ -312,12 +472,13 @@ class OAuthProviderClient:
 
         for attempt in range(self.max_retries):
             try:
+                request_payload = payload() if callable(payload) else payload
                 # Create connector with proper cleanup settings
                 connector = aiohttp.TCPConnector(force_close=True)
                 async with aiohttp.ClientSession(timeout=self.timeout, connector=connector) as session:
                     async with session.post(
                         token_url,
-                        data=payload,
+                        data=request_payload,
                         headers=headers, allow_redirects=False,
                     ) as response:
                         response_data = await response.json()
@@ -332,10 +493,14 @@ class OAuthProviderClient:
 
                         # Client errors (4xx) - don't retry
                         elif 400 <= response.status < 500:
-                            error_msg = response_data.get("error_description") or response_data.get("error") or f"HTTP {response.status}"
+                            error_msg = "Token endpoint rejected client assertion" if redact_provider_errors else response_data.get("error_description") or response_data.get("error") or f"HTTP {response.status}"
                             logger.error("Token endpoint rejected request (HTTP %s)", response.status)
                             return (False, {
-                                "error": response_data.get("error", "client_error"),
+                                "error": (
+                                    "client_assertion_rejected"
+                                    if redact_provider_errors
+                                    else response_data.get("error", "client_error")
+                                ),
                                 "error_description": error_msg,
                                 "status_code": response.status
                             })
@@ -384,7 +549,7 @@ class OAuthProviderClient:
                 logger.error("Unexpected OAuth token request error (%s)", type(e).__name__)
                 return (False, {
                     "error": "unexpected_error",
-                    "error_description": "Unexpected error contacting the OAuth provider"
+                    "error_description": "Client assertion token request failed" if redact_provider_errors else "Unexpected error contacting the OAuth provider"
                 })
 
         # All retries exhausted
@@ -731,6 +896,17 @@ async def build_token_refresh_context(
                 mcp_connection = linked
                 kind = "mcp"
 
+    key_settings = {}
+    if provider.oauth_flow_type == "client_credentials" and not source_id and kind == "integration":
+        method = provider.token_endpoint_auth_method
+        if method == "private_key_jwt":
+            key_settings = {
+                "encrypted_private_key": provider.encrypted_private_key,
+                "certificate": provider.certificate,
+                "signing_algorithm": provider.signing_algorithm,
+                "key_id": provider.key_id,
+                "assertion_audience": provider.assertion_audience,
+            }
     return {
         "token_id": token.id if token else None,
         "provider_id": provider.id,
@@ -748,6 +924,7 @@ async def build_token_refresh_context(
         "client_id": client_id,
         "encrypted_client_secret": encrypted_secret,
         "token_url": token_url,
+        **key_settings,
         "token_url_defaults": token_url_defaults,
         "scopes": scopes,
         "audience": audience,
@@ -797,6 +974,15 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
             outcome["error"] = td["context_error"]
             return outcome
 
+        token_endpoint_auth_method = td.get("token_endpoint_auth_method")
+        if (
+            td["oauth_flow_type"] == "client_credentials"
+            and not td.get("assertion_source_id")
+            and token_endpoint_auth_method not in {"client_secret_post", "private_key_jwt"}
+        ):
+            outcome["error"] = "Unsupported token endpoint auth method"
+            return outcome
+
         client_secret: str | None = None
         if td["encrypted_client_secret"] and not td.get("assertion_source_id"):
             raw = td["encrypted_client_secret"]
@@ -843,22 +1029,32 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
                     outcome["error"] = str(exc)
                     return outcome
                 success = True
-            elif not client_secret:
-                outcome["error"] = (
-                    f"No client secret for client_credentials provider "
-                    f"{td['provider_name']}"
-                )
-                return outcome
-
             else:
                 scopes = " ".join(td["scopes"]) if td["scopes"] else ""
-                success, result = await oauth_client.get_client_credentials_token(
-                    token_url=token_url,
-                    client_id=td["client_id"],
-                    client_secret=client_secret,
-                    scopes=scopes,
-                    audience=td["audience"],
-                )
+                factory = None
+                if token_endpoint_auth_method == "private_key_jwt":
+                    raw_key = td.get("encrypted_private_key")
+                    if not raw_key:
+                        outcome["error"] = "No private key configured for private_key_jwt"
+                        return outcome
+                    factory = client_assertion_factory(
+                        client_id=td["client_id"], audience=td.get("assertion_audience") or token_url,
+                        private_key=decrypt_secret(raw_key.decode()), algorithm=td["signing_algorithm"],
+                        key_id=td.get("key_id"), certificate=td.get("certificate"),
+                    )
+                elif not client_secret:
+                    outcome["error"] = f"No client secret for client_credentials provider {td['provider_name']}"
+                    return outcome
+                request_kwargs: dict[str, Any] = {
+                    "token_url": token_url,
+                    "client_id": td["client_id"],
+                    "client_secret": client_secret,
+                    "scopes": scopes,
+                    "audience": td["audience"],
+                }
+                if factory:
+                    request_kwargs["client_assertion_factory"] = factory
+                success, result = await oauth_client.get_client_credentials_token(**request_kwargs)
         else:
             if not td["encrypted_refresh_token"]:
                 outcome["error"] = (
@@ -883,8 +1079,10 @@ async def refresh_oauth_token_http(td: dict[str, Any]) -> dict[str, Any]:
         if not success:
             if result.get("error") in {"max_retries_exceeded", "temporarily_unavailable", "server_error"} or result.get("status_code") == 429:
                 outcome["temporary_failure"] = True
-            error_msg = result.get(
-                "error_description", result.get("error", "Refresh failed")
+            error_msg = (
+                "Token endpoint rejected the private_key_jwt assertion"
+                if td.get("token_endpoint_auth_method") == "private_key_jwt"
+                else result.get("error_description", result.get("error", "Refresh failed"))
             )
             outcome["error"] = f"Token refresh failed: {error_msg}"
             return outcome

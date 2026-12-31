@@ -6,6 +6,8 @@ Tests CRUD operations for OAuth connections.
 
 import pytest
 import pytest_asyncio
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
@@ -191,6 +193,60 @@ class TestOAuthConnectionCRUD:
             f"/api/oauth/connections/{connection['connection_name']}",
             headers=platform_admin.headers,
         )
+
+    def test_create_and_edit_private_key_jwt_connection(
+        self, e2e_client, platform_admin, test_integration
+    ):
+        """Private-key client auth is write-only and can switch back safely."""
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        private_key = key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ).decode()
+        connection_name = test_integration["name"]
+        created = e2e_client.post(
+            "/api/oauth/connections",
+            headers=platform_admin.headers,
+            json={
+                "integration_id": test_integration["id"],
+                "oauth_flow_type": "client_credentials",
+                "client_id": "private-jwt-client",
+                "private_key": private_key,
+                "token_endpoint_auth_method": "private_key_jwt",
+                "signing_algorithm": "RS256",
+                "key_id": "initial-kid",
+                "token_url": "https://idp.example.test/token",
+            },
+        )
+        assert created.status_code == 201, created.text
+        detail = created.json()
+        assert detail["token_endpoint_auth_method"] == "private_key_jwt"
+        assert detail["has_private_key"] is True
+        assert "private_key" not in detail
+        assert private_key not in created.text
+
+        edited = e2e_client.put(
+            f"/api/oauth/connections/{connection_name}",
+            headers=platform_admin.headers,
+            json={"certificate": None, "key_id": "rotated-kid", "signing_algorithm": "PS256"},
+        )
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["key_id"] == "rotated-kid"
+        assert edited.json()["signing_algorithm"] == "PS256"
+        assert edited.json()["has_private_key"] is True
+
+        switched = e2e_client.put(
+            f"/api/oauth/connections/{connection_name}",
+            headers=platform_admin.headers,
+            json={
+                "token_endpoint_auth_method": "client_secret_post",
+                "client_secret": "replacement-secret",
+            },
+        )
+        assert switched.status_code == 200, switched.text
+        assert switched.json()["token_endpoint_auth_method"] == "client_secret_post"
+        assert switched.json()["has_private_key"] is False
 
     def test_list_oauth_connections(self, e2e_client, platform_admin, oauth_connection, test_integration):
         """Platform admin can list OAuth connections via integrations API.

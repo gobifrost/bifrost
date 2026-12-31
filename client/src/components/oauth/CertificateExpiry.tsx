@@ -1,0 +1,55 @@
+import { useState } from "react";
+import { AsnParser } from "@peculiar/asn1-schema";
+import { Certificate } from "@peculiar/asn1-x509";
+import { AlertTriangle } from "lucide-react";
+
+function readExpiry(pem: string) {
+	const encoded = pem.replace(
+		/-----BEGIN CERTIFICATE-----|-----END CERTIFICATE-----|\s/g,
+		"",
+	);
+	const der = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+	return AsnParser.parse(
+		der,
+		Certificate,
+	).tbsCertificate.validity.notAfter.getTime();
+}
+
+export function CertificateExpiry(
+	props: { pem: string } | { expiresAt: string },
+) {
+	const [now] = useState(Date.now);
+	let expiry: Date;
+	try {
+		expiry =
+			"pem" in props ? readExpiry(props.pem) : new Date(props.expiresAt);
+	} catch {
+		return (
+			<p role="alert" className="text-sm text-destructive">
+				Could not read the certificate. Choose a PEM certificate.
+			</p>
+		);
+	}
+	const remaining = expiry.getTime() - now;
+	const soon = remaining <= 30 * 86400000;
+	const date = expiry.toLocaleDateString(undefined, { dateStyle: "medium" });
+	return (
+		<p
+			role={soon ? "alert" : undefined}
+			className={
+				soon
+					? "flex items-start gap-2 rounded-md bg-warning/10 p-2 text-sm font-medium text-foreground"
+					: "text-sm text-muted-foreground"
+			}
+		>
+			{soon && <AlertTriangle className="mt-0.5 size-4 shrink-0" />}
+			<span>
+				Certificate {remaining <= 0 ? "expired" : "expires"} {date}.
+				{soon &&
+					(remaining <= 0
+						? " Replace it now."
+						: " Replace it before it expires.")}
+			</span>
+		</p>
+	);
+}
