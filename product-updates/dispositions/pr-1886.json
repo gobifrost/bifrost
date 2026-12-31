@@ -1,0 +1,12 @@
+{
+  "key": "pr:1886",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "This reliability fix keeps concurrent source searches from exhausting API database connections and reduces unnecessary matching work.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1886"
+    ]
+  }
+}

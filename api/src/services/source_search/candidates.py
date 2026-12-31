@@ -68,14 +68,15 @@ async def _workspace_pages(
     conds = _filters(FileIndex.content, FileIndex.path, request)
     while True:
         bound = FileIndex.path >= after if inclusive else FileIndex.path > after
-        page = (
-            await db.execute(
-                select(FileIndex.path, func.octet_length(FileIndex.content))
-                .where(*conds, bound)
-                .order_by(FileIndex.path)
-                .limit(CANDIDATE_PAGE)
-            )
-        ).tuples().all()
+        async with db.begin():
+            page = (
+                await db.execute(
+                    select(FileIndex.path, func.octet_length(FileIndex.content))
+                    .where(*conds, bound)
+                    .order_by(FileIndex.path)
+                    .limit(CANDIDATE_PAGE)
+                )
+            ).tuples().all()
         if not page:
             return
         yield [(0, "", path, size or 0, None) for path, size in page]
@@ -100,17 +101,18 @@ async def _solution_pages(
         ).where(*conds)
         if after is not None:
             stmt = stmt.where(key >= tuple_(*after) if inclusive else key > tuple_(*after))
-        page = (
-            await db.execute(
-                stmt.order_by(SolutionFileIndex.solution_id, SolutionFileIndex.path).limit(CANDIDATE_PAGE)
-            )
-        ).tuples().all()
-        if not page:
-            return
-        missing = {sid for sid, _path, _size in page} - slugs.keys()
-        if missing:
-            result = await db.execute(select(Solution.id, Solution.slug).where(Solution.id.in_(missing)))
-            slugs.update(result.tuples().all())
+        async with db.begin():
+            page = (
+                await db.execute(
+                    stmt.order_by(SolutionFileIndex.solution_id, SolutionFileIndex.path).limit(CANDIDATE_PAGE)
+                )
+            ).tuples().all()
+            if not page:
+                return
+            missing = {sid for sid, _path, _size in page} - slugs.keys()
+            if missing:
+                result = await db.execute(select(Solution.id, Solution.slug).where(Solution.id.in_(missing)))
+                slugs.update(result.tuples().all())
         yield [(1, str(sid), path, size or 0, slugs.get(sid)) for sid, path, size in page]
         if len(page) < CANDIDATE_PAGE:
             return
@@ -178,7 +180,9 @@ async def iter_candidates(
 async def _emit(
     db: AsyncSession, chunk: list[tuple[int, str, str, str | None]]
 ) -> AsyncIterator[Candidate]:
-    contents = await _fetch_contents(db, chunk)
+    # End the read transaction before yielding to CPU-bound matching.
+    async with db.begin():
+        contents = await _fetch_contents(db, chunk)
     for rank, scope, path, slug in chunk:
         content = contents.get((rank, scope, path))
         if content is not None:

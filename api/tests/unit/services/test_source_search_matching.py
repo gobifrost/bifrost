@@ -1,6 +1,6 @@
 import pytest
 
-from src.services.source_search.matching import build_matcher, iter_line_hits, window_line
+from src.services.source_search.matching import Matcher, build_matcher, iter_line_hits, window_line
 
 
 def match_lines(content, matcher, context_lines):
@@ -68,7 +68,7 @@ def test_hits_are_produced_lazily_so_a_page_stops_early():
 
     content = "\n".join(f"e{i}" for i in range(100_000))
     matcher = _CountingMatcher("e")
-    hits = list(islice(iter_line_hits(content, matcher, context_lines=1), 3))
+    hits = list(islice(iter_line_hits(content, Matcher(matcher), context_lines=1), 3))
     assert [h.line for h in hits] == [1, 2, 3]
     assert len(matcher.scanned) == 3
 
@@ -80,7 +80,7 @@ def test_resume_position_skips_earlier_lines_without_scanning_them():
 
     content = "\n".join("ab ab" for _ in range(1000))
     matcher = _CountingMatcher("ab")
-    hits = list(islice(iter_line_hits(content, matcher, context_lines=0, after=(500, 0)), 2))
+    hits = list(islice(iter_line_hits(content, Matcher(matcher), context_lines=0, after=(500, 0)), 2))
     assert [(h.line, h.column) for h in hits] == [(500, 3), (501, 0)]
     assert matcher.scanned[0] == "ab ab" and len(matcher.scanned) == 2
 
@@ -98,3 +98,36 @@ def test_catastrophic_pattern_times_out_as_a_value_error():
 
     with pytest.raises(RegexTimeout, match="took too long"):
         list(iter_line_hits("a" * 35 + "b", build_matcher(r"(a|a)+$", True, True), context_lines=0))
+
+
+@pytest.mark.parametrize(("query", "text"), [
+    (r"^\btarget\d+", "TARGET42"),
+    (r"foo|bar", "bar"),
+    (r"foox?", "foo"),
+    (r"x*bar", "bar"),
+    (r"foo{0}bar", "fobar"),
+    (r"(?i)foo", "FOO"),
+    (r"kilo", "Kilo"),
+    (r"\d+", "42"),
+])
+def test_prefilter_preserves_regex_matches(query, text):
+    from src.services.source_search.matching import count_matches
+
+    matcher = build_matcher(query, True, False)
+    assert count_matches(text, matcher) == (1, 1)
+    assert [hit.text for hit in iter_line_hits(text, matcher, 0)] == [text]
+
+
+def test_required_word_skips_regex_calls_on_misses_and_keeps_original_context():
+    from dataclasses import replace
+
+    from src.services.source_search.matching import count_matches
+
+    pattern = _CountingMatcher(r"target\d+")
+    matcher = replace(build_matcher(r"\btarget\d+", True, True), pattern=pattern)
+    assert count_matches("unrelated\ntext", matcher) == (0, 0)
+    content = "before\r\ntarget42\r\nafter"
+    assert count_matches(content, matcher) == (1, 2)
+    hit, = iter_line_hits(content, matcher, 1)
+    assert (hit.line, hit.context_before, hit.context_after) == (2, ["before"], ["after"])
+    assert pattern.scanned == ["target42", "target42"]
