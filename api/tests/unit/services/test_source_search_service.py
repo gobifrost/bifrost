@@ -4,11 +4,19 @@ import hashlib
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.contracts.editor import SearchRequest
 from src.models.orm.solutions import Solution
 from src.services.file_index_service import FileIndexService
-from src.services.source_search import InvalidSearchRequest, search_source
+from src.services.source_search import InvalidSearchRequest, search_source as run_search
+
+
+async def search_source(db, request):
+    # Search owns short transactions. Keep uncommitted fixtures visible on the
+    # same connection while the outer test transaction retains rollback ownership.
+    async with AsyncSession(bind=await db.connection(), join_transaction_mode="create_savepoint") as reader:
+        return await run_search(reader, request)
 
 
 async def _seed(db, files: dict[str, str]) -> None:

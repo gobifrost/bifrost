@@ -17,7 +17,7 @@ from typing import Literal
 from urllib.parse import unquote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1781,6 +1781,7 @@ async def rename_file_editor(
     summary="Search file contents",
 **operation_route("workspace.files.search"))
 async def search_file_contents(
+    http_request: Request,
     request: SearchRequest,
     ctx: Context,
     user: CurrentActiveUser,
@@ -1791,9 +1792,28 @@ async def search_file_contents(
     Follow ``next_cursor`` (or the ``guidance`` sentence) for more results.
     """
     await authorize_operation(db, user, "workspace.files.search", GLOBAL)
-    from src.services.source_search import InvalidSearchRequest, search_source
+    from src.services.source_search import (
+        InvalidSearchRequest,
+        SearchBusy,
+        SearchDeadlineExceeded,
+        SearchDisconnected,
+        run_search_request,
+    )
+
+    async def wait_for_disconnect() -> None:
+        # FastAPI has consumed the full JSON body before entering this handler.
+        while (await http_request.receive())["type"] != "http.disconnect":
+            pass
 
     try:
-        return await search_source(db, request)
+        return await run_search_request(db, request, wait_for_disconnect)
+    except SearchBusy:
+        raise HTTPException(
+            status_code=429, detail="All source search slots are busy. Retry later.", headers={"Retry-After": "1"},
+        )
+    except SearchDeadlineExceeded:
+        raise HTTPException(status_code=504, detail="Source search timed out. Narrow the path or query.")
+    except SearchDisconnected:
+        raise HTTPException(status_code=499, detail="Search client disconnected.")
     except InvalidSearchRequest as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
