@@ -374,7 +374,8 @@ async def test_workspace_import_preserves_an_existing_private_key():
     from shared.export_import import _import_oauth_provider
     from src.models.contracts.export_import import ImportResult, OAuthProviderExportItem
 
-    provider = SimpleNamespace(organization_id=None, encrypted_private_key=b"retained-encrypted-key")
+    provider = SimpleNamespace(organization_id=None, encrypted_private_key=b"retained-encrypted-key",
+                               certificate_rotation={"object_id": "app"}, certificate="active")
     integration = SimpleNamespace(name="JWT integration", oauth_provider=provider)
     item = OAuthProviderExportItem(
         provider_name="jwt-integration", client_id="client-id",
@@ -386,3 +387,94 @@ async def test_workspace_import_preserves_an_existing_private_key():
     ):
         await _import_oauth_provider(AsyncMock(), object(), integration, item, None, ImportResult(entity_type="integrations"))
     assert provider.encrypted_private_key == b"retained-encrypted-key"
+    assert provider.certificate == "active"
+
+
+@pytest.mark.asyncio
+async def test_entra_rotation_verifies_before_switch_and_retires_only_known_key(monkeypatch):
+    from uuid import uuid4
+    from src.services import oauth_certificates as certs
+    from src.core.security import decrypt_secret
+
+    private, pem, public = _key_and_certificate()
+    old_id, new_id, object_id = (str(uuid4()) for _ in range(3))
+    now = datetime.now(timezone.utc)
+    provider = SimpleNamespace(
+        id=uuid4(), provider_name="Inventory", provider_metadata={}, certificate=pem,
+        encrypted_private_key=encrypt_secret(private).encode(), client_id=str(uuid4()),
+        token_url=f"https://login.microsoftonline.com/{uuid4()}/oauth2/v2.0/token",
+        oauth_flow_type="client_credentials", token_endpoint_auth_method="private_key_jwt",
+        key_id=None, assertion_audience=None, signing_algorithm="PS256",
+        scopes=["api://inventory/.default"], audience=None,
+        certificate_rotation={"object_id": object_id, "key_id": old_id},
+    )
+    tokens = AsyncMock(side_effect=[
+        (True, {"access_token": "test"}), (False, {"error": "rejected"}),
+        (True, {"access_token": "test"}), (True, {"access_token": "test"}),
+    ])
+    monkeypatch.setattr(OAuthProviderClient, "get_client_credentials_token", tokens)
+    import httpx
+    post = AsyncMock(side_effect=[
+        httpx.Response(200, json={"keyId": new_id}, request=httpx.Request("POST", "https://example.test")),
+        httpx.Response(204, request=httpx.Request("POST", "https://example.test")),
+    ])
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    await certs.rotate(provider, now)
+    assert provider.certificate == pem
+    assert post.call_args.args[0].endswith(f"/applications/{object_id}/addKey")
+    body = post.call_args.kwargs["json"]
+    assert body["keyCredential"]["usage"] == "Verify"
+    assert jwt.decode(body["proof"], public, algorithms=["RS256"],
+                      audience="00000002-0000-0000-c000-000000000000")["iss"] == object_id
+    assert tokens.call_args.kwargs["scopes"] == certs.GRAPH_SCOPE
+    pending = provider.certificate_rotation["pending"]
+    with pytest.raises(ValueError, match="verification failed"):
+        await certs.rotate(provider, now)
+    assert provider.certificate == pem and provider.certificate_rotation["pending"] == pending
+    await certs.rotate(provider, now)
+    assert provider.certificate == pending["certificate"]
+    validate_private_key_jwt_configuration(decrypt_secret(provider.encrypted_private_key.decode()),
+                                           provider.certificate, "PS256")
+    assert tokens.call_args.kwargs["scopes"] == "api://inventory/.default"
+    await certs.rotate(provider, now + timedelta(hours=23))
+    assert post.await_count == 1
+    await certs.rotate(provider, now + timedelta(days=1))
+    assert post.call_args.args[0].endswith("/removeKey")
+    assert post.call_args.kwargs["json"]["keyId"] == old_id
+    assert provider.certificate_rotation == {"object_id": object_id, "key_id": new_id}
+    provider.token_url = "https://example.test/token"
+    with pytest.raises(ValueError, match="Microsoft Entra"):
+        await certs.rotate(provider, now)
+
+
+@pytest.mark.asyncio
+async def test_managed_certificate_setup_verifies_token_and_preserves_pending_on_edit(monkeypatch):
+    from uuid import uuid4
+    from fastapi import HTTPException
+    from src.services import oauth_certificates as certs
+
+    private, pem, _ = _key_and_certificate()
+    provider = SimpleNamespace(
+        id=uuid4(), provider_name="Inventory", provider_metadata={}, certificate=pem,
+        encrypted_private_key=encrypt_secret(private).encode(), client_id=str(uuid4()),
+        token_url=f"https://login.microsoftonline.com/{uuid4()}/oauth2/v2.0/token",
+        oauth_flow_type="client_credentials", token_endpoint_auth_method="private_key_jwt",
+        key_id=None, assertion_audience=None, signing_algorithm="PS256",
+        scopes=[certs.GRAPH_SCOPE], audience=None, certificate_rotation=None,
+    )
+    request = UpdateOAuthConnectionRequest(entra_object_id=uuid4())
+    token = AsyncMock(side_effect=[(False, {}), (True, {"access_token": "verified"}),
+                                   (True, {"access_token": "verified"})])
+    monkeypatch.setattr(OAuthProviderClient, "get_client_credentials_token", token)
+    with pytest.raises(HTTPException, match="verification failed"):
+        await certs.configure_renewal(provider, request)
+    assert provider.certificate_rotation is None
+    result = await certs.configure_renewal(provider, request)
+    assert result and result["access_token"] == "verified"
+    assert provider.certificate_rotation["object_id"] == str(request.entra_object_id)
+    assert "Automatic renewal" in certs.renewal_status(provider)
+    provider.certificate_rotation["pending"] = {"encrypted": "pending"}
+    await certs.configure_renewal(provider, request)
+    assert certs.renewal_status(provider) == "Verifying replacement certificate"
+    await certs.configure_renewal(provider, UpdateOAuthConnectionRequest(entra_object_id=None))
+    assert provider.certificate_rotation is None

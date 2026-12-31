@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Mapping
 from uuid import UUID
 
 import yaml
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
@@ -2286,7 +2286,15 @@ class ManifestResolver:
                         if op_data.token_endpoint_auth_method == "private_key_jwt"
                         else None
                     ),
-                    "certificate": op_data.certificate,
+                    "certificate_rotation": (
+                        OAuthProvider.certificate_rotation
+                        if op_data.token_endpoint_auth_method == "private_key_jwt" else None
+                    ),
+                    "certificate": (
+                        case((OAuthProvider.certificate_rotation.isnot(None), OAuthProvider.certificate),
+                             else_=op_data.certificate)
+                        if op_data.token_endpoint_auth_method == "private_key_jwt" else op_data.certificate
+                    ),
                     "signing_algorithm": op_data.signing_algorithm,
                     "key_id": op_data.key_id,
                     "assertion_audience": op_data.assertion_audience,

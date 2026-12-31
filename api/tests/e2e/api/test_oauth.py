@@ -194,6 +194,22 @@ class TestOAuthConnectionCRUD:
             headers=platform_admin.headers,
         )
 
+    def test_generated_certificate_keeps_key_server_side(self, e2e_client, platform_admin, test_integration):
+        draft = e2e_client.post("/api/oauth/certificate-drafts", headers=platform_admin.headers)
+        assert draft.status_code == 200, draft.text
+        assert set(draft.json()) == {"draft_id", "certificate"}
+        assert "PRIVATE KEY" not in draft.text
+        created = e2e_client.post("/api/oauth/connections", headers=platform_admin.headers, json={
+            "integration_id": test_integration["id"], "client_id": "inventory",
+            "oauth_flow_type": "client_credentials", "token_endpoint_auth_method": "private_key_jwt",
+            "certificate_draft_id": draft.json()["draft_id"], "certificate": draft.json()["certificate"],
+            "token_url": "https://example.test/token",
+        })
+        assert created.status_code == 201, created.text
+        assert created.json()["has_private_key"] is True
+        assert "PRIVATE KEY" not in created.text
+        e2e_client.delete(f"/api/oauth/connections/{test_integration['name']}", headers=platform_admin.headers)
+
     def test_create_and_edit_private_key_jwt_connection(
         self, e2e_client, platform_admin, test_integration
     ):

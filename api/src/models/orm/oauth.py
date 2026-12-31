@@ -40,6 +40,7 @@ class OAuthProvider(Base):
     # Stored separately from the client secret so a private_key_jwt connection
     # cannot accidentally hand key material to SDK/workflow credential payloads.
     encrypted_private_key: Mapped[bytes | None] = mapped_column(LargeBinary, default=None)
+    certificate_rotation: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), default=None)
     certificate: Mapped[str | None] = mapped_column(Text, default=None)
     signing_algorithm: Mapped[str] = mapped_column(
         String(10), default="RS256", server_default=text("'RS256'")

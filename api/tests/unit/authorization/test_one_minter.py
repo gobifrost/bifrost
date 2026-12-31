@@ -50,7 +50,7 @@ _JWT_MODULES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     # OAuth token-endpoint client assertions (RFC 7523), not access tokens.
     "src.services.oauth_client_assertion": (
         frozenset({"encode"}),
-        frozenset({"encode_client_assertion"}),
+        frozenset({"encode_client_assertion", "encode_rollover_proof"}),
     ),
     # External GitHub App assertions only; never Bifrost access tokens.
     "shared.github_git_app": (frozenset({"encode"}), frozenset({"app_jwt"})),

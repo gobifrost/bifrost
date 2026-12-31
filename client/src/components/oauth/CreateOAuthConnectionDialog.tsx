@@ -88,6 +88,7 @@ export function CreateOAuthConnectionDialog({
 				client_secret: "", // Don't populate for security
 				private_key: "",
 				has_private_key: existingConnection.has_private_key,
+				entra_object_id: existingConnection.entra_object_id,
 				certificate: existingConnection.certificate ?? "",
 				signing_algorithm:
 					existingConnection.signing_algorithm ?? "RS256",
@@ -136,6 +137,8 @@ export function CreateOAuthConnectionDialog({
 				? {
 						signing_algorithm: data.signing_algorithm,
 						private_key: data.private_key || null,
+						certificate_draft_id: data.certificate_draft_id ?? null,
+						entra_object_id: data.entra_object_id || null,
 						certificate: data.certificate || null,
 						key_id: data.key_id || null,
 						assertion_audience: data.assertion_audience || null,

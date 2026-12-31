@@ -567,6 +567,7 @@ class OAuthConfigSummary(BaseModel):
     status_message: str | None = Field(default=None, description="Status message")
     expires_at: datetime | None = Field(default=None, description="Token expiration time")
     last_refresh_at: datetime | None = Field(default=None, description="Last token refresh time")
+    certificate_renewal: str | None = None
     certificate_expires_at: datetime | None = None
     uses_private_key_jwt: bool = False
     has_refresh_token: bool = Field(default=False, description="Whether a refresh token is available")

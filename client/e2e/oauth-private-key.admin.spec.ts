@@ -48,6 +48,36 @@ test("an operator configures private key JWT and edits it without retrieving the
 			.getByRole("combobox", { name: "Client Authentication" })
 			.click();
 		await page
+			.getByRole("option", { name: "Microsoft Entra Certificate" })
+			.click();
+		await page.setViewportSize({ width: 1440, height: 1050 });
+		await dialog
+			.getByLabel(/Client ID/)
+			.fill("11111111-1111-4111-8111-111111111111");
+		await dialog
+			.getByLabel(/Directory/)
+			.fill("22222222-2222-4222-8222-222222222222");
+		await dialog
+			.getByLabel(/Application Object ID/)
+			.fill("33333333-3333-4333-8333-333333333333");
+		await dialog
+			.getByRole("button", { name: "Generate Certificate" })
+			.click();
+		await expect(dialog.getByText(/Certificate expires/)).toBeVisible();
+		await expect(
+			dialog.getByRole("link", { name: "Download Certificate" }),
+		).toHaveAttribute("download", "bifrost.cer");
+		await expect(
+			dialog.getByRole("button", { name: "Verify and Save" }),
+		).toBeVisible();
+		await testInfo.attach("entra-setup", {
+			body: await dialog.screenshot(),
+			contentType: "image/png",
+		});
+		await dialog
+			.getByRole("combobox", { name: "Client Authentication" })
+			.click();
+		await page
 			.getByRole("option", {
 				name: "Private Key JWT (Certificate or Key Pair)",
 			})

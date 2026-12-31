@@ -320,6 +320,7 @@ class OAuthProviderRepository(OrgScopedRepository[OAuthProvider]):
             signing_algorithm=provider.signing_algorithm,
             key_id=provider.key_id,
             assertion_audience=provider.assertion_audience,
+            entra_object_id=(provider.certificate_rotation or {}).get("object_id"),
             has_private_key=bool(provider.encrypted_private_key),
             status=status,
             status_message=provider.status_message,

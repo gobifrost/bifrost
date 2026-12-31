@@ -1116,7 +1116,9 @@ async def _import_oauth_provider(
         # New connections still require key setup after import.
         if oauth_item.token_endpoint_auth_method != "private_key_jwt":
             op.encrypted_private_key = None
-        op.certificate = oauth_item.certificate
+            op.certificate_rotation = None
+        if not op.certificate_rotation:
+            op.certificate = oauth_item.certificate
         op.signing_algorithm = oauth_item.signing_algorithm
         op.key_id = oauth_item.key_id
         op.assertion_audience = oauth_item.assertion_audience

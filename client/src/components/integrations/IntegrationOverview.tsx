@@ -80,7 +80,14 @@ const formatDateTime = (dateStr?: string | null) => {
 	});
 };
 
-interface OAuthConfig extends Partial<Pick<components["schemas"]["OAuthConfigSummary"], "certificate_expires_at" | "uses_private_key_jwt">> {
+interface OAuthConfig extends Partial<
+	Pick<
+		components["schemas"]["OAuthConfigSummary"],
+		| "certificate_renewal"
+		| "certificate_expires_at"
+		| "uses_private_key_jwt"
+	>
+> {
 	status: string;
 	client_id?: string;
 	expires_at?: string | null;
@@ -441,7 +448,24 @@ function DefaultsStatusChip(props: IntegrationOverviewProps) {
 							default authentication.
 						</p>
 					)}
-					{oauthConfig?.certificate_expires_at && <CertificateExpiry expiresAt={oauthConfig.certificate_expires_at} />}
+					{oauthConfig?.certificate_renewal && (
+						<p
+							className={
+								oauthConfig.certificate_renewal.startsWith(
+									"Renewal failed",
+								)
+									? "text-sm text-destructive"
+									: "text-xs text-muted-foreground"
+							}
+						>
+							{oauthConfig.certificate_renewal}
+						</p>
+					)}
+					{oauthConfig?.certificate_expires_at && (
+						<CertificateExpiry
+							expiresAt={oauthConfig.certificate_expires_at}
+						/>
+					)}
 					{status.detail && (
 						<p className={`text-sm ${TONE_TEXT[status.tone]}`}>
 							{status.detail}

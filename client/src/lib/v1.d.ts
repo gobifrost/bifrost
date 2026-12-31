@@ -4891,6 +4891,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/oauth/certificate-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate Certificate */
+        post: operations["generate_certificate_api_oauth_certificate_drafts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/oauth/assertion-sources": {
         parameters: {
             query?: never;
@@ -16867,6 +16884,16 @@ export interface components {
                 [key: string]: components["schemas"]["KnowledgeImageInput"];
             } | null;
         };
+        /** CertificateDraft */
+        CertificateDraft: {
+            /**
+             * Draft Id
+             * Format: uuid
+             */
+            draft_id: string;
+            /** Certificate */
+            certificate: string;
+        };
         /**
          * ChatArtifactPublic
          * @description A durable Chat file with enough context for the user's artifact library.
@@ -17869,6 +17896,10 @@ export interface components {
             client_secret?: string | null;
             /** Token Endpoint Auth Method */
             token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post" | "private_key_jwt") | null;
+            /** Certificate Draft Id */
+            certificate_draft_id?: string | null;
+            /** Entra Object Id */
+            entra_object_id?: string | null;
             /**
              * Private Key
              * @description Unencrypted RSA private-key PEM for private_key_jwt; never returned
@@ -26531,6 +26562,8 @@ export interface components {
              * @description Last token refresh time
              */
             last_refresh_at?: string | null;
+            /** Certificate Renewal */
+            certificate_renewal?: string | null;
             /** Certificate Expires At */
             certificate_expires_at?: string | null;
             /**
@@ -26668,6 +26701,8 @@ export interface components {
             key_id?: string | null;
             /** Assertion Audience */
             assertion_audience?: string | null;
+            /** Entra Object Id */
+            entra_object_id?: string | null;
             /**
              * Has Private Key
              * @default false
@@ -33745,6 +33780,10 @@ export interface components {
             client_secret?: string | null;
             /** Token Endpoint Auth Method */
             token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post" | "private_key_jwt") | null;
+            /** Certificate Draft Id */
+            certificate_draft_id?: string | null;
+            /** Entra Object Id */
+            entra_object_id?: string | null;
             /** Private Key */
             private_key?: string | null;
             /** Certificate */
@@ -44964,6 +45003,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_certificate_api_oauth_certificate_drafts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificateDraft"];
                 };
             };
         };

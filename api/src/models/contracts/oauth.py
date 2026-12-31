@@ -36,6 +36,11 @@ class OAuthAssertionSourcePublic(BaseModel):
     scope: str
 
 
+class CertificateDraft(BaseModel):
+    draft_id: UUID
+    certificate: str
+
+
 class CreateOAuthConnectionRequest(BaseModel):
     """
     Request model for creating a new OAuth connection
@@ -63,6 +68,8 @@ class CreateOAuthConnectionRequest(BaseModel):
         description="OAuth client secret (optional for PKCE; required for client_credentials with client_secret_post; encrypted at rest)"
     )
     token_endpoint_auth_method: OAuthTokenEndpointAuthMethod | None = None
+    certificate_draft_id: UUID | None = None
+    entra_object_id: UUID | None = None
     private_key: str | None = Field(
         default=None,
         max_length=_PRIVATE_KEY_MAX_LENGTH,
@@ -151,6 +158,8 @@ class CreateOAuthConnectionRequest(BaseModel):
             raise ValueError("private_key_jwt is supported only for client_credentials flow")
         if self.oauth_flow_type == 'client_credentials':
             if self.token_endpoint_auth_method == "private_key_jwt":
+                if self.certificate_draft_id:
+                    return self
                 if not self.private_key:
                     raise ValueError("private_key is required for private_key_jwt")
                 from src.services.oauth_provider import validate_private_key_jwt_configuration
@@ -186,6 +195,8 @@ class UpdateOAuthConnectionRequest(BaseModel):
     client_id: str | None = Field(default=None)
     client_secret: str | None = Field(default=None, min_length=1)
     token_endpoint_auth_method: OAuthTokenEndpointAuthMethod | None = Field(default=None)
+    certificate_draft_id: UUID | None = None
+    entra_object_id: UUID | None = None
     private_key: str | None = Field(default=None, max_length=_PRIVATE_KEY_MAX_LENGTH, repr=False)
     certificate: str | None = Field(default=None, max_length=_CERTIFICATE_MAX_LENGTH)
     signing_algorithm: OAuthSigningAlgorithm | None = Field(default=None)
@@ -303,6 +314,7 @@ class OAuthConnectionDetail(BaseModel):
     signing_algorithm: OAuthSigningAlgorithm = "RS256"
     key_id: str | None = None
     assertion_audience: str | None = None
+    entra_object_id: UUID | None = None
     has_private_key: bool = False
 
     # Status information

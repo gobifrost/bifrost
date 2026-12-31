@@ -600,6 +600,7 @@ describe("OAuthProviderEditor", () => {
 			new File([pem], "signer.pem"),
 		);
 		await screen.findByText("signer.pem");
+		await user.click(screen.getByText("Advanced"));
 		await user.type(screen.getByLabelText("Key ID"), "registered-key");
 		await user.type(
 			screen.getByLabelText("Assertion Audience"),
@@ -613,6 +614,63 @@ describe("OAuthProviderEditor", () => {
 				private_key: pem,
 				key_id: "registered-key",
 				assertion_audience: "https://issuer.example/",
+			}),
+		);
+	});
+
+	it("generates an Entra certificate without sending a private key to the browser", async () => {
+		const onSubmit = vi.fn();
+		mockDiscoverPersonalClient.mockResolvedValue({
+			data: { draft_id: "draft", certificate: "public" },
+		});
+		const { user } = renderWithProviders(
+			<>
+				<OAuthProviderEditor
+					integrationId="integration-1"
+					flowType="client_credentials"
+					formId="entra"
+					onSubmit={onSubmit}
+				/>
+				<button type="submit" form="entra">
+					Save
+				</button>
+			</>,
+		);
+		await user.click(
+			screen.getByRole("combobox", { name: "Client Authentication" }),
+		);
+		await user.click(
+			screen.getByRole("option", { name: "Microsoft Entra Certificate" }),
+		);
+		expect(screen.queryByLabelText("Key ID")).not.toBeInTheDocument();
+		await user.type(
+			screen.getByLabelText(/Client ID/),
+			"11111111-1111-4111-8111-111111111111",
+		);
+		await user.type(
+			screen.getByLabelText(/Directory/),
+			"22222222-2222-4222-8222-222222222222",
+		);
+		await user.type(
+			screen.getByLabelText(/Application Object ID/),
+			"33333333-3333-4333-8333-333333333333",
+		);
+		await user.click(
+			screen.getByRole("button", { name: "Generate Certificate" }),
+		);
+		expect(
+			await screen.findByRole("link", { name: "Download Certificate" }),
+		).toHaveAttribute("download", "bifrost.cer");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(onSubmit).toHaveBeenCalledWith(
+			expect.objectContaining({
+				private_key: "",
+				certificate_draft_id: "draft",
+				entra_object_id: "33333333-3333-4333-8333-333333333333",
+				signing_algorithm: "PS256",
+				token_url:
+					"https://login.microsoftonline.com/22222222-2222-4222-8222-222222222222/oauth2/v2.0/token",
+				scopes: "https://graph.microsoft.com/.default",
 			}),
 		);
 	});

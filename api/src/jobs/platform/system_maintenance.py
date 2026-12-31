@@ -48,6 +48,13 @@ async def run_oauth_refresh(
         refresh_threshold_minutes=payload.refresh_threshold_minutes,
         token_id=payload.token_id,
     )
+    if payload.trigger_type == "automatic" and payload.token_id is None:
+        from src.services.oauth_certificates import renew_certificates
+
+        failures = await renew_certificates()
+        if failures:
+            await context.log("warning", "certificate_renewal_failed", f"{failures} certificate renewals failed")
+            result["certificate_renewal_failed"] = failures
     await context.report("OAuth refresh sweep complete", percent=100)
     await context.log(
         "warning" if result.get("refresh_failed") else "info",

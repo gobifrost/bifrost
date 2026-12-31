@@ -45,3 +45,13 @@ def encode_client_assertion(
         "exp": now + lifetime_seconds,
     }
     return jwt.encode(claims, private_key, algorithm=alg, headers=headers)
+
+
+def encode_rollover_proof(object_id: str, private_key: str, thumbprint: str) -> str:
+    """Microsoft Graph proof of possession for application addKey/removeKey."""
+    now = int(time.time())
+    return jwt.encode(
+        {"iss": object_id, "aud": "00000002-0000-0000-c000-000000000000",
+         "nbf": now, "exp": now + 300, "jti": secrets.token_urlsafe(32)},
+        private_key, algorithm="RS256", headers={"x5t": thumbprint},
+    )

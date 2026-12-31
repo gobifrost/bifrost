@@ -1,0 +1,21 @@
+# Microsoft Entra certificate renewal
+
+Use **Microsoft Entra Certificate** for an integration with the Client Credentials flow in the public Azure cloud. Choose **Private Key JWT** for other providers or for manual certificate management. Both modes renew access tokens. Only the Entra preset rotates certificates.
+
+## Set up the connection
+
+1. In the app registration’s **Overview**, copy the application (client) ID, directory (tenant) ID and object ID. Use the object ID of the app registration in its home tenant. The enterprise application has a different object ID.
+2. Enter those IDs in Bifrost. **Advanced** defaults to the Microsoft Graph scope. For another resource, enter its application ID URI followed by `/.default`. Grant the app the permissions its workload needs on that resource.
+3. Choose **Generate Certificate** and download the public certificate. Bifrost encrypts the private key on the server. The setup draft expires after 30 minutes. If the tenant requires a certificate from a particular issuer, check its policy before using a self-signed certificate.
+4. In **Certificates & secrets → Certificates**, upload the downloaded `.cer` file. Return to Bifrost and choose **Verify and Save**. Verification requests a token for the selected resource. It cannot confirm that future key changes will be allowed by tenant policy.
+5. Check the connection for its certificate expiry and scheduled renewal date.
+
+For an existing certificate, choose **Use Existing Certificate** and provide the matching RSA private key and public certificate in PEM format. Subsequent automatic renewals use self-signed certificates.
+
+## Permissions and recovery
+
+Microsoft documents a self-service exception for [addKey](https://learn.microsoft.com/en-us/graph/api/application-addkey?view=graph-rest-1.0) and [removeKey](https://learn.microsoft.com/en-us/graph/api/application-removekey?view=graph-rest-1.0). The application can rotate its own keys without additional Graph application permissions. Bifrost obtains a Graph token and signs a [proof of possession](https://learn.microsoft.com/en-us/graph/application-rollkey-prooftoken) with a currently valid credential.
+
+The automatic OAuth maintenance job begins renewal 30 days before expiry. It registers the replacement, then tests it on a subsequent sweep. The old key remains active until verification succeeds. Bifrost waits 24 hours before removing a previous key that it registered via Graph. The initial manually uploaded certificate expires in place because Bifrost does not know its Graph key ID.
+
+A failed step appears on the connection and triggers an administrator notification. Check the app registration IDs, certificate validity, tenant policies and access to Microsoft Graph. If the active certificate has expired or been removed, generate and upload a new certificate manually. Recheck the connection after saving.

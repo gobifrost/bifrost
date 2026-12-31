@@ -31,6 +31,7 @@ from src.models import OAuthProvider, OAuthToken
 from src.models.orm.integrations import IntegrationMapping
 from src.models.orm.external_mcp import MCPConnection, UserMCPCredential
 from src.services.oauth_entity_id import extract_entity_id
+from src.services.oauth_certificates import configure_renewal, resolve_draft
 from src.services.oauth_client_metadata import integration_client_id
 from src.services.oauth_provider import (
     append_query_params,
@@ -42,7 +43,7 @@ from src.services.oauth_provider import (
     resolve_url_template,
 )
 from shared.oauth_assertion_sources import AssertionSourceError
-from src.models.contracts.oauth import OAuthAssertionSourcePublic
+from src.models.contracts.oauth import CertificateDraft, OAuthAssertionSourcePublic
 from src.services.oauth_assertion_bindings import available_sources, exchange_bound_source
 from src.repositories.oauth import OAuthProviderRepository
 from src.services.oauth_state import (
@@ -167,6 +168,14 @@ async def get_connection(
     return await repo.to_detail(provider)
 
 
+@router.post("/certificate-drafts", response_model=CertificateDraft)
+async def generate_certificate(ctx: Context, user: CurrentActiveUser) -> CertificateDraft:
+    from src.services.oauth_certificates import create_draft
+
+    require_permission(await load_caller(ctx.db, user), "integrations.readwrite", None)
+    return await create_draft(user.user_id)
+
+
 @router.get("/assertion-sources", response_model=list[OAuthAssertionSourcePublic])
 async def list_oauth_assertion_sources(
     ctx: Context, user: CurrentActiveUser,
@@ -234,6 +243,7 @@ async def create_connection(
             detail=f"OAuth connection for integration '{integration.name}' already exists",
         )
 
+    await resolve_draft(request, user.user_id)
     assertion = None
     scopes = request.scopes.split(",") if request.scopes else []
     if request.oauth_flow_type == "authorization_code":
@@ -305,10 +315,13 @@ async def create_connection(
     await ctx.db.flush()
     await ctx.db.refresh(provider)
 
-    if assertion is not None:
+    if request.entra_object_id:
+        assertion = await configure_renewal(provider, request)
+    if request.assertion_source_id and assertion is not None:
         provider.provider_metadata = {
             **provider.provider_metadata, "assertion_source_id": request.assertion_source_id
         }
+    if assertion is not None:
         await repo.store_token(
             str(provider.integration_id or provider.provider_name),
             assertion["access_token"], None, assertion["expires_at"], provider.scopes
@@ -345,6 +358,7 @@ async def update_connection(
         select(OAuthProvider).where(OAuthProvider.id == provider.id)
         .with_for_update().execution_options(populate_existing=True)
     )).scalar_one()
+    await resolve_draft(request, user.user_id)
     prior_source = provider.provider_metadata.get("assertion_source_id")
     source_id = (
         request.assertion_source_id if "assertion_source_id" in request.model_fields_set
@@ -519,6 +533,10 @@ async def update_connection(
             provider.provider_metadata["tenant_id"] = request.tenant_id
         else:
             provider.provider_metadata.pop("tenant_id", None)
+    if provider.certificate_rotation or request.entra_object_id:
+        verified = await configure_renewal(provider, request)
+        if verified:
+            assertion = verified
     provider.updated_at = datetime.now(timezone.utc)
     await ctx.db.flush()
     await ctx.db.refresh(provider)
