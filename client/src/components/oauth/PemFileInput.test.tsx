@@ -24,6 +24,24 @@ describe("PemFileInput", () => {
 		expect(screen.queryByText(/private-content/)).not.toBeInTheDocument();
 	});
 
+	it("opens the picker from the whole drop zone by click or keyboard", async () => {
+		const { user } = renderWithProviders(
+			<PemFileInput
+				id="key"
+				label="Private Key"
+				onChange={vi.fn()}
+				onIssue={vi.fn()}
+			/>,
+		);
+		const picker = vi.spyOn(screen.getByLabelText("Private Key"), "click");
+		const zone = screen.getByRole("button", { name: "Choose Private Key" });
+		await user.click(zone);
+		expect(picker).toHaveBeenCalledOnce();
+		zone.focus();
+		await user.keyboard("{Enter}");
+		expect(picker).toHaveBeenCalledTimes(2);
+	});
+
 	it("reads a dropped file using the same control", async () => {
 		const onChange = vi.fn();
 		const pem =
@@ -36,7 +54,16 @@ describe("PemFileInput", () => {
 				onIssue={vi.fn()}
 			/>,
 		);
-		fireEvent.drop(screen.getByRole("status").parentElement!, {
+		const zone = screen.getByRole("button", {
+			name: "Choose Public Certificate",
+		});
+		fireEvent.dragOver(zone, { dataTransfer: {} });
+		expect(screen.getByRole("status")).toHaveTextContent("Drop file here");
+		fireEvent.dragLeave(zone);
+		expect(screen.getByRole("status")).toHaveTextContent(
+			"Drop a PEM file here",
+		);
+		fireEvent.drop(zone, {
 			dataTransfer: { files: [new File([pem], "certificate.pem")] },
 		});
 		await waitFor(() => expect(onChange).toHaveBeenCalledWith(pem));
@@ -76,7 +103,7 @@ describe("PemFileInput", () => {
 			/>,
 		);
 		expect(screen.getByRole("status")).toHaveTextContent(
-			"already configured",
+			"Private Key Saved",
 		);
 		expect(onChange).not.toHaveBeenCalled();
 	});

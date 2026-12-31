@@ -1009,8 +1009,8 @@ export function OAuthProviderEditor({
 						<CertificateExpiry pem={data.certificate} />
 					)}
 					<p className="text-xs leading-5 text-muted-foreground">
-						Bifrost encrypts your private key. Register the matching
-						public key or certificate with your provider.
+						Bifrost encrypts the private key and uses it to sign requests.
+						Register the public certificate with your provider. Add it here for the thumbprint and expiry date, or leave it out if your provider uses a key ID. PEM files only, up to 64 KB each.
 					</p>
 					<div className="grid gap-4 md:grid-cols-2">
 						<div className="space-y-2">

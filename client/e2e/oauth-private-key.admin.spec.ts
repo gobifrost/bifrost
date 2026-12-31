@@ -1,21 +1,36 @@
-import { generateKeyPairSync } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { test, expect } from "./fixtures/api-fixture";
 
 test("an operator configures private key JWT and edits it without retrieving the key", async ({
 	page,
 	api,
 }, testInfo) => {
-	const name = `Private Key JWT ${Date.now()}`;
+	const name = "Inventory Service";
 	const created = await api.post("/api/integrations", {
 		data: { name, authentication_method: "oauth" },
 	});
 	expect(created.ok()).toBe(true);
 	const integration = await created.json();
-	const { privateKey } = generateKeyPairSync("rsa", {
-		modulusLength: 2048,
-		privateKeyEncoding: { type: "pkcs8", format: "pem" },
-		publicKeyEncoding: { type: "spki", format: "pem" },
-	});
+	const pair = execFileSync(
+		"openssl",
+		[
+			"req",
+			"-x509",
+			"-newkey",
+			"rsa:2048",
+			"-nodes",
+			"-keyout",
+			"-",
+			"-subj",
+			"/CN=Inventory Service",
+			"-days",
+			"22",
+		],
+		{ encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+	);
+	const boundary = pair.indexOf("-----BEGIN CERTIFICATE-----");
+	const privateKey = pair.slice(0, boundary);
+	const certificate = pair.slice(boundary);
 	try {
 		await page.goto(`/integrations/${integration.id}`);
 		await page.getByRole("button", { name: /Default OAuth:/ }).click();
@@ -37,7 +52,8 @@ test("an operator configures private key JWT and edits it without retrieving the
 				name: "Private Key JWT (Certificate or Key Pair)",
 			})
 			.click();
-		await dialog.getByLabel(/Client ID/).fill("generic-service-client");
+		await page.setViewportSize({ width: 1440, height: 1500 });
+		await dialog.getByLabel(/Client ID/).fill("inventory-service");
 		await dialog
 			.getByLabel("Private Key *", { exact: true })
 			.setInputFiles({
@@ -49,11 +65,13 @@ test("an operator configures private key JWT and edits it without retrieving the
 			dialog.getByText("service-key.pem", { exact: true }),
 		).toBeVisible();
 		await dialog
-			.getByLabel("Key ID", { exact: true })
-			.fill("registered-public-key");
-		await dialog
-			.getByLabel("Assertion Audience", { exact: true })
-			.fill("https://issuer.example/");
+			.getByLabel("Public Certificate", { exact: true })
+			.setInputFiles({
+				name: "service-certificate.pem",
+				mimeType: "application/x-pem-file",
+				buffer: Buffer.from(certificate),
+			});
+		await expect(dialog.getByText(/Certificate expires/)).toBeVisible();
 		await dialog
 			.getByLabel("Token URL *", { exact: true })
 			.fill("https://issuer.example/token");
@@ -80,9 +98,29 @@ test("an operator configures private key JWT and edits it without retrieving the
 		await expect(
 			dialog.getByRole("combobox", { name: "Client Authentication" }),
 		).toContainText("Private Key JWT");
-		await expect(
-			dialog.getByText(/A credential is already configured/),
-		).toBeVisible();
+		const keyZone = dialog.getByRole("button", {
+			name: "Replace Private Key",
+		});
+		const certZone = dialog.getByRole("button", {
+			name: "Replace Public Certificate",
+		});
+		await expect(keyZone).toBeVisible();
+		await expect(certZone).toBeVisible();
+		// Compare layout pixels before the opening animation scales the dialog.
+		const [keyBox, certBox] = await keyZone
+			.or(certZone)
+			.evaluateAll((zones) =>
+				zones.map((zone) => {
+					const { offsetTop, offsetWidth, offsetHeight } =
+						zone as HTMLElement;
+					return { offsetTop, offsetWidth, offsetHeight };
+				}),
+			);
+		expect(certBox).toEqual(keyBox);
+		await testInfo.attach("private-key-jwt-edit", {
+			body: await dialog.screenshot(),
+			contentType: "image/png",
+		});
 		await page.setViewportSize({ width: 390, height: 844 });
 		await expect(
 			dialog.getByRole("button", {

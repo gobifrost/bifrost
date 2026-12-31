@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Upload } from "lucide-react";
+import { CloudUpload, FileCheck2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { Label } from "@/components/ui/label";
 
 interface PemFileInputProps {
@@ -27,6 +27,7 @@ export function PemFileInput({
 	const reader = useRef<FileReader | null>(null);
 	const [filename, setFilename] = useState("");
 	const [error, setError] = useState<string | null>(null);
+	const [dragging, setDragging] = useState(false);
 	const [reading, setReading] = useState(false);
 	useEffect(
 		() => () => {
@@ -75,58 +76,20 @@ export function PemFileInput({
 		nextReader.readAsText(file);
 	};
 
+	const populated = Boolean(configured || filename);
+	const title = label.replace(" *", "");
+	const Icon = populated && !dragging ? FileCheck2 : CloudUpload;
+
 	return (
-		<div className="space-y-2">
-			<Label htmlFor={id}>{label}</Label>
-			<div
-				className="space-y-2 rounded-[var(--bf-radius-control)] border border-dashed border-border bg-muted/20 p-4"
-				onDragOver={(event) => event.preventDefault()}
-				onDrop={(event) => {
-					event.preventDefault();
-					readFile(event.dataTransfer.files[0]);
-				}}
-			>
-				<Input
-					ref={input}
-					id={id}
-					type="file"
-					accept=".pem,.key,.crt,.cer"
-					className="sr-only"
-					tabIndex={-1}
-					disabled={disabled}
-					aria-describedby={`${id}-status`}
-					aria-invalid={!!error}
-					onChange={(event) => {
-						readFile(event.target.files?.[0]);
-						event.target.value = "";
-					}}
-				/>
-				<p
-					id={`${id}-status`}
-					className="break-all text-sm"
-					role="status"
-				>
-					{reading
-						? "Reading file…"
-						: filename ||
-							(configured
-								? "A credential is already configured. Upload a file to replace it."
-								: "Drop a PEM file here, or choose a file.")}
-				</p>
-				<Button
-					type="button"
-					variant="outline"
-					className="h-11"
-					disabled={disabled || reading}
-					onClick={() => input.current?.click()}
-				>
-					<Upload className="size-4" aria-hidden="true" /> Choose{" "}
-					{label.replace(" *", "")}
-				</Button>
-				{onRemove && (configured || filename) && (
+		<div className="min-w-0 space-y-2">
+			<div className="flex h-7 items-center justify-between gap-2">
+				<Label htmlFor={id}>{label}</Label>
+				{onRemove && populated && (
 					<Button
 						type="button"
 						variant="ghost"
+						size="xs"
+						aria-label="Remove Certificate"
 						disabled={disabled}
 						onClick={() => {
 							reader.current?.abort();
@@ -134,18 +97,75 @@ export function PemFileInput({
 							setFilename("");
 							setError(null);
 							setReading(false);
-							if (input.current) input.current.value = "";
 							onIssue(null);
 							onRemove();
 						}}
 					>
-						Remove Certificate
+						Remove
 					</Button>
 				)}
-				<p className="text-xs text-muted-foreground">
-					PEM format, up to 64 KB. File contents are never displayed.
-				</p>
 			</div>
+			<input
+				ref={input}
+				id={id}
+				type="file"
+				accept=".pem,.key,.crt,.cer"
+				hidden
+				disabled={disabled}
+				onChange={(event) => {
+					readFile(event.target.files?.[0]);
+					event.target.value = "";
+				}}
+			/>
+			<button
+				type="button"
+				aria-label={`${populated ? "Replace" : "Choose"} ${title}`}
+				aria-describedby={`${id}-status`}
+				aria-invalid={!!error}
+				disabled={disabled || reading}
+				className={cn(
+					"flex h-32 w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border-2 border-dashed px-3 text-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-60 [&>*]:pointer-events-none",
+					dragging
+						? "border-primary bg-primary/10"
+						: "border-muted-foreground/40 bg-muted/20 enabled:hover:border-primary enabled:hover:bg-primary/5",
+					error && !dragging && "border-destructive",
+				)}
+				onClick={() => input.current?.click()}
+				onDragOver={(event) => {
+					event.preventDefault();
+					if (disabled || reading) return;
+					event.dataTransfer.dropEffect = "copy";
+					setDragging(true);
+				}}
+				onDragLeave={() => setDragging(false)}
+				onDrop={(event) => {
+					event.preventDefault();
+					setDragging(false);
+					if (!reading) readFile(event.dataTransfer.files[0]);
+				}}
+			>
+				<Icon className="size-6 text-primary" aria-hidden="true" />
+				<span
+					id={`${id}-status`}
+					role="status"
+					className="max-w-full truncate text-sm font-medium"
+				>
+					{dragging
+						? "Drop file here"
+						: reading
+							? "Reading file…"
+							: filename ||
+								(configured
+									? `${title} Saved`
+									: "Drop a PEM file here")}
+				</span>
+				<span className="text-xs text-muted-foreground">
+					{populated ? "Drop a replacement or " : "or "}
+					<span className="text-primary underline underline-offset-2">
+						browse files
+					</span>
+				</span>
+			</button>
 			{error && (
 				<p role="alert" className="text-sm text-destructive">
 					{error}
