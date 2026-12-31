@@ -125,8 +125,6 @@ async def _resolve_role(client: Any, value: str) -> tuple[str, list[dict[str, An
 async def _resolve_workflow(
     client: Any, value: str
 ) -> tuple[str, list[dict[str, Any]]]:
-    items = await _get_json(client, "/api/workflows")
-
     path_ref: str | None = None
     func_ref: str | None = None
     if "::" in value:
@@ -135,6 +133,11 @@ async def _resolve_workflow(
             # Treat partially-empty "::" splits as a name lookup.
             path_ref = None
             func_ref = None
+
+    # The server narrows the list to possible matches; the exact match and the
+    # ambiguity check stay here.
+    params = {"function_name": func_ref} if func_ref else {"name": value}
+    items = await _get_json(client, "/api/workflows", params=params)
 
     def _path_matches(wf: dict[str, Any], target: str) -> bool:
         for field in ("source_file_path", "relative_file_path"):

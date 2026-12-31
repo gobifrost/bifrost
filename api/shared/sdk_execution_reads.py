@@ -355,6 +355,8 @@ async def list_sdk_workflows(
     *,
     type: str | None = None,
     is_tool: bool | None = None,
+    name: str | None = None,
+    function_name: str | None = None,
     scope: str | None = None,
     filter_by_form: UUID | None = None,
     filter_by_app: UUID | None = None,
@@ -365,7 +367,7 @@ async def list_sdk_workflows(
     Resolves the selected scope from the verified caller's original-user reach,
     then filters rows by ``workflows.read`` at the actual row organization (or
     selected organization for a shared Global fallback) before dependency
-    counts and serialization. Type /
+    counts and serialization. Exact ``name`` / ``function_name``, type /
     legacy ``is_tool`` filters, entity filters (form wins over app wins
     over agent), batch used-by counts and role IDs, and per-row
     conversion failures skipped with an error log.
@@ -405,6 +407,11 @@ async def list_sdk_workflows(
             query = query.where(WorkflowORM.type == "tool")
         else:
             query = query.where(WorkflowORM.type != "tool")
+
+    if name is not None:
+        query = query.where(WorkflowORM.name == name)
+    if function_name is not None:
+        query = query.where(WorkflowORM.function_name == function_name)
 
     if filter_by_form:
         workflow_ids = await get_form_workflow_ids(session, filter_by_form)

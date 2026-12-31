@@ -54,9 +54,11 @@ class FakeClient:
         # (status_code, payload) tuples.
         self._routes = routes
         self.calls: list[str] = []
+        self.params: list[Any] = []
 
-    async def get(self, path: str, **_: Any) -> _FakeResponse:
+    async def get(self, path: str, **kwargs: Any) -> _FakeResponse:
         self.calls.append(path)
+        self.params.append(kwargs.get("params"))
         if path not in self._routes:
             return _FakeResponse(None, status_code=404)
         entry = self._routes[path]
@@ -190,6 +192,7 @@ async def test_resolve_workflow_by_path_func() -> None:
         client, "workflow", "workflows/billing.py::run_billing_sync"
     )
     assert resolved == wf_id
+    assert client.params == [{"function_name": "run_billing_sync"}]
 
 
 @pytest.mark.asyncio
@@ -204,6 +207,22 @@ async def test_resolve_workflow_by_name_fallback() -> None:
                     "function_name": "run_billing_sync",
                     "source_file_path": "/workspace/workflows/billing.py",
                 }
+            ]
+        }
+    )
+
+    assert await resolve_ref(client, "workflow", "Billing Sync") == wf_id
+    assert client.params == [{"name": "Billing Sync"}]
+
+
+@pytest.mark.asyncio
+async def test_resolve_workflow_ignores_rows_an_older_server_did_not_filter() -> None:
+    wf_id = str(uuid4())
+    client = FakeClient(
+        {
+            "/api/workflows": [
+                {"id": str(uuid4()), "name": "Other", "function_name": "other"},
+                {"id": wf_id, "name": "Billing Sync", "function_name": "sync"},
             ]
         }
     )

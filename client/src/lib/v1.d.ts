@@ -40181,6 +40181,10 @@ export interface operations {
             query?: {
                 type?: string | null;
                 is_tool?: boolean | null;
+                /** @description Filter by exact workflow name */
+                name?: string | null;
+                /** @description Filter by exact Python function name */
+                function_name?: string | null;
                 /** @description Filter scope: omit for user's org + global, 'global' for global only, 'all' for all workflows (platform admins only), or org UUID for specific org. */
                 scope?: string | null;
                 /** @description Filter to workflows used by a specific form */
