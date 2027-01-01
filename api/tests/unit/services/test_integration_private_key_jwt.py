@@ -478,3 +478,39 @@ async def test_managed_certificate_setup_verifies_token_and_preserves_pending_on
     assert certs.renewal_status(provider) == "Verifying replacement certificate"
     await certs.configure_renewal(provider, UpdateOAuthConnectionRequest(entra_object_id=None))
     assert provider.certificate_rotation is None
+
+
+@pytest.mark.asyncio
+async def test_entra_lookup_after_verification_and_manual_retry(monkeypatch):
+    from uuid import uuid4
+    import httpx
+    from fastapi import HTTPException
+    from src.services import oauth_certificates as certs
+
+    client_id, object_id = uuid4(), uuid4()
+    provider = SimpleNamespace(
+        client_id=str(client_id), token_url=f"https://login.microsoftonline.com/{uuid4()}/oauth2/v2.0/token",
+        certificate="public", encrypted_private_key=b"encrypted", provider_metadata={},
+        oauth_flow_type="client_credentials", token_endpoint_auth_method="private_key_jwt",
+        signing_algorithm="PS256", audience=None, key_id=None, assertion_audience=None,
+        scopes=["api://inventory/.default"], certificate_rotation=None,
+    )
+    exchange = AsyncMock(side_effect=[{"access_token": value} for value in
+                                      ("resource", "graph", "resource", "graph", "resource")])
+    monkeypatch.setattr(certs, "exchange", exchange)
+    url = f"https://graph.microsoft.com/v1.0/applications(appId='{client_id}')"
+    get = AsyncMock(side_effect=[
+        httpx.Response(403, request=httpx.Request("GET", url)),
+        httpx.Response(200, json={"id": str(object_id)}, request=httpx.Request("GET", url)),
+    ])
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    auto = UpdateOAuthConnectionRequest(entra_object_id="auto")
+    with pytest.raises(HTTPException) as error:
+        await certs.configure_renewal(provider, auto)
+    assert error.value.detail == {"code": "entra_object_id_required"}
+    assert provider.certificate_rotation is None
+    assert await certs.configure_renewal(provider, auto) == {"access_token": "resource"}
+    get.assert_called_with(url, params={"$select": "id"}, headers={"Authorization": "Bearer graph"})
+    assert provider.certificate_rotation == {"object_id": str(object_id)}
+    await certs.configure_renewal(provider, UpdateOAuthConnectionRequest(entra_object_id=object_id))
+    assert get.await_count == 2

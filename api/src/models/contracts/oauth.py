@@ -69,7 +69,7 @@ class CreateOAuthConnectionRequest(BaseModel):
     )
     token_endpoint_auth_method: OAuthTokenEndpointAuthMethod | None = None
     certificate_draft_id: UUID | None = None
-    entra_object_id: UUID | None = None
+    entra_object_id: UUID | Literal["auto"] | None = None
     private_key: str | None = Field(
         default=None,
         max_length=_PRIVATE_KEY_MAX_LENGTH,
@@ -196,7 +196,7 @@ class UpdateOAuthConnectionRequest(BaseModel):
     client_secret: str | None = Field(default=None, min_length=1)
     token_endpoint_auth_method: OAuthTokenEndpointAuthMethod | None = Field(default=None)
     certificate_draft_id: UUID | None = None
-    entra_object_id: UUID | None = None
+    entra_object_id: UUID | Literal["auto"] | None = None
     private_key: str | None = Field(default=None, max_length=_PRIVATE_KEY_MAX_LENGTH, repr=False)
     certificate: str | None = Field(default=None, max_length=_CERTIFICATE_MAX_LENGTH)
     signing_algorithm: OAuthSigningAlgorithm | None = Field(default=None)

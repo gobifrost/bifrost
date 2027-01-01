@@ -3,6 +3,7 @@ import { renderWithProviders, screen } from "@/test-utils";
 import { copyToClipboard } from "@/lib/clipboard";
 import { toast } from "sonner";
 
+import { CreateOAuthConnectionDialog } from "./CreateOAuthConnectionDialog";
 import { OAuthProviderEditor } from "./OAuthProviderEditor";
 
 const { mockGetAssertionSources, mockDiscoverPersonalClient } = vi.hoisted(() => ({
@@ -651,10 +652,7 @@ describe("OAuthProviderEditor", () => {
 			screen.getByLabelText(/Directory/),
 			"22222222-2222-4222-8222-222222222222",
 		);
-		await user.type(
-			screen.getByLabelText(/Application Object ID/),
-			"33333333-3333-4333-8333-333333333333",
-		);
+		expect(screen.queryByLabelText(/Application Object ID/)).not.toBeInTheDocument();
 		await user.click(
 			screen.getByRole("button", { name: "Generate Certificate" }),
 		);
@@ -666,7 +664,7 @@ describe("OAuthProviderEditor", () => {
 			expect.objectContaining({
 				private_key: "",
 				certificate_draft_id: "draft",
-				entra_object_id: "33333333-3333-4333-8333-333333333333",
+				entra_object_id: "auto",
 				signing_algorithm: "PS256",
 				token_url:
 					"https://login.microsoftonline.com/22222222-2222-4222-8222-222222222222/oauth2/v2.0/token",
@@ -733,3 +731,39 @@ describe("OAuthProviderEditor", () => {
 vi.mock("@/services/authorization", () => ({
 	useAuthorization: () => ({ canAt: () => false }),
 }));
+
+const update = vi.hoisted(() => vi.fn());
+const existing = {
+    client_id: "11111111-1111-4111-8111-111111111111",
+    oauth_flow_type: "client_credentials",
+    token_url: "https://example.test/token",
+};
+vi.mock("@/hooks/useOAuth", () => ({
+    useCreateOAuthConnection: () => ({}),
+    useUpdateOAuthConnection: () => ({mutateAsync:update}),
+    useOAuthConnection: () => ({data:existing}),
+}));
+
+it("retains the certificate and asks for an object ID only after lookup fails", async () => {
+    const close = vi.fn();
+    update.mockRejectedValueOnce({detail:{code:"entra_object_id_required"}}).mockResolvedValueOnce({});
+    mockDiscoverPersonalClient.mockResolvedValue({data:{draft_id:"saved-draft",certificate:"public"}});
+    mockGetAssertionSources.mockResolvedValue({data:[]});
+    const {user}=renderWithProviders(<CreateOAuthConnectionDialog open onOpenChange={close} editConnectionName="Inventory" integrationId="integration-1"/>);
+    await user.click(screen.getByRole("combobox",{name:"Client Authentication"}));
+    await user.click(screen.getByRole("option",{name:"Microsoft Entra Certificate"}));
+    await user.type(screen.getByLabelText(/Directory/),"22222222-2222-4222-8222-222222222222");
+    await user.click(screen.getByRole("button",{name:"Generate Certificate"}));
+    await screen.findByRole("link",{name:"Download Certificate"});
+    expect(screen.queryByLabelText(/Application Object ID/)).not.toBeInTheDocument();
+    const verify=screen.getByRole("button",{name:"Verify and Save"});
+    await user.click(verify);
+    const id=await screen.findByLabelText(/Application Object ID/);
+    expect(update.mock.calls[0][0].body.entra_object_id).toBe("auto");
+    expect(close).not.toHaveBeenCalled();
+    const manual="33333333-3333-4333-8333-333333333333";
+    await user.type(id,manual);
+    await user.click(verify);
+    expect(update.mock.calls[1][0].body).toMatchObject({entra_object_id:manual,certificate_draft_id:"saved-draft"});
+    expect(close).toHaveBeenCalledWith(false);
+});

@@ -39,6 +39,8 @@ import { useWorkloadIdentityChanges } from "@/hooks/useWorkloadIdentityChanges";
 import { copyToClipboard } from "@/lib/clipboard";
 import { TokenEndpointAuth, type TokenMethod } from "./TokenEndpointAuth";
 import { apiClient } from "@/lib/api-client";
+import { AsnParser, AsnSerializer } from "@peculiar/asn1-schema";
+import { Certificate } from "@peculiar/asn1-x509";
 import { CertificateExpiry } from "./CertificateExpiry";
 import { toast } from "sonner";
 import type { components } from "@/lib/v1";
@@ -95,6 +97,7 @@ export interface OAuthProviderEditorProps {
 	personalOAuthEnabled?: boolean;
 	/** Required to discover the Bifrost client identity for this integration. */
 	integrationId?: string;
+	manualRegistration?: string | undefined;
 	/** Lets a parent name the verification action while assertion auth is selected. */
 	onAssertionAuthenticationChange?: (selected: boolean) => void;
 }
@@ -146,6 +149,7 @@ export function OAuthProviderEditor({
 	allowWorkloadIdentity = false,
 	personalOAuthEnabled = false,
 	integrationId,
+	manualRegistration,
 	onAssertionAuthenticationChange,
 }: OAuthProviderEditorProps) {
 	const computedInitial = useMemo<OAuthProviderData>(
@@ -352,11 +356,11 @@ export function OAuthProviderEditor({
 				![
 					data.client_id,
 					data.token_url.split("/")[3],
-					data.entra_object_id,
+					...(needsObjectId ? [data.entra_object_id] : []),
 				].every((id) => id && uuid.test(id))
 			) {
 				setSubmitError(
-					"Copy the client, tenant and object IDs from the app registration’s Overview page.",
+					"Copy the IDs from the app registration’s Overview page.",
 				);
 				return;
 			}
@@ -382,6 +386,11 @@ export function OAuthProviderEditor({
 		setSubmitError(null);
 		onSubmit({
 			...data,
+			entra_object_id: isEntra
+				? needsObjectId
+					? data.entra_object_id
+					: savedObjectId || "auto"
+				: null,
 			token_endpoint_auth_method: isPrivateKeyJwt
 				? "private_key_jwt"
 				: data.oauth_flow_type === "client_credentials" &&
@@ -475,6 +484,72 @@ export function OAuthProviderEditor({
 	const isEntra =
 		data.oauth_flow_type === "client_credentials" &&
 		clientAuthentication === "entra";
+	const savedObjectId =
+		computedInitial.client_id === data.client_id &&
+		computedInitial.token_url === data.token_url
+			? computedInitial.entra_object_id
+			: null;
+	const needsObjectId =
+		isEntra &&
+		!savedObjectId &&
+		manualRegistration === data.client_id + "|" + data.token_url;
+	const showGenerator = !!integrationId && !uploadExisting;
+	const downloadPublicKey = async (format: "pem" | "jwks") => {
+		try {
+			const der = Uint8Array.from(
+				atob(data.certificate.replace(/-----[^-]+-----|\s/g, "")),
+				(c) => c.charCodeAt(0),
+			);
+			const spki = AsnSerializer.serialize(
+				AsnParser.parse(der, Certificate).tbsCertificate
+					.subjectPublicKeyInfo,
+			);
+			const link = document.createElement("a");
+			if (format === "pem") {
+				const body = btoa(String.fromCharCode(...new Uint8Array(spki)))
+					.match(/.{1,64}/g)
+					?.join("\n");
+				link.href =
+					"data:application/x-pem-file," +
+					encodeURIComponent(
+						"-----BEGIN PUBLIC KEY-----\n" +
+							body +
+							"\n-----END PUBLIC KEY-----\n",
+					);
+				link.download = "bifrost-public.pem";
+			} else {
+				const key = await crypto.subtle.importKey(
+					"spki",
+					spki,
+					{ name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+					true,
+					["verify"],
+				);
+				const { kty, n, e } = await crypto.subtle.exportKey("jwk", key);
+				const jwks = {
+					keys: [
+						{
+							kty,
+							n,
+							e,
+							use: "sig",
+							alg: data.signing_algorithm,
+							kid: data.key_id || undefined,
+						},
+					],
+				};
+				link.href =
+					"data:application/json," +
+					encodeURIComponent(JSON.stringify(jwks, null, 2));
+				link.download = "bifrost-jwks.json";
+			}
+			link.click();
+		} catch {
+			setSubmitError(
+				"Could not export the public key. Check the certificate and use a secure browser connection.",
+			);
+		}
+	};
 	const generateCertificate = async () => {
 		setGenerating(true);
 		setSubmitError(null);
@@ -950,7 +1025,11 @@ export function OAuthProviderEditor({
 							id="client_id"
 							value={data.client_id}
 							onChange={(e) =>
-								setData({ ...data, client_id: e.target.value })
+								setData({
+									...data,
+									client_id: e.target.value,
+									entra_object_id: null,
+								})
 							}
 							placeholder="abc123..."
 							required={!isWorkloadIdentity}
@@ -975,6 +1054,7 @@ export function OAuthProviderEditor({
 								onChange={(e) =>
 									setData({
 										...data,
+										entra_object_id: null,
 										token_url:
 											"https://login.microsoftonline.com/" +
 											e.target.value.trim() +
@@ -1074,7 +1154,7 @@ export function OAuthProviderEditor({
 			)}
 			{isPrivateKeyJwt && (
 				<div className="space-y-4">
-					{isEntra && (
+					{needsObjectId && (
 						<>
 							<div className="space-y-2">
 								<Label htmlFor="app-object">
@@ -1082,6 +1162,7 @@ export function OAuthProviderEditor({
 								</Label>
 								<Input
 									id="app-object"
+									autoFocus
 									required
 									disabled={disabled}
 									value={data.entra_object_id ?? ""}
@@ -1096,11 +1177,21 @@ export function OAuthProviderEditor({
 									className="h-11"
 								/>
 								<p className="text-xs text-muted-foreground">
-									Automatic renewal starts 30 days before
-									expiry. Use the object ID from the app
-									registration.
+									Bifrost could not look up the application.
+									Copy its Object ID from App registrations →
+									Overview to enable renewal.
 								</p>
 							</div>
+						</>
+					)}
+					{isEntra && (
+						<p className="text-sm text-muted-foreground">
+							Bifrost automatically renews the certificate 30 days
+							before expiry.
+						</p>
+					)}
+					{integrationId && (
+						<>
 							<div className="rounded-lg border p-4 space-y-3">
 								<div className="flex items-center justify-between gap-2">
 									<span className="text-sm font-medium">
@@ -1137,11 +1228,19 @@ export function OAuthProviderEditor({
 											/>
 										)}
 										<p className="text-sm text-muted-foreground">
-											{data.certificate_draft_id
-												? "Upload the .cer file in Entra under Certificates & secrets → Certificates, then verify within 30 minutes."
-												: data.certificate
-													? "The private key stays in Bifrost. Your current certificate remains active until a replacement is verified."
-													: "Bifrost keeps the private key encrypted. Upload only the public certificate to your Entra app."}
+											{!isEntra
+												? data.certificate_draft_id
+													? "Register the public certificate or key with your provider and save within 30 minutes. Replace it manually before expiry."
+													: data.certificate
+														? "Register the public certificate or key with your provider. Certificate renewal is manual."
+														: data.has_private_key
+															? "Your private key is saved. Generate a replacement only when you’re ready to register it."
+															: "Bifrost keeps the private key encrypted. Register the public certificate or key with your provider."
+												: data.certificate_draft_id
+													? "Upload the .cer file in Entra under Certificates & secrets → Certificates, then verify within 30 minutes."
+													: data.certificate
+														? "The private key stays in Bifrost. Your current certificate remains active until a replacement is verified."
+														: "Bifrost keeps the private key encrypted. Upload only the public certificate to your Entra app."}
 										</p>
 										<div className="flex flex-wrap gap-2">
 											{data.certificate && (
@@ -1151,13 +1250,22 @@ export function OAuthProviderEditor({
 													asChild
 												>
 													<a
-														download="bifrost.cer"
+														download={
+															isEntra
+																? "bifrost.cer"
+																: "bifrost.pem"
+														}
 														href={
-															"data:application/pkix-cert;base64," +
-															data.certificate.replace(
-																/-----[^-]+-----|\s/g,
-																"",
-															)
+															!isEntra
+																? "data:application/x-pem-file," +
+																	encodeURIComponent(
+																		data.certificate,
+																	)
+																: "data:application/pkix-cert;base64," +
+																	data.certificate.replace(
+																		/-----[^-]+-----|\s/g,
+																		"",
+																	)
 														}
 													>
 														Download Certificate
@@ -1178,7 +1286,8 @@ export function OAuthProviderEditor({
 											>
 												{generating
 													? "Generating…"
-													: data.certificate
+													: data.certificate ||
+														  data.has_private_key
 														? "Generate Replacement"
 														: "Generate Certificate"}
 											</Button>
@@ -1188,7 +1297,7 @@ export function OAuthProviderEditor({
 							</div>
 						</>
 					)}
-					{(!isEntra || uploadExisting) && (
+					{!showGenerator && (
 						<>
 							<div className="grid gap-4 md:grid-cols-2">
 								<PemFileInput
@@ -1273,6 +1382,28 @@ export function OAuthProviderEditor({
 							</div>
 						) : (
 							<>
+								{data.certificate && (
+									<div className="flex gap-2 flex-wrap">
+										<Button
+											variant="outline"
+											type="button"
+											onClick={() =>
+												downloadPublicKey("pem")
+											}
+										>
+											Download Public Key
+										</Button>
+										<Button
+											variant="outline"
+											type="button"
+											onClick={() =>
+												downloadPublicKey("jwks")
+											}
+										>
+											Download JWKS
+										</Button>
+									</div>
+								)}
 								<div className="grid gap-4 md:grid-cols-2">
 									<div className="space-y-2">
 										<Label htmlFor="signing_algorithm">

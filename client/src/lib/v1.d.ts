@@ -17899,7 +17899,7 @@ export interface components {
             /** Certificate Draft Id */
             certificate_draft_id?: string | null;
             /** Entra Object Id */
-            entra_object_id?: string | null;
+            entra_object_id?: string | "auto" | null;
             /**
              * Private Key
              * @description Unencrypted RSA private-key PEM for private_key_jwt; never returned
@@ -33783,7 +33783,7 @@ export interface components {
             /** Certificate Draft Id */
             certificate_draft_id?: string | null;
             /** Entra Object Id */
-            entra_object_id?: string | null;
+            entra_object_id?: string | "auto" | null;
             /** Private Key */
             private_key?: string | null;
             /** Certificate */

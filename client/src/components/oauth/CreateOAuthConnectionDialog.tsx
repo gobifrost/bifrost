@@ -1,3 +1,4 @@
+import { isObjectIdRequired } from "./entraLookup";
 import { useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -63,10 +64,12 @@ export function CreateOAuthConnectionDialog({
 		error: unknown;
 		refetch: () => Promise<unknown>;
 	};
+	const [manualRegistration, setManualRegistration] = useState<string>();
 	const [submitError, setSubmitError] = useState<string | null>(null);
 	const [usesAssertionAuthentication, setUsesAssertionAuthentication] =
 		useState(false);
 
+	if (!open && manualRegistration) setManualRegistration(undefined);
 	const initialValues = useMemo<
 		Partial<OAuthProviderData> | undefined
 	>(() => {
@@ -200,6 +203,10 @@ export function CreateOAuthConnectionDialog({
 
 			onOpenChange(false);
 		} catch (error) {
+			if (data.entra_object_id === "auto" && isObjectIdRequired(error)) {
+				setManualRegistration(data.client_id + "|" + data.token_url);
+				return;
+			}
 			setSubmitError(
 				getErrorMessage(
 					error,
@@ -293,6 +300,7 @@ export function CreateOAuthConnectionDialog({
 									flowType="authorization_code"
 									initialValues={initialValues}
 									onSubmit={handleSubmit}
+									manualRegistration={manualRegistration}
 									redirectUri={redirectUri}
 									isEditMode={isEditMode}
 									allowWorkloadIdentity

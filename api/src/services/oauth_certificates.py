@@ -163,6 +163,26 @@ async def exchange(
     return result
 
 
+async def lookup_object_id(provider: OAuthProvider, verified: dict) -> str:
+    """Resolve only this registration. No directory permission is requested."""
+    assert provider.encrypted_private_key and provider.certificate
+    try:
+        token = verified if provider.scopes == [GRAPH_SCOPE] else await exchange(
+            provider, provider.encrypted_private_key.decode(), provider.certificate, [GRAPH_SCOPE]
+        )
+        client_id = UUID(provider.client_id)
+        async with httpx.AsyncClient(timeout=5) as client:
+            response = await client.get(
+                f"https://graph.microsoft.com/v1.0/applications(appId='{client_id}')",
+                params={"$select": "id"},
+                headers={"Authorization": f"Bearer {token['access_token']}"},
+            )
+            response.raise_for_status()
+            return str(UUID(str(response.json()["id"])))
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        raise HTTPException(422, {"code": "entra_object_id_required"}) from None
+
+
 async def configure_renewal(provider: OAuthProvider, request: Request) -> dict | None:
     state = provider.certificate_rotation or {}
     object_id = (
@@ -186,6 +206,8 @@ async def configure_renewal(provider: OAuthProvider, request: Request) -> dict |
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    if object_id == "auto":
+        object_id = await lookup_object_id(provider, result)
     if request.private_key or state.get("object_id") != object_id:
         provider.certificate_rotation = {"object_id": object_id}
     return result

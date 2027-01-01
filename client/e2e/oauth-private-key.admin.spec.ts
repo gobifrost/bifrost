@@ -57,9 +57,7 @@ test("an operator configures private key JWT and edits it without retrieving the
 		await dialog
 			.getByLabel(/Directory/)
 			.fill("22222222-2222-4222-8222-222222222222");
-		await dialog
-			.getByLabel(/Application Object ID/)
-			.fill("33333333-3333-4333-8333-333333333333");
+		await expect(dialog.getByLabel(/Application Object ID/)).toHaveCount(0);
 		await dialog
 			.getByRole("button", { name: "Generate Certificate" })
 			.click();
@@ -84,6 +82,31 @@ test("an operator configures private key JWT and edits it without retrieving the
 			.click();
 		await page.setViewportSize({ width: 1440, height: 1500 });
 		await dialog.getByLabel(/Client ID/).fill("inventory-service");
+		await dialog
+			.getByRole("button", { name: "Generate Certificate" })
+			.click();
+		await expect(
+			dialog.getByRole("link", { name: "Download Certificate" }),
+		).toHaveAttribute("download", "bifrost.pem");
+		await testInfo.attach("generic-setup", {
+			body: await dialog.screenshot(),
+			contentType: "image/png",
+		});
+		await dialog.getByText("Advanced", { exact: true }).click();
+		for (const name of ["Download Public Key", "Download JWKS"]) {
+			const download = page.waitForEvent("download");
+			await dialog.getByRole("button", { name }).click();
+			const file = await download;
+			expect(file.suggestedFilename()).toBe(
+				name === "Download JWKS"
+					? "bifrost-jwks.json"
+					: "bifrost-public.pem",
+			);
+		}
+		await dialog.getByText("Advanced", { exact: true }).click();
+		await dialog
+			.getByRole("button", { name: "Use Existing Certificate" })
+			.click();
 		await dialog
 			.getByLabel("Private Key *", { exact: true })
 			.setInputFiles({
@@ -128,6 +151,9 @@ test("an operator configures private key JWT and edits it without retrieving the
 		await expect(
 			dialog.getByRole("combobox", { name: "Client Authentication" }),
 		).toContainText("Private Key JWT");
+		await dialog
+			.getByRole("button", { name: "Use Existing Certificate" })
+			.click();
 		const keyZone = dialog.getByRole("button", {
 			name: "Replace Private Key",
 		});

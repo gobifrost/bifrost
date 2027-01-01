@@ -4,13 +4,18 @@ Use **Microsoft Entra Certificate** for an integration with the Client Credentia
 
 ## Set up the connection
 
-1. In the app registration’s **Overview**, copy the application (client) ID, directory (tenant) ID and object ID. Use the object ID of the app registration in its home tenant. The enterprise application has a different object ID.
+1. In the app registration’s **Overview**, copy the application (client) ID and directory (tenant) ID from the home tenant.
 2. Enter those IDs in Bifrost. **Advanced** defaults to the Microsoft Graph scope. For another resource, enter its application ID URI followed by `/.default`. Grant the app the permissions its workload needs on that resource.
 3. Choose **Generate Certificate** and download the public certificate. Bifrost encrypts the private key on the server. The setup draft expires after 30 minutes. If the tenant requires a certificate from a particular issuer, check its policy before using a self-signed certificate.
 4. In **Certificates & secrets → Certificates**, upload the downloaded `.cer` file. Return to Bifrost and choose **Verify and Save**. Verification requests a token for the selected resource. It cannot confirm that future key changes will be allowed by tenant policy.
-5. Check the connection for its certificate expiry and scheduled renewal date.
+5. Bifrost tries to [look up the application object ID](https://learn.microsoft.com/en-us/graph/api/application-get?view=graph-rest-1.0) by client ID. If this fails, copy **Object ID** from the app registration’s **Overview** and verify again. The enterprise application has a different object ID. The certificate stays in the form. No extra directory permission is needed for manual entry.
+6. Check the connection for its certificate expiry and scheduled renewal date.
 
 For an existing certificate, choose **Use Existing Certificate** and provide the matching RSA private key and public certificate in PEM format. Subsequent automatic renewals use self-signed certificates.
+
+## Other providers
+
+Select **Private Key JWT** and generate a certificate or upload an existing credential. Download the public certificate in PEM format, or open **Advanced** for public key and JWKS downloads. Set the algorithm and any provider-assigned key ID before exporting JWKS. Register the public material with the provider and save the connection. A downloaded JWKS is a snapshot. Replace the certificate manually before expiry.
 
 ## Permissions and recovery
 
