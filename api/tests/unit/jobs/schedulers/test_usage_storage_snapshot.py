@@ -115,3 +115,51 @@ async def test_snapshot_keeps_table_and_file_scopes_separate(db_session):
         next(row for row in files if row.solution_id == solution_id).organization_id
         == org_one
     )
+
+
+@pytest.mark.asyncio
+async def test_snapshot_measures_documents_across_pages(db_session, monkeypatch):
+    from src.jobs.schedulers import usage_storage_snapshot
+
+    org_id = uuid4()
+    db_session.add(Organization(id=org_id, name="Paged org", created_by="test"))
+    await db_session.flush()
+    first, second, empty = (
+        Table(id=uuid4(), name=name, organization_id=org_id) for name in ("first", "second", "empty")
+    )
+    # Ids whose order depends on the collation, and the same ids in both tables,
+    # so a page can end inside a table or exactly at its last document.
+    documents = {
+        first.id: ["a", "B", "_c", "10", "9"],
+        second.id: ["a", "B", "z"],
+    }
+    db_session.add_all([first, second, empty])
+    db_session.add_all(
+        Document(table_id=table_id, id=doc_id, data={"body": "x" * index})
+        for table_id, ids in documents.items()
+        for index, doc_id in enumerate(ids)
+    )
+    await db_session.commit()
+
+    async def snapshot(per_page: int) -> dict:
+        monkeypatch.setattr(usage_storage_snapshot, "_DOCUMENTS_PER_PAGE", per_page)
+        with patch.object(
+            usage_storage_snapshot, "get_db_context", return_value=_DbContext(db_session)
+        ):
+            await usage_storage_snapshot.refresh_usage_storage_daily()
+        await db_session.commit()
+        mine = select(TableStorageDaily).where(TableStorageDaily.organization_id == org_id)
+        rows = (await db_session.execute(mine)).scalars().all()
+        return {row.table_id: (row.document_count, row.logical_bytes) for row in rows}
+
+    whole = await snapshot(1_000)
+    assert {table_id: count for table_id, (count, _) in whole.items()} == {
+        first.id: 5,
+        second.id: 3,
+        empty.id: 0,
+    }
+    # {"body": ""} is 12 bytes as text, plus one for each character of the body.
+    assert whole[first.id][1] == 5 * 12 + 10
+    assert whole[second.id][1] == 3 * 12 + 3
+    for per_page in (1, 2, 3, 8):
+        assert await snapshot(per_page) == whole
