@@ -253,7 +253,7 @@ class TestWorkflowsUpdateRunAs:
         result = _workflows(["update", "Sync Invoices", "--run-as", "contoso nightly"])
         assert result.exit_code == 0, result.output
         assert fake_client.calls == [
-            ("GET", "/api/workflows", None),
+            ("GET", "/api/workflows", {"name": "Sync Invoices"}),
             ("GET", "/api/identities", None),
             ("PATCH", f"/api/workflows/{WORKFLOW_ID}", {"run_identity_id": NIGHTLY_IDENTITY_ID}),
         ]
@@ -307,7 +307,7 @@ class TestWorkflowsRecommendations:
         result = _workflows(["recommendations", "Sync Invoices"])
         assert result.exit_code == 0, result.output
         assert fake_client.calls == [
-            ("GET", "/api/workflows", None),
+            ("GET", "/api/workflows", {"name": "Sync Invoices"}),
             ("GET", f"/api/workflows/{WORKFLOW_ID}/recommended-access", None),
             ("GET", "/api/identities", None),
             ("GET", "/api/roles", None),

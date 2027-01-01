@@ -220,7 +220,7 @@ class TestUsersAccessCheck:
         assert result.exit_code == 0, result.output
         assert fake_client.calls == [
             ("GET", "/api/organizations", None),
-            ("GET", "/api/workflows", None),
+            ("GET", "/api/workflows", {"name": "Sync Invoices"}),
             (
                 "POST",
                 f"/api/users/{USER_ID}/access/check",

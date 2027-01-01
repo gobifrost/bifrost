@@ -235,6 +235,24 @@ class TestListSdkWorkflows:
         names = [w.name for w in result if w.name.startswith("reads-pin-")]
         assert names == ["reads-pin-org"]
 
+    async def test_name_and_function_name_match_exactly(self, db_session):
+        admin = await _seed_user(db_session, is_superuser=True)
+        org = await _seed_org(db_session)
+        global_row = await _seed_workflow(db_session, "reads-named")
+        org_row = await _seed_workflow(
+            db_session, "reads-named", org_id=org.id, function_name="reads_named_org"
+        )
+        await _seed_workflow(db_session, "reads-named-too")
+        principal = _admin(user_id=admin.id)
+
+        by_name = await list_sdk_workflows(db_session, principal, name="reads-named")
+        by_function = await list_sdk_workflows(
+            db_session, principal, function_name=org_row.function_name
+        )
+
+        assert {w.id for w in by_name} == {str(global_row.id), str(org_row.id)}
+        assert [w.id for w in by_function] == [str(org_row.id)]
+
     async def test_invalid_scope_raises_422(self, db_session):
         with pytest.raises(SdkExecutionReadError) as exc_info:
             await list_sdk_workflows(db_session, _admin(), scope="nope")

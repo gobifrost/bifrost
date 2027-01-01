@@ -90,6 +90,20 @@ def test_workflows_list_contains_seeded_workflow(
     assert f"sdk_reads_history_{seeded_sdk_reads['tag']}" in names
 
 
+def test_workflows_list_filters_by_exact_name(
+    e2e_client,
+    platform_admin,
+    seeded_sdk_reads,
+):
+    name = f"sdk_reads_history_{seeded_sdk_reads['tag']}"
+    for params, expected in (({"name": name}, [name]), ({"name": name[:-1]}, [])):
+        response = e2e_client.get(
+            "/api/workflows", params=params, headers=platform_admin.headers
+        )
+        assert response.status_code == 200, response.text
+        assert [item["name"] for item in response.json()] == expected
+
+
 def test_workflows_list_global_scope_and_bad_scope(
     e2e_client,
     platform_admin,

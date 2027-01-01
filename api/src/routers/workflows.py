@@ -198,6 +198,10 @@ async def list_workflows(
     db: DbSession,
     type: str | None = None,
     is_tool: bool | None = None,  # Deprecated, use type="tool" instead
+    name: str | None = Query(None, description="Filter by exact workflow name"),
+    function_name: str | None = Query(
+        None, description="Filter by exact Python function name"
+    ),
     scope: str | None = Query(
         None,
         description="Filter scope: omit for user's org + global, 'global' for global only, "
@@ -234,6 +238,8 @@ async def list_workflows(
     Args:
         type: Filter by workflow type ('workflow', 'tool', 'data_provider').
         is_tool: [Deprecated] Use type="tool" instead. Filter by tool-enabled workflows.
+        name: Exact workflow name to filter by.
+        function_name: Exact Python function name to filter by.
         scope: Organization scope filter. Omit for all (platform admins only).
         filter_by_form: Form UUID to filter workflows by.
         filter_by_app: App UUID to filter workflows by.
@@ -247,6 +253,8 @@ async def list_workflows(
             user,
             type=type,
             is_tool=is_tool,
+            name=name,
+            function_name=function_name,
             scope=scope,
             filter_by_form=filter_by_form,
             filter_by_app=filter_by_app,
