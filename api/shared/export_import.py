@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload, with_loader_criteria
+from sqlalchemy.orm import defer, selectinload, with_loader_criteria
 
 from shared.policies.probe import make_seed_admin_bypass
 from shared.claims.preresolve import preresolve_for_policies
@@ -741,7 +741,7 @@ async def import_integrations(
                     .options(
                         selectinload(Integration.config_schema),
                         selectinload(Integration.mappings),
-                        selectinload(Integration.oauth_provider).defer(OAuthProvider.encrypted_client_secret),
+                        selectinload(Integration.oauth_provider).load_only(OAuthProvider.id),
                     )
                     .where(identity, Integration.is_deleted.is_(False))
                 )
@@ -1077,10 +1077,26 @@ async def _import_oauth_provider(
         f"{integration.name}/oauth/{oauth_item.provider_name}",
     )
 
-    if integration.oauth_provider is not None:
-        require_permission(caller, "integrations.readwrite", integration.oauth_provider.organization_id)
-        require_permission(caller, "secrets.read", integration.oauth_provider.organization_id)
+    # The editor or renewal sweep may have committed while we imported mappings.
+    # Check the current registration under the same row lock used by both.
+    op = await db.scalar(
+        select(OAuthProvider)
+        .where(OAuthProvider.integration_id == integration.id)
+        .options(defer(OAuthProvider.encrypted_client_secret))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if op is not None:
+        require_permission(caller, "integrations.readwrite", op.organization_id)
+        require_permission(caller, "secrets.read", op.organization_id)
     require_permission(caller, "secrets.read", org_id)
+    if op is not None and op.certificate_rotation is not None:
+        # A legacy export may omit the auth method. Only an explicit editor
+        # change can switch away from a locally verified Entra registration.
+        result.warnings.append(
+            f"{integration.name}: kept the managed Entra certificate. Use the connection editor to change it."
+        )
+        return
     # Decode encrypted secret
     encrypted_secret_bytes = base64.b64decode(oauth_item.encrypted_client_secret) if oauth_item.encrypted_client_secret else b""
 
@@ -1103,12 +1119,7 @@ async def _import_oauth_provider(
         except Exception as exc:
             raise ValueError("Could not re-encrypt the imported OAuth client secret") from exc
 
-    if integration.oauth_provider:
-        # Update existing
-        op = integration.oauth_provider
-        if oauth_item.token_endpoint_auth_method == "private_key_jwt" and op.certificate_rotation:
-            # Only the verified connection editor may retarget a managed registration.
-            return
+    if op is not None:
         op.provider_name = oauth_item.provider_name
         op.display_name = oauth_item.display_name
         op.oauth_flow_type = oauth_item.oauth_flow_type

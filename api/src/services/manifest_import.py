@@ -2271,8 +2271,9 @@ class ManifestResolver:
             ).on_conflict_do_update(
                 constraint="uq_oauth_providers_integration_id",
                 # A managed registration is verified locally and rotates outside
-                # Git. A stale export must not redirect it or restore an old key.
-                where=OAuthProvider.certificate_rotation.is_(None) if uses_key else None,
+                # Git. Older manifests default to a client secret and must not
+                # replace this registration or discard its active or staged key.
+                where=OAuthProvider.certificate_rotation.is_(None),
                 set_={
                     "display_name": op_data.display_name,
                     "oauth_flow_type": op_data.oauth_flow_type,

@@ -403,24 +403,37 @@ def test_certificate_must_match_and_contain_no_other_pem():
 
 
 @pytest.mark.asyncio
-async def test_workspace_import_preserves_an_existing_private_key():
+@pytest.mark.parametrize("auth_fields", [
+    {"token_endpoint_auth_method": "private_key_jwt"},
+    {},
+    {"token_endpoint_auth_method": "client_secret_post", "encrypted_client_secret": "YQ=="},
+])
+async def test_workspace_import_preserves_an_existing_private_key(auth_fields):
+    from uuid import uuid4
+
     from shared.export_import import _import_oauth_provider
     from src.models.contracts.export_import import ImportResult, OAuthProviderExportItem
 
+    rotation = {"object_id": "app", "pending": {"encrypted": "pending-key"}}
     provider = SimpleNamespace(organization_id=None, encrypted_private_key=b"retained-encrypted-key",
-                               certificate_rotation={"object_id": "app"}, certificate="active",
+                               certificate_rotation=rotation, certificate="active",
                                client_id="local", token_url="https://issuer.example/token")
-    integration = SimpleNamespace(name="JWT integration", oauth_provider=provider)
+    integration = SimpleNamespace(id=uuid4(), name="JWT integration")
+    db = AsyncMock()
+    db.scalar.return_value = provider
     item = OAuthProviderExportItem(
         provider_name="jwt-integration", client_id="client-id",
-        encrypted_client_secret="", token_endpoint_auth_method="private_key_jwt",
+        **{"encrypted_client_secret": "", **auth_fields},
     )
+    result = ImportResult(entity_type="integrations")
     with (
         patch("shared.export_import._resolve_org_id", new=AsyncMock(return_value=None)),
         patch("shared.export_import.require_permission"),
     ):
-        await _import_oauth_provider(AsyncMock(), object(), integration, item, None, ImportResult(entity_type="integrations"))
+        await _import_oauth_provider(db, object(), integration, item, None, result)
+    assert "kept the managed Entra certificate" in result.warnings[0]
     assert provider.encrypted_private_key == b"retained-encrypted-key"
+    assert provider.certificate_rotation == rotation
     assert provider.certificate == "active"
     assert provider.client_id == "local" and provider.token_url == "https://issuer.example/token"
 
@@ -560,6 +573,64 @@ async def test_entra_lookup_after_verification_and_manual_retry(monkeypatch):
     assert provider.certificate_rotation == {"object_id": str(object_id)}
     await certs.configure_certificate(provider, UpdateOAuthConnectionRequest(entra_object_id=object_id))
     assert get.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old_expired", [False, True])
+async def test_lost_registration_response_without_graph_read_verifies_staged_key(monkeypatch, old_expired):
+    from uuid import uuid4
+
+    import httpx
+
+    from src.services import oauth_certificates as certs
+
+    private, pem, _ = _key_and_certificate()
+    old_id = str(uuid4())
+    provider = SimpleNamespace(
+        provider_metadata={}, certificate=pem, encrypted_private_key=encrypt_secret(private).encode(),
+        client_id=str(uuid4()), token_url=f"https://login.microsoftonline.com/{uuid4()}/oauth2/v2.0/token",
+        oauth_flow_type="client_credentials", token_endpoint_auth_method="private_key_jwt",
+        key_id=None, assertion_audience=None, signing_algorithm="PS256",
+        scopes=["api://inventory/.default"], audience=None,
+        certificate_rotation={"object_id": str(uuid4()), "key_id": old_id},
+    )
+    now = datetime.now(timezone.utc)
+    assert await certs.prepare_replacement(provider, now)
+    staged = provider.certificate_rotation["registering"]
+    if old_expired:
+        now += timedelta(days=2)
+    read = AsyncMock(side_effect=httpx.HTTPStatusError(
+        "Forbidden", request=httpx.Request("GET", "https://graph.microsoft.com"),
+        response=httpx.Response(403),
+    ))
+    post = AsyncMock()
+    monkeypatch.setattr(certs, "_read_registration", read)
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    accepted = False
+
+    async def exchange(_provider, encrypted, certificate, scopes):
+        if certificate == pem:
+            assert scopes == [certs.GRAPH_SCOPE]
+            return {"access_token": "graph"}
+        assert (encrypted, certificate, scopes) == (staged["encrypted"], staged["certificate"], provider.scopes)
+        if not accepted:
+            raise ValueError("Candidate not yet accepted")
+        return {"access_token": "verified"}
+
+    monkeypatch.setattr(certs, "exchange", exchange)
+    with pytest.raises(ValueError, match="Candidate not yet accepted"):
+        await certs.rotate(provider, now)
+    assert provider.certificate == pem
+    assert provider.certificate_rotation["registering"] == staged
+    accepted = True
+    await certs.rotate(provider, now)
+    post.assert_not_awaited()
+    assert provider.certificate == staged["certificate"]
+    assert provider.encrypted_private_key == staged["encrypted"].encode()
+    assert provider.certificate_rotation["retire_id"] == old_id
+    assert "key_id" not in provider.certificate_rotation
+    assert "registering" not in provider.certificate_rotation
+    assert certs.renewal_status(provider).status == "scheduled"
 
 
 @pytest.mark.asyncio

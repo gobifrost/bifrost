@@ -100,6 +100,18 @@ async def test_private_key_jwt_manifest_import_round_trip(db_session: AsyncSessi
     assert "encrypted_private_key" not in serialized
     assert retained_key.decode() not in serialized
 
+    # A pre-certificate manifest has no auth method and defaults to client_secret_post.
+    manifest.oauth_provider = ManifestOAuthProvider(
+        provider_name=provider.provider_name, oauth_flow_type="client_credentials",
+        client_id="legacy-client", token_url="https://legacy.example/token",
+    )
+    await resolver._resolve_integration(manifest.name, manifest)
+    await db_session.refresh(provider)
+    assert provider.token_endpoint_auth_method == "private_key_jwt"
+    assert provider.client_id == "service-client"
+    assert provider.encrypted_private_key == retained_key
+    assert provider.certificate_rotation["pending"]["encrypted"] == "opaque-candidate"
+
 
 # =============================================================================
 # Sample Content

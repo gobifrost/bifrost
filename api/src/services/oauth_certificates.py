@@ -330,43 +330,62 @@ async def prepare_replacement(provider: OAuthProvider, now: datetime) -> bool:
     return True
 
 
+async def _activate_replacement(
+    provider: OAuthProvider, state: dict, replacement: dict, now: datetime,
+) -> None:
+    """Prove the replacement works for the configured resource before switching."""
+    await exchange(provider, replacement["encrypted"], replacement["certificate"], provider.scopes)
+    previous_id = state.pop("key_id", None)
+    if previous_id:
+        state.update(retire_id=previous_id, retire_after=(now + timedelta(days=1)).isoformat())
+    # A verified key whose Graph ID couldn't be recovered expires in place.
+    # Never associate it with the previous key's ID or guess which key to remove.
+    if replacement.get("key_id"):
+        state["key_id"] = replacement["key_id"]
+    provider.encrypted_private_key = replacement["encrypted"].encode()
+    provider.certificate = replacement["certificate"]
+    state["last_renewed_at"] = now.isoformat()
+
+
 async def rotate(provider: OAuthProvider, now: datetime, *, first_attempt: bool = False) -> None:
-    """Advance one external step. Only a verified replacement can become active."""
+    """Advance registration, verification or retirement for one connection."""
     state = dict(provider.certificate_rotation or {})
     validate_entra(provider)
     expires = certificate_expiry(provider.certificate)
     if state.get("pending"):
         # The replacement may still work if the previous key expired between sweeps.
-        pending = state.pop("pending")
-        await exchange(provider, pending["encrypted"], pending["certificate"], provider.scopes)
-        if state.get("key_id"):
-            state.update(
-                retire_id=state["key_id"],
-                retire_after=(now + timedelta(days=1)).isoformat(),
-            )
-        provider.encrypted_private_key = pending["encrypted"].encode()
-        provider.certificate = pending["certificate"]
-        state["key_id"] = pending["key_id"]
-        state["last_renewed_at"] = now.isoformat()
-    elif not expires or expires <= now:
-        raise ValueError("Expired certificate")
+        await _activate_replacement(provider, state, state.pop("pending"), now)
     elif state.get("registering"):
         candidate = state.pop("registering")
-        result = await graph_action(
-            provider,
-            "addKey",
-            {
-                "keyCredential": {
-                    "type": "AsymmetricX509Cert",
-                    "usage": "Verify",
-                    "key": _graph_certificate(candidate["certificate"]),
-                    "displayName": "Bifrost OAuth",
+        try:
+            if not expires or expires <= now:
+                raise ValueError("Expired certificate")
+            result = await graph_action(
+                provider,
+                "addKey",
+                {
+                    "keyCredential": {
+                        "type": "AsymmetricX509Cert",
+                        "usage": "Verify",
+                        "key": _graph_certificate(candidate["certificate"]),
+                        "displayName": "Bifrost OAuth",
+                    },
+                    "passwordCredential": None,
                 },
-                "passwordCredential": None,
-            },
-            reconcile=not first_attempt,
-        )
-        state["pending"] = {**candidate, "key_id": str(UUID(str(result["keyId"])))}
+                reconcile=not first_attempt,
+            )
+            key_id = str(UUID(str(result["keyId"])))
+        except (ValueError, KeyError, httpx.HTTPError):
+            if first_attempt:
+                raise
+            # addKey may have succeeded even if we lost its response. A tenant
+            # can disallow registration reads, or the previous key may have
+            # expired. In either case the token endpoint can still verify it.
+            await _activate_replacement(provider, state, candidate, now)
+        else:
+            state["pending"] = {**candidate, "key_id": key_id}
+    elif not expires or expires <= now:
+        raise ValueError("Expired certificate")
     elif state.get("retire_id") and now >= datetime.fromisoformat(state["retire_after"]):
         await graph_action(
             provider, "removeKey", {"keyId": state.pop("retire_id")},
