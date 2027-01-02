@@ -49,7 +49,8 @@ async def test_user_datetime_roundtrip(db_session: AsyncSession):
         organization_id=PROVIDER_ORG_ID,
     )
     db_session.add(user)
-    await db_session.commit()
+    await db_session.flush()
+    db_session.expunge(user)
 
     # Retrieve it
     result = await db_session.execute(select(User).where(User.id == user.id))
