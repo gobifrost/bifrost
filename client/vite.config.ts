@@ -336,6 +336,11 @@ export default defineConfig({
 				changeOrigin: true,
 				ws: true,
 			},
+			// The debug worker uses this proxy for both signed file URLs and its control socket.
+			"/api/worker-control": {
+				target: process.env.WS_URL || "ws://localhost:8000",
+				ws: true,
+			},
 			"/api": {
 				target: process.env.API_URL || "http://localhost:8000",
 				changeOrigin: true,
