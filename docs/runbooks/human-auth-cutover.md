@@ -30,6 +30,12 @@ someone based on a legacy administrator flag. The migration rechecks under
 lock and moves verified administrators without a home to the provider
 organization. Global identities and system accounts keep their scope.
 
+On v2.4.0, the profile form hides the organization field for administrators.
+For a reviewed local administrator, an authorized platform admin can send
+`PATCH /api/users/{user_id}` with only `organization_id` set to the verified
+provider organization ID. Leave roles untouched and verify the effective
+grants afterward. For managed accounts, use the managing connection.
+
 If Compose has replaced the old API when initialization stops, restore the
 previous version with `docker compose up -d` using your recorded image pins.
 Verify sign-in before correcting accounts. If initialization reports a lock
