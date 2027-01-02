@@ -1,0 +1,10 @@
+{
+  "key": "pr:1903",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Release preparation and metadata maintenance.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1903"]
+  }
+}
