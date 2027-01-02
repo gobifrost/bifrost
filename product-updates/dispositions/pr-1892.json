@@ -1,0 +1,12 @@
+{
+  "key": "pr:1892",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Account security maintenance.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1892"
+    ]
+  }
+}
