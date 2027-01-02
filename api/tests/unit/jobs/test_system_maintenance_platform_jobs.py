@@ -84,3 +84,28 @@ async def test_file_index_reconciliation_is_a_durable_singleton(
 
 async def _completed() -> None:
     return None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trigger, target", [("manual", False), ("automatic", True)])
+async def test_only_unscoped_automatic_token_sweeps_rotate_certificates(monkeypatch, trigger, target):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from src.jobs.schedulers import oauth_token_refresh
+    from src.services import oauth_certificates
+
+    refresh = AsyncMock(return_value={"refreshed_successfully": 1})
+    rotate = AsyncMock()
+    monkeypatch.setattr(oauth_token_refresh, "run_refresh_job", refresh)
+    monkeypatch.setattr(oauth_certificates, "renew_certificates", rotate)
+    payload = system_maintenance.OAuthRefreshPayload(
+        trigger_type=trigger, token_id=uuid4() if target else None
+    )
+    context = SimpleNamespace(requested_by_email=None, report=AsyncMock(), log=AsyncMock())
+
+    await system_maintenance.run_oauth_refresh(context, payload)
+
+    refresh.assert_awaited_once()
+    rotate.assert_not_awaited()

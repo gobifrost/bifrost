@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 from shared.sdk_integrations import build_oauth_data
-from src.core.security import encrypt_secret
+from src.core.security import decrypt_secret, encrypt_secret
 from src.models.contracts.oauth import UpdateOAuthConnectionRequest
 from src.services.oauth_provider import (
     OAuthProviderClient,
@@ -283,7 +283,7 @@ async def test_sdk_auto_refresh_returns_only_access_credentials_not_private_key(
             None,
             "tenant",
             lambda *, url, entity_id, defaults: url.replace("{entity_id}", entity_id),
-            lambda value: __import__("src.core.security", fromlist=["decrypt_secret"]).decrypt_secret(value),
+            decrypt_secret,
             can_read_secrets=True,
         )
     assert data["access_token"] == "fresh"
@@ -291,7 +291,40 @@ async def test_sdk_auto_refresh_returns_only_access_credentials_not_private_key(
     assert private_key not in repr(data)
 
 
-def test_noop_private_key_jwt_edit_preserves_existing_tokens_and_key():
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "expired,allowed,external,expected",
+    [
+        (True, True, False, "fresh"),
+        (False, True, False, "stored"),
+        (True, False, False, "[SECRET]"),
+        (True, True, True, "stored"),
+    ],
+)
+async def test_only_an_authorized_internal_read_can_replace_an_expired_app_token(
+    expired, allowed, external, expected,
+):
+    private_key, certificate, _ = _key_and_certificate()
+    provider = SimpleNamespace(**_context(private_key, certificate), authorization_url=None)
+    token = SimpleNamespace(
+        organization_id=None,
+        encrypted_access_token=encrypt_secret("stored").encode(),
+        encrypted_refresh_token=encrypt_secret("obsolete").encode(),
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=-1 if expired else 1),
+    )
+    fetch = AsyncMock(return_value=(True, {"access_token": "fresh"}))
+    with patch.object(OAuthProviderClient, "get_client_credentials_token", fetch):
+        data = await build_oauth_data(
+            provider, token, None, None, decrypt_secret,
+            can_read_secrets=allowed, external=external,
+        )
+    assert data["access_token"] == expected
+    assert data["refresh_token"] is None and data["client_secret"] is None
+    assert fetch.await_count == int(expected == "fresh")
+
+
+@pytest.mark.parametrize("old_audience", ["", None, "https://resource.example.test"])
+def test_noop_private_key_jwt_edit_preserves_existing_tokens_and_key(old_audience):
     private_key, certificate, _ = _key_and_certificate()
     encrypted_key = encrypt_secret(private_key).encode()
     provider = SimpleNamespace(
@@ -307,7 +340,7 @@ def test_noop_private_key_jwt_edit_preserves_existing_tokens_and_key():
         assertion_audience="https://issuer.example.test/token",
         token_url="https://issuer.example.test/token",
         scopes=["read"],
-        audience="https://resource.example.test",
+        audience=old_audience,
         status="completed",
         status_message=None,
     )
@@ -321,7 +354,7 @@ def test_noop_private_key_jwt_edit_preserves_existing_tokens_and_key():
         assertion_audience="https://issuer.example.test/token",
         token_url="https://issuer.example.test/token",
         scopes=["read"],
-        audience="https://resource.example.test",
+        audience=old_audience or None,
     )
 
     changed = apply_private_key_update(provider, request, uses_key=True)
@@ -375,7 +408,8 @@ async def test_workspace_import_preserves_an_existing_private_key():
     from src.models.contracts.export_import import ImportResult, OAuthProviderExportItem
 
     provider = SimpleNamespace(organization_id=None, encrypted_private_key=b"retained-encrypted-key",
-                               certificate_rotation={"object_id": "app"}, certificate="active")
+                               certificate_rotation={"object_id": "app"}, certificate="active",
+                               client_id="local", token_url="https://issuer.example/token")
     integration = SimpleNamespace(name="JWT integration", oauth_provider=provider)
     item = OAuthProviderExportItem(
         provider_name="jwt-integration", client_id="client-id",
@@ -388,6 +422,7 @@ async def test_workspace_import_preserves_an_existing_private_key():
         await _import_oauth_provider(AsyncMock(), object(), integration, item, None, ImportResult(entity_type="integrations"))
     assert provider.encrypted_private_key == b"retained-encrypted-key"
     assert provider.certificate == "active"
+    assert provider.client_id == "local" and provider.token_url == "https://issuer.example/token"
 
 
 @pytest.mark.asyncio
@@ -419,7 +454,10 @@ async def test_entra_rotation_verifies_before_switch_and_retires_only_known_key(
         httpx.Response(204, request=httpx.Request("POST", "https://example.test")),
     ])
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
-    await certs.rotate(provider, now)
+    assert await certs.prepare_replacement(provider, now)
+    assert not await certs.prepare_replacement(provider, now)
+    assert certs.renewal_status(provider).status == "registering"
+    await certs.rotate(provider, now, first_attempt=True)
     assert provider.certificate == pem
     assert post.call_args.args[0].endswith(f"/applications/{object_id}/addKey")
     body = post.call_args.kwargs["json"]
@@ -431,6 +469,9 @@ async def test_entra_rotation_verifies_before_switch_and_retires_only_known_key(
     with pytest.raises(ValueError, match="verification failed"):
         await certs.rotate(provider, now)
     assert provider.certificate == pem and provider.certificate_rotation["pending"] == pending
+    # Propagation may complete after the old certificate expires. The registered
+    # replacement can still prove itself against the actual resource.
+    now += timedelta(days=2)
     await certs.rotate(provider, now)
     assert provider.certificate == pending["certificate"]
     validate_private_key_jwt_configuration(decrypt_secret(provider.encrypted_private_key.decode()),
@@ -441,7 +482,9 @@ async def test_entra_rotation_verifies_before_switch_and_retires_only_known_key(
     await certs.rotate(provider, now + timedelta(days=1))
     assert post.call_args.args[0].endswith("/removeKey")
     assert post.call_args.kwargs["json"]["keyId"] == old_id
-    assert provider.certificate_rotation == {"object_id": object_id, "key_id": new_id}
+    assert provider.certificate_rotation == {
+        "object_id": object_id, "key_id": new_id, "last_renewed_at": now.isoformat(),
+    }
     provider.token_url = "https://example.test/token"
     with pytest.raises(ValueError, match="Microsoft Entra"):
         await certs.rotate(provider, now)
@@ -467,16 +510,19 @@ async def test_managed_certificate_setup_verifies_token_and_preserves_pending_on
                                    (True, {"access_token": "verified"})])
     monkeypatch.setattr(OAuthProviderClient, "get_client_credentials_token", token)
     with pytest.raises(HTTPException, match="verification failed"):
-        await certs.configure_renewal(provider, request)
+        await certs.configure_certificate(provider, request)
     assert provider.certificate_rotation is None
-    result = await certs.configure_renewal(provider, request)
+    result = await certs.configure_certificate(provider, request)
     assert result and result["access_token"] == "verified"
     assert provider.certificate_rotation["object_id"] == str(request.entra_object_id)
-    assert "Automatic renewal" in certs.renewal_status(provider)
+    renewal = certs.renewal_status(provider)
+    assert renewal and renewal.status == "scheduled" and renewal.renew_at
     provider.certificate_rotation["pending"] = {"encrypted": "pending"}
-    await certs.configure_renewal(provider, request)
-    assert certs.renewal_status(provider) == "Verifying replacement certificate"
-    await certs.configure_renewal(provider, UpdateOAuthConnectionRequest(entra_object_id=None))
+    await certs.configure_certificate(provider, request)
+    renewal = certs.renewal_status(provider)
+    assert renewal and renewal.status == "verifying"
+    assert "encrypted" not in renewal.model_dump_json()
+    await certs.configure_certificate(provider, UpdateOAuthConnectionRequest(entra_object_id=None))
     assert provider.certificate_rotation is None
 
 
@@ -490,7 +536,7 @@ async def test_entra_lookup_after_verification_and_manual_retry(monkeypatch):
     client_id, object_id = uuid4(), uuid4()
     provider = SimpleNamespace(
         client_id=str(client_id), token_url=f"https://login.microsoftonline.com/{uuid4()}/oauth2/v2.0/token",
-        certificate="public", encrypted_private_key=b"encrypted", provider_metadata={},
+        certificate=_key_and_certificate()[1], encrypted_private_key=b"encrypted", provider_metadata={},
         oauth_flow_type="client_credentials", token_endpoint_auth_method="private_key_jwt",
         signing_algorithm="PS256", audience=None, key_id=None, assertion_audience=None,
         scopes=["api://inventory/.default"], certificate_rotation=None,
@@ -506,11 +552,55 @@ async def test_entra_lookup_after_verification_and_manual_retry(monkeypatch):
     monkeypatch.setattr(httpx.AsyncClient, "get", get)
     auto = UpdateOAuthConnectionRequest(entra_object_id="auto")
     with pytest.raises(HTTPException) as error:
-        await certs.configure_renewal(provider, auto)
+        await certs.configure_certificate(provider, auto)
     assert error.value.detail == {"code": "entra_object_id_required"}
     assert provider.certificate_rotation is None
-    assert await certs.configure_renewal(provider, auto) == {"access_token": "resource"}
+    assert await certs.configure_certificate(provider, auto) == {"access_token": "resource"}
     get.assert_called_with(url, params={"$select": "id"}, headers={"Authorization": "Bearer graph"})
     assert provider.certificate_rotation == {"object_id": str(object_id)}
-    await certs.configure_renewal(provider, UpdateOAuthConnectionRequest(entra_object_id=object_id))
+    await certs.configure_certificate(provider, UpdateOAuthConnectionRequest(entra_object_id=object_id))
     assert get.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_retry_requires_a_complete_listing_of_this_apps_certificates(monkeypatch):
+    from uuid import uuid4
+
+    import httpx
+
+    from src.services import oauth_certificates as certs
+
+    encrypted, pem = certs.generate_pair()
+    object_id = str(uuid4())
+    provider = SimpleNamespace(
+        encrypted_private_key=encrypted.encode(),
+        certificate=pem,
+        certificate_rotation={"object_id": object_id},
+    )
+    monkeypatch.setattr(certs, "exchange", AsyncMock(return_value={"access_token": "verified"}))
+    post = AsyncMock()
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    # A successful read without the public key bytes cannot disprove an earlier write.
+    monkeypatch.setattr(certs, "_read_registration", AsyncMock(return_value={
+        "id": object_id, "keyCredentials": [{"keyId": str(uuid4()), "key": None}],
+    }))
+    with pytest.raises(ValueError, match="confirm the active certificate"):
+        await certs.graph_action(provider, "addKey", {"keyCredential": {"key": "candidate"}}, reconcile=True)
+    post.assert_not_awaited()
+
+
+def test_manual_replacement_clears_pending_work_for_the_previous_certificate():
+    original, certificate, _ = _key_and_certificate()
+    replacement, new_certificate, _ = _key_and_certificate()
+    provider = SimpleNamespace(
+        token_endpoint_auth_method="private_key_jwt", signing_algorithm="PS256",
+        encrypted_private_key=encrypt_secret(original).encode(), certificate=certificate,
+        certificate_rotation={"object_id": "app", "key_id": "old", "pending": {"key_id": "pending"}},
+    )
+    assert apply_private_key_update(
+        provider, UpdateOAuthConnectionRequest(private_key=replacement, certificate=new_certificate),
+        uses_key=True,
+    )
+    assert provider.certificate_rotation == {"object_id": "app"}
+    assert provider.certificate == new_certificate
+    assert decrypt_secret(provider.encrypted_private_key.decode()) == replacement

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -406,15 +407,27 @@ async def build_oauth_data(
         if token is not None and token.encrypted_access_token and not can_read_secrets
         else None
     )
+    has_refresh_token = (
+        token_endpoint_auth_method != "private_key_jwt"
+        and token is not None and token.encrypted_refresh_token
+    )
     refresh_token = (
         SECRET_PLACEHOLDER
-        if token is not None and token.encrypted_refresh_token and not can_read_secrets
+        if has_refresh_token and not can_read_secrets
         else None
     )
     expires_at = None
 
-    # Check if we should auto-fetch a fresh token
-    if should_auto_refresh_token(provider, entity_id, oauth_scope):
+    # Some providers issue tokens shorter than the interval between scheduled
+    # sweeps. Use the same request-scoped exchange as for a scope override.
+    expired_app_token = (
+        token_endpoint_auth_method == "private_key_jwt"
+        and provider.oauth_flow_type == "client_credentials"
+        and can_read_secrets and not external
+        and token is not None and token.expires_at is not None
+        and token.expires_at <= datetime.now(UTC)
+    )
+    if expired_app_token or should_auto_refresh_token(provider, entity_id, oauth_scope):
         if not can_read_secrets:
             if oauth_scope:
                 raise IntegrationServiceError(
@@ -521,7 +534,7 @@ async def build_oauth_data(
             except Exception:
                 logger.warning("Failed to decrypt access_token")
 
-        if token.encrypted_refresh_token and can_read_secrets:
+        if has_refresh_token and can_read_secrets:
             secrets_read.append("refresh_token")
             try:
                 raw = token.encrypted_refresh_token

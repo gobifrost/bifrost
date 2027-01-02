@@ -2243,6 +2243,7 @@ class ManifestResolver:
         # Sync OAuth provider (structure only — client_secret never imported)
         if minteg.oauth_provider:
             op_data = minteg.oauth_provider
+            uses_key = op_data.token_endpoint_auth_method == "private_key_jwt"
             op_stmt = insert(OAuthProvider).values(
                 provider_name=op_data.provider_name,
                 display_name=op_data.display_name,
@@ -2269,6 +2270,9 @@ class ManifestResolver:
                 integration_id=integ_id,
             ).on_conflict_do_update(
                 constraint="uq_oauth_providers_integration_id",
+                # A managed registration is verified locally and rotates outside
+                # Git. A stale export must not redirect it or restore an old key.
+                where=OAuthProvider.certificate_rotation.is_(None) if uses_key else None,
                 set_={
                     "display_name": op_data.display_name,
                     "oauth_flow_type": op_data.oauth_flow_type,
@@ -2276,24 +2280,13 @@ class ManifestResolver:
                     # Manifests never carry credentials. Preserve the retained
                     # private key when private_key_jwt remains selected, but
                     # clear obsolete credentials on an auth-method switch.
-                    "encrypted_client_secret": (
-                        b""
-                        if op_data.token_endpoint_auth_method == "private_key_jwt"
-                        else OAuthProvider.encrypted_client_secret
-                    ),
-                    "encrypted_private_key": (
-                        OAuthProvider.encrypted_private_key
-                        if op_data.token_endpoint_auth_method == "private_key_jwt"
-                        else None
-                    ),
-                    "certificate_rotation": (
-                        OAuthProvider.certificate_rotation
-                        if op_data.token_endpoint_auth_method == "private_key_jwt" else None
-                    ),
+                    "encrypted_client_secret": b"" if uses_key else OAuthProvider.encrypted_client_secret,
+                    "encrypted_private_key": OAuthProvider.encrypted_private_key if uses_key else None,
+                    "certificate_rotation": None,
                     "certificate": (
-                        case((OAuthProvider.certificate_rotation.isnot(None), OAuthProvider.certificate),
+                        case((OAuthProvider.encrypted_private_key.isnot(None), OAuthProvider.certificate),
                              else_=op_data.certificate)
-                        if op_data.token_endpoint_auth_method == "private_key_jwt" else op_data.certificate
+                        if uses_key else None
                     ),
                     "signing_algorithm": op_data.signing_algorithm,
                     "key_id": op_data.key_id,

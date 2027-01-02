@@ -71,6 +71,7 @@ async def test_private_key_jwt_manifest_import_round_trip(db_session: AsyncSessi
 
     retained_key = b"opaque-encrypted-key-fixture"
     provider.encrypted_private_key = retained_key
+    provider.certificate = "paired with local private key"
     await db_session.flush()
     assert manifest.oauth_provider is not None
     manifest.oauth_provider.key_id = "replacement-key-id"
@@ -78,7 +79,24 @@ async def test_private_key_jwt_manifest_import_round_trip(db_session: AsyncSessi
     await db_session.refresh(provider)
     assert provider.key_id == "replacement-key-id"
     assert provider.encrypted_private_key == retained_key
+    assert provider.certificate == "paired with local private key"
+    provider.certificate_rotation = {
+        "object_id": str(uuid4()), "pending": {"encrypted": "opaque-candidate"},
+    }
+    await db_session.flush()
+    manifest.oauth_provider.client_id = "stale-registration"
+    manifest.oauth_provider.token_url = "https://other.example/token"
+    manifest.oauth_provider.signing_algorithm = "RS256"
+    manifest.oauth_provider.certificate = "previous public certificate"
+    await resolver._resolve_integration(manifest.name, manifest)
+    await db_session.refresh(provider)
+    assert provider.client_id == "service-client"
+    assert provider.token_url == "https://issuer.example/token"
+    assert provider.signing_algorithm == "PS256"
+    assert provider.certificate == "paired with local private key"
+    assert provider.certificate_rotation["pending"]["encrypted"] == "opaque-candidate"
     serialized = ManifestOAuthProvider.from_row(provider).model_dump_json()
+    assert "certificate_rotation" not in serialized and "opaque-candidate" not in serialized
     assert "encrypted_private_key" not in serialized
     assert retained_key.decode() not in serialized
 

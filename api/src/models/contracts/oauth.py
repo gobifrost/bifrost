@@ -131,7 +131,7 @@ class CreateOAuthConnectionRequest(BaseModel):
         if isinstance(data, dict):
             for field in (
                 "client_secret", "authorization_url", "private_key", "certificate",
-                "key_id", "assertion_audience",
+                "key_id", "assertion_audience", "audience",
             ):
                 if data.get(field) == '':
                     data[field] = None

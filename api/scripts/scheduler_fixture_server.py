@@ -365,6 +365,7 @@ def encode_sse_events(events: list[dict[str, object] | str]) -> bytes:
 
 class FixtureHandler(BaseHTTPRequestHandler):
     server_version = "BifrostSchedulerFixture/1.0"
+    oauth_public_keys: dict[str, str] = {}
 
     def _json(self, status: int, payload: object) -> None:
         body = json.dumps(payload).encode()
@@ -426,6 +427,16 @@ class FixtureHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length)
+
+        if self.path == "/oauth/public-keys":
+            registration = json.loads(body)
+            public_key = registration["public_key"]
+            if not public_key.startswith("-----BEGIN PUBLIC KEY-----"):
+                self._json(400, {"error": "expected_public_key"})
+                return
+            self.oauth_public_keys[registration["client_id"]] = public_key
+            self._json(201, {})
+            return
 
         if self.path == "/providers/cohere/v2/embed":
             request = json.loads(body or b"{}")

@@ -1106,6 +1106,9 @@ async def _import_oauth_provider(
     if integration.oauth_provider:
         # Update existing
         op = integration.oauth_provider
+        if oauth_item.token_endpoint_auth_method == "private_key_jwt" and op.certificate_rotation:
+            # Only the verified connection editor may retarget a managed registration.
+            return
         op.provider_name = oauth_item.provider_name
         op.display_name = oauth_item.display_name
         op.oauth_flow_type = oauth_item.oauth_flow_type
@@ -1117,7 +1120,7 @@ async def _import_oauth_provider(
         if oauth_item.token_endpoint_auth_method != "private_key_jwt":
             op.encrypted_private_key = None
             op.certificate_rotation = None
-        if not op.certificate_rotation:
+        if not op.encrypted_private_key:
             op.certificate = oauth_item.certificate
         op.signing_algorithm = oauth_item.signing_algorithm
         op.key_id = oauth_item.key_id

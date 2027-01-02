@@ -43,22 +43,22 @@ def validate_private_key_jwt_configuration(
 ) -> None:
     """Validate private_key_jwt material without retaining or logging it."""
     if signing_algorithm not in {"RS256", "PS256"}:
-        raise ValueError("signing_algorithm must be RS256 or PS256")
+        raise ValueError("Choose RS256 or PS256 as the signing algorithm.")
     try:
         key = serialization.load_pem_private_key(private_key.encode(), password=None)
     except TypeError as exc:
-        raise ValueError("private_key must be an unencrypted PEM private key") from exc
+        raise ValueError("Choose an unencrypted PEM private key.") from exc
     except (ValueError, UnsupportedAlgorithm) as exc:
-        raise ValueError("private_key must be a valid PEM private key") from exc
+        raise ValueError("Choose a valid PEM private key.") from exc
     if not isinstance(key, RSAPrivateKey):
-        raise ValueError("private_key must be an RSA private key")
+        raise ValueError("Choose an RSA private key.")
     if key.key_size < 2048:
-        raise ValueError("private_key RSA key size must be at least 2048 bits")
+        raise ValueError("The RSA private key must be at least 2048 bits.")
     if certificate:
         try:
             cert = x509.load_pem_x509_certificate(certificate.encode())
         except ValueError as exc:
-            raise ValueError("certificate must be a valid PEM certificate") from exc
+            raise ValueError("Choose a valid public certificate in PEM format.") from exc
         if cert.public_bytes(serialization.Encoding.PEM).strip() != certificate.replace("\r\n", "\n").strip().encode():
             raise ValueError("Upload only a single public PEM certificate")
         key_public = key.public_key().public_bytes(
@@ -70,7 +70,7 @@ def validate_private_key_jwt_configuration(
             serialization.PublicFormat.SubjectPublicKeyInfo,
         )
         if key_public != cert_public:
-            raise ValueError("certificate does not match private_key")
+            raise ValueError("The certificate does not match the private key. Choose a matching pair.")
 
 
 def certificate_expiry(certificate: str | None) -> datetime | None:
@@ -142,7 +142,7 @@ def apply_private_key_update(
         or certificate != provider.certificate
         or algorithm != provider.signing_algorithm
         or any(
-            getattr(request, field) != getattr(provider, field)
+            (getattr(request, field) or None) != (getattr(provider, field) or None)
             for field in ("key_id", "assertion_audience", "audience") if field in fields
         )
         or any(
@@ -154,6 +154,10 @@ def apply_private_key_update(
     provider.encrypted_client_secret = b""
     if request.private_key:
         provider.encrypted_private_key = encrypt_secret(request.private_key).encode()
+    if certificate != provider.certificate and provider.certificate_rotation:
+        # A manually supplied certificate has its own registration. Never
+        # activate a pending replacement or retire a key from the previous pair.
+        provider.certificate_rotation = {"object_id": provider.certificate_rotation["object_id"]}
     provider.certificate = certificate
     provider.signing_algorithm = algorithm
     if "key_id" in fields:

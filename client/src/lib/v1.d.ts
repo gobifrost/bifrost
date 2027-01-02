@@ -26424,6 +26424,23 @@ export interface components {
             captured_entity_id_from?: string | null;
         };
         /**
+         * OAuthCertificateRenewal
+         * @description Public renewal state. Candidate keys and registration IDs never enter the summary.
+         */
+        OAuthCertificateRenewal: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scheduled" | "registering" | "verifying" | "failed";
+            /** Renew At */
+            renew_at?: string | null;
+            /** Last Renewed At */
+            last_renewed_at?: string | null;
+            /** Error */
+            error?: string | null;
+        };
+        /**
          * OAuthConfigListResponse
          * @description Response model for listing all OAuth provider configurations.
          */
@@ -26562,8 +26579,7 @@ export interface components {
              * @description Last token refresh time
              */
             last_refresh_at?: string | null;
-            /** Certificate Renewal */
-            certificate_renewal?: string | null;
+            certificate_renewal?: components["schemas"]["OAuthCertificateRenewal"] | null;
             /** Certificate Expires At */
             certificate_expires_at?: string | null;
             /**

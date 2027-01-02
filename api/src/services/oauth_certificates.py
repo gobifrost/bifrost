@@ -2,8 +2,10 @@
 
 import asyncio
 import base64
+import logging
 from datetime import UTC, datetime, timedelta
 import re
+from typing import Literal
 from uuid import UUID, uuid4
 
 import httpx
@@ -14,6 +16,7 @@ from fastapi import HTTPException
 
 from src.core.cache.redis_client import get_redis
 from src.core.security import decrypt_secret, encrypt_secret
+from src.models.contracts.integrations import OAuthCertificateRenewal
 from src.models.contracts.oauth import (
     CertificateDraft,
     CreateOAuthConnectionRequest,
@@ -26,6 +29,7 @@ from src.services.oauth_provider import (
     validate_private_key_jwt_configuration,
 )
 
+logger = logging.getLogger(__name__)
 Request = CreateOAuthConnectionRequest | UpdateOAuthConnectionRequest
 GRAPH_SCOPE = "https://graph.microsoft.com/.default"
 LEAD = timedelta(days=30)
@@ -94,18 +98,30 @@ async def resolve_draft(request: Request, user_id: UUID) -> None:
     request.private_key = key
 
 
-def renewal_status(provider: OAuthProvider) -> str | None:
+def renewal_status(provider: OAuthProvider) -> OAuthCertificateRenewal | None:
     state = provider.certificate_rotation
     if not state:
         return None
-    if state.get("error"):
-        return state["error"]
-    if state.get("pending"):
-        return "Verifying replacement certificate"
     expires = certificate_expiry(provider.certificate)
+    error = state.get("error")
     if not expires:
-        return "Renewal failed. Replace the certificate."
-    return f"Automatic renewal · {(expires - LEAD):%b %d, %Y}"
+        error = "Upload a valid certificate to resume renewal."
+    status: Literal["scheduled", "registering", "verifying", "failed"]
+    if error:
+        status = "failed"
+    elif state.get("pending"):
+        status = "verifying"
+    elif state.get("registering"):
+        status = "registering"
+    else:
+        status = "scheduled"
+    last_renewed = state.get("last_renewed_at")
+    return OAuthCertificateRenewal(
+        status=status,
+        renew_at=expires - LEAD if expires else None,
+        last_renewed_at=datetime.fromisoformat(last_renewed) if last_renewed else None,
+        error=error,
+    )
 
 
 def validate_entra(provider: OAuthProvider) -> None:
@@ -134,7 +150,7 @@ def validate_entra(provider: OAuthProvider) -> None:
 
 
 async def exchange(
-    provider: OAuthProvider, encrypted: str, certificate: str, scopes: list[str]
+    provider: OAuthProvider, encrypted: str, certificate: str | None, scopes: list[str]
 ) -> dict:
     result = await refresh_oauth_token_http(
         {
@@ -148,19 +164,42 @@ async def exchange(
             "token_url": provider.token_url,
             "token_url_defaults": {},
             "scopes": scopes,
-            "audience": None,
+            "audience": provider.audience,
             "certificate": certificate,
-            "signing_algorithm": "PS256",
+            "signing_algorithm": provider.signing_algorithm,
+            "key_id": provider.key_id,
+            "assertion_audience": provider.assertion_audience,
         }
     )
     if not result["success"]:
         raise ValueError(
-            "Certificate verification failed. Check the app registration and uploaded certificate."
+            "Client verification failed. Check the client ID, registered public key, token URL and scope."
         )
     result["expires_at"] = result["expires_at"] or datetime.now(UTC) + timedelta(
         hours=1
     )
     return result
+
+
+def _graph_response(response: httpx.Response) -> dict:
+    response.raise_for_status()
+    body = response.json()
+    if not isinstance(body, dict):
+        raise ValueError("Microsoft Graph returned an invalid response.")
+    return body
+
+
+async def _read_registration(
+    provider: OAuthProvider, token: dict, *, include_keys: bool = False
+) -> dict:
+    client_id = UUID(provider.client_id)
+    async with httpx.AsyncClient(timeout=5) as client:
+        response = await client.get(
+            f"https://graph.microsoft.com/v1.0/applications(appId='{client_id}')",
+            params={"$select": "id,keyCredentials" if include_keys else "id"},
+            headers={"Authorization": f"Bearer {token['access_token']}"},
+        )
+        return _graph_response(response)
 
 
 async def lookup_object_id(provider: OAuthProvider, verified: dict) -> str:
@@ -170,20 +209,13 @@ async def lookup_object_id(provider: OAuthProvider, verified: dict) -> str:
         token = verified if provider.scopes == [GRAPH_SCOPE] else await exchange(
             provider, provider.encrypted_private_key.decode(), provider.certificate, [GRAPH_SCOPE]
         )
-        client_id = UUID(provider.client_id)
-        async with httpx.AsyncClient(timeout=5) as client:
-            response = await client.get(
-                f"https://graph.microsoft.com/v1.0/applications(appId='{client_id}')",
-                params={"$select": "id"},
-                headers={"Authorization": f"Bearer {token['access_token']}"},
-            )
-            response.raise_for_status()
-            return str(UUID(str(response.json()["id"])))
+        registration = await _read_registration(provider, token)
+        return str(UUID(str(registration["id"])))
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise HTTPException(422, {"code": "entra_object_id_required"}) from None
 
 
-async def configure_renewal(provider: OAuthProvider, request: Request) -> dict | None:
+async def configure_certificate(provider: OAuthProvider, request: Request) -> dict | None:
     state = provider.certificate_rotation or {}
     object_id = (
         str(request.entra_object_id)
@@ -192,12 +224,25 @@ async def configure_renewal(provider: OAuthProvider, request: Request) -> dict |
         if "entra_object_id" in request.model_fields_set
         else state.get("object_id")
     )
-    if not object_id or provider.token_endpoint_auth_method != "private_key_jwt":
+    if request.entra_object_id and provider.token_endpoint_auth_method != "private_key_jwt":
+        raise HTTPException(422, "Automatic certificate renewal requires Private Key JWT.")
+    if provider.token_endpoint_auth_method != "private_key_jwt":
         provider.certificate_rotation = None
         return None
+    if not object_id:
+        provider.certificate_rotation = None
+        # A generic setup verifies only a credential supplied in this request.
+        # Templated endpoints need an organization's mapping before they can be used.
+        if not request.private_key or "{" in (provider.token_url or ""):
+            return None
     try:
-        validate_entra(provider)
-        assert provider.encrypted_private_key and provider.certificate
+        if object_id:
+            validate_entra(provider)
+            expires = certificate_expiry(provider.certificate)
+            if not expires or expires <= datetime.now(UTC):
+                raise ValueError("Choose a valid, unexpired certificate for Microsoft Entra.")
+        if not provider.encrypted_private_key or not provider.client_id or not provider.token_url:
+            raise ValueError("Provide the client ID, token URL and private key.")
         result = await exchange(
             provider,
             provider.encrypted_private_key.decode(),
@@ -206,6 +251,8 @@ async def configure_renewal(provider: OAuthProvider, request: Request) -> dict |
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    if not object_id:
+        return result
     if object_id == "auto":
         object_id = await lookup_object_id(provider, result)
     if request.private_key or state.get("object_id") != object_id:
@@ -213,22 +260,47 @@ async def configure_renewal(provider: OAuthProvider, request: Request) -> dict |
     return result
 
 
-async def graph_action(provider: OAuthProvider, action: str, payload: dict) -> dict:
+def _graph_certificate(pem: str) -> str:
+    der = x509.load_pem_x509_certificate(pem.encode()).public_bytes(serialization.Encoding.DER)
+    return base64.b64encode(der).decode()
+
+
+async def graph_action(
+    provider: OAuthProvider,
+    action: Literal["addKey", "removeKey"],
+    payload: dict,
+    *,
+    reconcile: bool = False,
+) -> dict:
     from src.services.oauth_client_assertion import encode_rollover_proof
 
-    assert (
-        provider.certificate_rotation
-        and provider.certificate
-        and provider.encrypted_private_key
-    )
+    assert provider.certificate_rotation and provider.certificate and provider.encrypted_private_key
     encrypted = provider.encrypted_private_key.decode()
     token = await exchange(provider, encrypted, provider.certificate, [GRAPH_SCOPE])
+    object_id = str(UUID(provider.certificate_rotation["object_id"]))
+    if reconcile:
+        # The preceding POST may have succeeded even though its response was lost.
+        # Never repeat a write on an incomplete or unrelated credential listing.
+        registration = await _read_registration(provider, token, include_keys=True)
+        keys = registration["keyCredentials"]
+        active = _graph_certificate(provider.certificate)
+        if (
+            registration["id"] != object_id
+            or not isinstance(keys, list)
+            or not all(isinstance(k, dict) and k.get("keyId") and k.get("key") for k in keys)
+            or not any(k["key"] == active for k in keys)
+        ):
+            raise ValueError("Could not confirm the active certificate in Microsoft Graph.")
+        if action == "addKey":
+            for registered in keys:
+                if registered.get("key") == payload["keyCredential"]["key"]:
+                    return {"keyId": registered["keyId"]}
+        elif not any(k["keyId"] == payload["keyId"] for k in keys):
+            return {}
+
     cert = x509.load_pem_x509_certificate(provider.certificate.encode())
     # Graph's proof uses the legacy x5t identifier. The signature is RSA/SHA-256.
-    thumbprint = (
-        base64.urlsafe_b64encode(cert.fingerprint(hashes.SHA1())).rstrip(b"=").decode()
-    )
-    object_id = str(UUID(provider.certificate_rotation["object_id"]))
+    thumbprint = base64.urlsafe_b64encode(cert.fingerprint(hashes.SHA1())).rstrip(b"=").decode()
     proof = encode_rollover_proof(object_id, decrypt_secret(encrypted), thumbprint)
     async with httpx.AsyncClient(timeout=15) as client:
         response = await client.post(
@@ -236,25 +308,37 @@ async def graph_action(provider: OAuthProvider, action: str, payload: dict) -> d
             headers={"Authorization": f"Bearer {token['access_token']}"},
             json={**payload, "proof": proof},
         )
+        if action == "addKey":
+            return _graph_response(response)
         response.raise_for_status()
-        return response.json() if action == "addKey" else {}
+        return {}
 
 
-async def rotate(provider: OAuthProvider, now: datetime) -> None:
-    """Perform one durable step per sweep. Never replace a working key before verification."""
+async def prepare_replacement(provider: OAuthProvider, now: datetime) -> bool:
+    """Stage a single encrypted candidate before contacting Graph."""
+    state = provider.certificate_rotation
+    if not state or state.get("pending") or state.get("registering"):
+        return False
+    expires = certificate_expiry(provider.certificate)
+    if not expires or not now < expires <= now + LEAD:
+        return False
+    validate_entra(provider)
+    encrypted, pem = await asyncio.to_thread(generate_pair)
+    provider.certificate_rotation = {
+        **state, "registering": {"encrypted": encrypted, "certificate": pem}
+    }
+    return True
+
+
+async def rotate(provider: OAuthProvider, now: datetime, *, first_attempt: bool = False) -> None:
+    """Advance one external step. Only a verified replacement can become active."""
     state = dict(provider.certificate_rotation or {})
     validate_entra(provider)
     expires = certificate_expiry(provider.certificate)
-    if not expires or expires <= now:
-        raise ValueError("Expired certificate")
-    if state.get("retire_id") and now >= datetime.fromisoformat(state["retire_after"]):
-        await graph_action(provider, "removeKey", {"keyId": state.pop("retire_id")})
-        state.pop("retire_after")
-    elif state.get("pending"):
-        pending = state["pending"]
-        await exchange(
-            provider, pending["encrypted"], pending["certificate"], provider.scopes
-        )
+    if state.get("pending"):
+        # The replacement may still work if the previous key expired between sweeps.
+        pending = state.pop("pending")
+        await exchange(provider, pending["encrypted"], pending["certificate"], provider.scopes)
         if state.get("key_id"):
             state.update(
                 retire_id=state["key_id"],
@@ -263,12 +347,11 @@ async def rotate(provider: OAuthProvider, now: datetime) -> None:
         provider.encrypted_private_key = pending["encrypted"].encode()
         provider.certificate = pending["certificate"]
         state["key_id"] = pending["key_id"]
-        state.pop("pending")
-    elif expires - now <= LEAD:
-        encrypted, pem = await asyncio.to_thread(generate_pair)
-        der = x509.load_pem_x509_certificate(pem.encode()).public_bytes(
-            serialization.Encoding.DER
-        )
+        state["last_renewed_at"] = now.isoformat()
+    elif not expires or expires <= now:
+        raise ValueError("Expired certificate")
+    elif state.get("registering"):
+        candidate = state.pop("registering")
         result = await graph_action(
             provider,
             "addKey",
@@ -276,89 +359,125 @@ async def rotate(provider: OAuthProvider, now: datetime) -> None:
                 "keyCredential": {
                     "type": "AsymmetricX509Cert",
                     "usage": "Verify",
-                    "key": base64.b64encode(der).decode(),
+                    "key": _graph_certificate(candidate["certificate"]),
                     "displayName": "Bifrost OAuth",
                 },
                 "passwordCredential": None,
             },
+            reconcile=not first_attempt,
         )
-        state["pending"] = {
-            "key_id": str(UUID(result["keyId"])),
-            "certificate": pem,
-            "encrypted": encrypted,
-        }
+        state["pending"] = {**candidate, "key_id": str(UUID(str(result["keyId"])))}
+    elif state.get("retire_id") and now >= datetime.fromisoformat(state["retire_after"]):
+        await graph_action(
+            provider, "removeKey", {"keyId": state.pop("retire_id")},
+            reconcile=bool(state.get("error")),
+        )
+        state.pop("retire_after")
     else:
         return
     state.pop("error", None)
+    state.pop("notification_pending", None)
     provider.certificate_rotation = state
+
+
+def _failure_message(provider: OAuthProvider) -> str:
+    state = provider.certificate_rotation or {}
+    if state.get("pending"):
+        return "Could not verify the replacement. Check the app permissions and API scope."
+    expires = certificate_expiry(provider.certificate)
+    if not expires or expires <= datetime.now(UTC):
+        return "The active certificate has expired or is invalid. Upload a new certificate in Entra."
+    if state.get("retire_id") and not state.get("registering"):
+        return "The new certificate is active. Could not remove the old certificate in Entra."
+    return "Could not register a replacement. Check the Entra app registration and certificate policy."
+
+
+async def _notify_failure(provider: OAuthProvider, message: str) -> None:
+    from src.models.contracts.notifications import (
+        NotificationCategory,
+        NotificationCreate,
+        NotificationStatus,
+    )
+    from src.services.notification_service import get_notification_service
+
+    await get_notification_service().create_notification(
+        user_id="system",
+        for_admins=True,
+        initial_status=NotificationStatus.FAILED,
+        request=NotificationCreate(
+            category=NotificationCategory.SYSTEM,
+            title="Certificate Renewal Failed",
+            description=f"{provider.provider_name}: {message}",
+            metadata={"action_url": f"/integrations/{provider.integration_id}"},
+        ),
+    )
 
 
 async def renew_certificates() -> int:
     from sqlalchemy import select
+
     from src.core.database import get_db_context
     from src.models.orm.integrations import Integration
 
     eligible = (
         select(OAuthProvider)
         .join(Integration, Integration.id == OAuthProvider.integration_id)
-        .where(
-            Integration.is_deleted.is_(False),
-            OAuthProvider.certificate_rotation.isnot(None),
-        )
+        .where(Integration.is_deleted.is_(False), OAuthProvider.certificate_rotation.isnot(None))
     )
+    # Read only the public certificate and due dates for the common no-op case.
+    now = datetime.now(UTC)
+    rotation = OAuthProvider.certificate_rotation
     async with get_db_context() as db:
-        ids = list(
-            (await db.scalars(eligible.with_only_columns(OAuthProvider.id))).all()
+        rows = await db.execute(
+            eligible.with_only_columns(
+                OAuthProvider.id,
+                OAuthProvider.certificate,
+                rotation["retire_after"].as_string().label("retire_after"),
+                (rotation["pending"].isnot(None) | rotation["registering"].isnot(None)).label("in_progress"),
+            )
         )
+        ids = [
+            row.id for row in rows
+            if row.in_progress
+            or (certificate_expiry(row.certificate) or now) <= now + LEAD
+            or (row.retire_after and datetime.fromisoformat(row.retire_after) <= now)
+        ]
+
     failures = 0
     for provider_id in ids:
+        locked = (
+            eligible.where(OAuthProvider.id == provider_id)
+            .with_for_update(of=OAuthProvider, skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
         async with get_db_context() as db:
-            provider = await db.scalar(
-                eligible.where(OAuthProvider.id == provider_id).with_for_update(
-                    of=OAuthProvider, skip_locked=True
-                )
-            )
+            provider = await db.scalar(locked)
             if not provider:
                 continue
             try:
-                await rotate(provider, datetime.now(UTC))
+                now = datetime.now(UTC)
+                first_attempt = await prepare_replacement(provider, now)
+                if first_attempt:
+                    # A process crash after addKey must not lose the corresponding key.
+                    candidate = (provider.certificate_rotation or {})["registering"]
+                    await db.commit()
+                    provider = await db.scalar(locked)
+                    if not provider or (provider.certificate_rotation or {}).get("registering") != candidate:
+                        continue
+                await rotate(provider, now, first_attempt=first_attempt)
             except (ValueError, KeyError, httpx.HTTPError):
+                assert provider
                 failures += 1
                 state = provider.certificate_rotation or {}
-                step = (
-                    "verify the new certificate"
-                    if state.get("pending")
-                    else (
-                        "retire the old certificate"
-                        if state.get("retire_id")
-                        else "register a replacement"
-                    )
-                )
-                if not state.get("error"):
-                    from src.models.contracts.notifications import (
-                        NotificationCategory,
-                        NotificationCreate,
-                        NotificationStatus,
-                    )
-                    from src.services.notification_service import (
-                        get_notification_service,
-                    )
-
-                    await get_notification_service().create_notification(
-                        user_id="system",
-                        for_admins=True,
-                        initial_status=NotificationStatus.FAILED,
-                        request=NotificationCreate(
-                            category=NotificationCategory.SYSTEM,
-                            title="Certificate Renewal Failed",
-                            description=f"{provider.provider_name} could not {step}. Check the Entra app registration.",
-                            metadata={
-                                "action_url": f"/integrations/{provider.integration_id}"
-                            },
-                        ),
-                    )
-                provider.certificate_rotation = {
-                    **state,
-                    "error": f"Renewal failed. Could not {step}. Check the Entra app registration.",
-                }
+                message = _failure_message(provider)
+                failed = {**state, "error": message}
+                if message != state.get("error") or state.get("notification_pending"):
+                    try:
+                        await _notify_failure(provider, message)
+                        failed.pop("notification_pending", None)
+                    except Exception as exc:
+                        # A notification outage must not roll back the credential checkpoint.
+                        failed["notification_pending"] = True
+                        logger.warning("Certificate renewal notification failed (%s)", type(exc).__name__)
+                provider.certificate_rotation = failed
     return failures
