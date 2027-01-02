@@ -1,0 +1,10 @@
+{
+  "key": "pr:1904",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Documentation only. Clarifies the existing organization requirement without changing behavior.",
+  "review": {
+    "status": "approved",
+    "evidence": ["https://github.com/gobifrost/bifrost/pull/1904"]
+  }
+}
