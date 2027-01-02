@@ -2,9 +2,9 @@
   "schema_version": 1,
   "repository": "gobifrost/bifrost",
   "base_ref": "ade714a08b95c84daa285e859ebece55f45c6754",
-  "target_ref": "8b691a4898a7a40a3dfcb8e3a363822304ee547c",
-  "collected_at": "2026-12-29T19:34:08Z",
-  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...8b691a4898a7a40a3dfcb8e3a363822304ee547c",
+  "target_ref": "62422401d331c8223a669dc59a5a85d54fedc70d",
+  "collected_at": "2027-01-02T05:01:36Z",
+  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...62422401d331c8223a669dc59a5a85d54fedc70d",
   "commits": [
     {
       "sha": "2399fbb049e6b6c121ca07980ffa649844c0d477",
@@ -5709,6 +5709,111 @@
       "subject": "Validate managed file paths consistently (#1880)",
       "prs": [
         1880
+      ]
+    },
+    {
+      "sha": "ae9a22acac094926bc355ce4ac62eb43e96a97a1",
+      "subject": "Refresh Bifrost 2.3.1 release notes (#1881)",
+      "prs": [
+        1881
+      ]
+    },
+    {
+      "sha": "9660fe597de74af03f9370c877c599356c11ff02",
+      "subject": "fix(ui): standardize platform dropdowns (#1882)",
+      "prs": [
+        1882
+      ]
+    },
+    {
+      "sha": "50523618969476d49b3766fdbd8f6ea7a216d5b1",
+      "subject": "Reuse passing PR checks for identical merge queue trees (#1883)",
+      "prs": [
+        1883
+      ]
+    },
+    {
+      "sha": "884ca709d055973a8ab4b62e9da6ad0c0af8a177",
+      "subject": "fix(worker): keep a busy platform job from stalling its worker (#1885)",
+      "prs": [
+        1885
+      ]
+    },
+    {
+      "sha": "47b2be63ff9cca7efcf3bf8bec4ca93e592e2a48",
+      "subject": "Keep concurrent source searches from exhausting API connections (#1886)",
+      "prs": [
+        1886
+      ]
+    },
+    {
+      "sha": "14c23eecceb7ab3ac33a2c815c3fc61cf3bfb77f",
+      "subject": "perf(cli): look up a workflow by name without listing every workflow (#1888)",
+      "prs": [
+        1888
+      ]
+    },
+    {
+      "sha": "cab29dd6e5ab349646e03756b7bb1ea94c8a354a",
+      "subject": "fix(integrations): preserve connection test inputs (#1890)",
+      "prs": [
+        1890
+      ]
+    },
+    {
+      "sha": "c77c44c3a6a5dcb6be34cd44a489ba5662082e44",
+      "subject": "feat(oauth): support certificate auth and Entra renewal (#1889)",
+      "prs": [
+        1889
+      ]
+    },
+    {
+      "sha": "2f0852599f7467471c165475c49b534fe9674699",
+      "subject": "Enforce app bundle access by mode (#1891)",
+      "prs": [
+        1891
+      ]
+    },
+    {
+      "sha": "4e6ad6938c84b2f27bd46c58592b351552cd31b9",
+      "subject": "chore(deps-dev): bump ws from 8.23.1 to 8.23.4 in /client (#1893)",
+      "prs": [
+        1893
+      ]
+    },
+    {
+      "sha": "7bf749e0e5479c512770ff19ed7bfa9282589a99",
+      "subject": "Harden account management session checks (#1892)",
+      "prs": [
+        1892
+      ]
+    },
+    {
+      "sha": "fb4d445cf002e322a72eb1bbe015a467e52a821c",
+      "subject": "perf(audit): build an access summary from its hour, not the whole log (#1898)",
+      "prs": [
+        1898
+      ]
+    },
+    {
+      "sha": "3c63cc522240afdf83ea9607f415d42b7c49dbba",
+      "subject": "Harden dashboard and frame transport (#1899)",
+      "prs": [
+        1899
+      ]
+    },
+    {
+      "sha": "71cf369f52e51d1c518143aa43521bebd84e0139",
+      "subject": "fix(usage): measure table storage in pages (#1897)",
+      "prs": [
+        1897
+      ]
+    },
+    {
+      "sha": "62422401d331c8223a669dc59a5a85d54fedc70d",
+      "subject": "perf(audit): summarize workflow permission evidence hourly (#1901)",
+      "prs": [
+        1901
       ]
     }
   ],
@@ -16460,6 +16565,201 @@
       "merge_commit": "8b691a4898a7a40a3dfcb8e3a363822304ee547c",
       "body": "Apply the same managed file path validation before policy checks and storage key resolution. Ignore invalid names when listing so valid entries remain available. Resolver tests cover file name validation and supported directory prefixes.",
       "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1880"
+    },
+    {
+      "number": 1881,
+      "title": "Refresh Bifrost 2.3.1 release notes",
+      "url": "https://github.com/gobifrost/bifrost/pull/1881",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-29T20:05:23Z",
+      "merge_commit": "ae9a22acac094926bc355ce4ac62eb43e96a97a1",
+      "body": "Refresh the frozen v2.3.1 inventory and generated release notes through 8b691a4 so the release covers both managed file changes. The notes retain the storage selection guidance and explain the managed path contract.\n\nValidation: verified the landed PR metadata and reran the deterministic release generator.\n\nContribution basis: maintainer-requested release preparation.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1881"
+    },
+    {
+      "number": 1882,
+      "title": "fix(ui): standardize platform dropdowns",
+      "url": "https://github.com/gobifrost/bifrost/pull/1882",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-29T21:45:24Z",
+      "merge_commit": "9660fe597de74af03f9370c877c599356c11ff02",
+      "body": "## Product Updates\n\n- [x] Omit. This routine UI fix restores the shared dropdown styling for existing controls.\n\n## Summary\n\n- Use Bifrost\u2019s themed Select for integration authentication, boolean settings, claim type, form layout presets, solution content filtering, and mobile user sorting. Use the shared Combobox in the form preview to match the live form.\n- Reject raw select elements in platform JSX so the same styling issue is caught by lint.\n- Verified with 128 focused Vitest tests, TypeScript, lint, and the form layout and integration instance Playwright scenarios.\n\n## Contribution Basis And Tracking\n\nA maintainer reported the unthemed Authentication dropdown in Integrations and asked for a sweep of the built-in client for other controls with the same issue.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1882"
+    },
+    {
+      "number": 1883,
+      "title": "Reuse passing PR checks for identical merge queue trees",
+      "url": "https://github.com/gobifrost/bifrost/pull/1883",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-29T22:14:12Z",
+      "merge_commit": "50523618969476d49b3766fdbd8f6ea7a216d5b1",
+      "body": "Keep fast PR feedback and existing required check names. Verify the same base, branch head, merge tree, workflow and passing GitHub jobs before reusing portable lint, Windows and unit suites. Fall back to full execution if evidence is missing or ambiguous. Retain fresh security checks, E2E, builds and tag validation. Make full local preflight optional. This workflow change takes the full queue path. Validation passed for 39 Python contract and evidence tests, 10 preflight and mirror tests, actionlint, Ruff, Pyright, mirror generation and shell syntax.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1883"
+    },
+    {
+      "number": 1885,
+      "title": "fix(worker): keep a busy platform job from stalling its worker",
+      "url": "https://github.com/gobifrost/bifrost/pull/1885",
+      "author": {
+        "login": "MTG-Thomas",
+        "type": "User"
+      },
+      "merged_at": "2026-12-30T18:27:19Z",
+      "merge_commit": "884ca709d055973a8ab4b62e9da6ad0c0af8a177",
+      "body": "## Product Updates\n\n- [ ] Highlight\n- [ ] Other\n- [x] Omit \u2014 routine bug fix. No new feature or contract change.\n\n## Summary\n\nA platform job that holds its own row for more than a few seconds makes its worker lose its connection, along with unrelated runs on it. It cost us runs on three nights in one week, during `audit.archive`.\n\nThe job's heartbeat locked the worker's row, then waited for the job's row. The runner holds the job row for its whole transaction (`hold_lease`), so the worker row stayed locked too. The worker's own heartbeat and ownership renewal need that row, and timed out.\n\n**The fix:** `_heartbeat` and `_handle_runner_loss` now lock the job row first, then the worker row, through one shared helper. A slow job still delays its own heartbeat, and nothing else.\n\n**For review (execution engine, lock order):**\n\n- **Deadlocks:** I found no code that locks the worker row exclusively and then waits for a `platform_jobs` row. `claim_platform_job` still takes the worker row first, but it skips locked job rows.\n- **Fencing:** the owner check now runs after the wait, so an owner replaced in the meantime is refused. An owner whose lease expires during the wait, with no replacement, is still accepted, as before.\n\nThe archive can still wait for `audit.access_rollups`, but that no longer affects the worker. I left that part alone.\n\n### Validation\n\n- **Regression test:** `test_waiting_for_a_busy_job_row_does_not_block_the_worker` uses a real PostgreSQL. It covers both functions, with and without a replaced owner. The two cases without one were run on `main` (505236189) and time out there; all four pass with the fix.\n- **Whole chain:** I ran the archive, summary, job heartbeat and worker functions together with a 25-second hold. This isn't committed, because it takes a minute.\n\n  | | `main` | With the fix |\n  |---|---|---|\n  | Worker heartbeat | 23 s | under 0.1 s |\n  | Ownership renewal | pool timeout, then lease lost | every one succeeded |\n  | Archive | finished after 25 s | finished after 25 s |\n\n- **Related tests:** 1,005 unit tests covering platform jobs, the worker pool and the remote worker pass, and so do 20 end-to-end tests for audit archiving, Solution deploys and workspace imports.\n- `./test.sh quality api` passes.\n\nNot tested on a live worker.\n\n## Contribution Basis And Tracking\n\nActual use: found in our production logs after losing scheduled runs overnight.\n\nFixes #1884\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1885"
+    },
+    {
+      "number": 1886,
+      "title": "Keep concurrent source searches from exhausting API connections",
+      "url": "https://github.com/gobifrost/bifrost/pull/1886",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2026-12-31T22:23:51Z",
+      "merge_commit": "47b2be63ff9cca7efcf3bf8bec4ca93e592e2a48",
+      "body": "## Why\n\nConcurrent CLI regex searches over Python source interfered with unrelated API requests. On 884ca709d, two locally paused searches exhausted a two-connection PostgreSQL pool and an independent SELECT timed out. In a separate local HTTP test all six searches held transactions more than nine seconds after client timeouts.\n\n## Changes\n\n- Finish authorization before scanning and release the connection between index reads. The existing operation permission and source scope still apply.\n- Admit two searches per process. Return 429 with Retry-After when busy and 504 after a 30-second page budget. Cancel on disconnect and signal the running matcher between lines.\n- Let index reads overlap while matching one file at a time. Skip definite misses using required literal text. Preserve the existing per-line regex timeout, result shape and cursors.\n\n## Verification\n\nWith the patch the independent query succeeded. Four excess requests returned 429, no idle search transactions remained at client timeout, and both follow-up searches succeeded.\n\nOn one CPU over 500 Python files, two concurrent matcher scans for AsyncSession took 0.21s vs 1.70s and class declarations took 0.28s vs 1.40s. A pattern without a required prefix improved less and was slightly slower alone. Compared hit text, positions and context for six queries.\n\n- 61 focused backend tests passed, including live search, pool isolation, cancellation, paging, CLI, SDK, MCP and contract checks.\n- Nine editor tests passed. API Pyright, Ruff and generation passed.\n- Full suites deferred to the merge queue.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1886"
+    },
+    {
+      "number": 1888,
+      "title": "perf(cli): look up a workflow by name without listing every workflow",
+      "url": "https://github.com/gobifrost/bifrost/pull/1888",
+      "author": {
+        "login": "MTG-Thomas",
+        "type": "User"
+      },
+      "merged_at": "2027-01-01T18:10:37Z",
+      "merge_commit": "14c23eecceb7ab3ac33a2c815c3fc61cf3bfb77f",
+      "body": "## Product Updates\n\n- [ ] Highlight \u2014 new user-facing feature or breaking change; list entry UUID(s), or say the entry is being drafted.\n- [ ] Other \u2014 concise new user-facing feature or breaking change in the durable disposition.\n- [x] Omit \u2014 routine fix, hardening, or maintenance; give the reason. No announcement prose approval is needed.\n\nReason: performance fix; commands behave the same.\n\n## Summary\n\n`bifrost workflows execute <name>`, and every other command that takes a workflow ref, downloaded the whole workflow list to find one row.\n\n- `GET /api/workflows` accepts two new optional filters, `name` and `function_name`. Both match exactly.\n- The CLI's ref resolver sends the one it needs: `name` for a name, `function_name` for `path::func`. It still does the exact match and the ambiguity check itself, so results and errors do not change, and an older server that ignores the filter still works.\n\nI kept the lookup rather than sending the name straight to `/api/workflows/execute`. That endpoint does not resolve a Solution-owned workflow by bare name without a Solution scope, and the CLI does.\n\nMeasured in the test stack with 1,431 synthetic workflows (median of 10 calls to the list service, including serialization):\n\n| Lookup | Rows | JSON size | CPU time |\n|---|---|---|---|\n| Whole list (before) | 1,431 | 3.2 MB | 220 ms |\n| By name | 1 | 2 KB | 4.4 ms |\n| By function name | 1 | 2 KB | 3.6 ms |\n\nTests: resolver and execute command unit tests, a service test for both filters, an end-to-end test of the name filter, the CLI contract and DTO tests, and `./test.sh quality api`. `v1.d.ts` carries only this endpoint's change; regenerating the whole file also produced unrelated differences already present on main.\n\n## Contribution Basis And Tracking\n\nActual use. We operate a production instance (2.3.1-dev) with 1,431 workflows, where the list response is 3.7 MB. While profiling busy minutes on its API, we saw 60 list calls in two minutes next to 62 workflow executions, at about 208 ms of API CPU per list call. Most came from an operator running a read-only query workflow by name from the CLI. Passing the workflow UUID avoids the cost, but people use the name.\n\nFixes #1887\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1888"
+    },
+    {
+      "number": 1889,
+      "title": "feat(oauth): support certificate auth and Entra renewal",
+      "url": "https://github.com/gobifrost/bifrost/pull/1889",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2027-01-02T02:27:47Z",
+      "merge_commit": "c77c44c3a6a5dcb6be34cd44a489ba5662082e44",
+      "body": "## Summary\n\nAn integration admin can generate a key pair in Bifrost or supply an existing RSA key and matching certificate. Bifrost verifies new credentials and renews access tokens through the existing Client Credentials flow. The editor shows the certificate expiry, warns 30 days before it expires and keeps the saved key during ordinary edits.\n\n- **Microsoft Entra Certificate** looks up the application object ID from the client ID. After the first public certificate upload, the existing OAuth maintenance job registers and verifies replacements, reports failures and retires keys it installed after a 24-hour overlap.\n- **Private Key JWT** supports RS256 and PS256, optional key IDs and custom assertion audiences. Other providers use manual certificate replacement. Authorization Code and refresh-token flows are unchanged.\n\n[Setup and recovery guide](https://github.com/gobifrost/bifrost/blob/116fa325d4555d951787285d4c71684c55bd9512/docs/runbooks/entra-certificate-renewal.md)\n\n## Contribution Basis and Tracking\n\nMaintainer-requested support for integrations whose providers require certificate-based client authentication. A client secret cannot meet that requirement, and Workload JWT requires the provider to trust an external issuer. Related to #1167, which covered workload federation.\n\n## Sensitive Paths\n\nThis changes OAuth authentication, encrypted credential storage, two database migrations, manifest import and export, and organization-scoped token access. Private keys stay encrypted at rest and are excluded from API responses, exports and workflow results. A workflow receives only the access token. Manual token requests retain the existing secrets permission check.\n\nIndependent review covered admin and workflow permissions, organization scope, secret exposure, migrations, import behavior and renewal. Regression tests reproduced the review findings before the fixes.\n\n- Legacy MCP service tokens use the auth method from their bound connection.\n- Git sync preserves managed registrations. Workspace import locks and reloads the provider before applying settings, so a concurrent editor change cannot erase a verified credential.\n- If Graph accepts a key but its response is lost and registration reads fail, Bifrost verifies the staged certificate directly. It switches only after a successful exchange and removes only known managed key IDs.\n\nA separate development proxy fix lets the local worker connect to the control WebSocket for the end-to-end workflow check.\n\n## Verification\n\n- 772 focused backend tests and 103 client tests passed. Playwright passed setup and the admin journey, including drag and drop, expiry, editing and mobile layout.\n- The unit suite caught missing access-list and Redis credential inventory entries. Both checks now pass locally, along with new tests for denied generation and per-user draft isolation.\n- Pyright, Ruff, TypeScript, client lint and generated-file checks passed. The full suite runs in the merge queue.\n- A disposable Entra app with no Graph application permissions completed object lookup, scheduled key rotation and token renewal. Tested recovery from a lost registration response and retirement of the old managed key with accelerated local due dates.\n- A local Keycloak instance issued and renewed short-lived tokens. A workflow using the default permissions received the access token. The test registration and temporary services were removed.\n\n## Product Updates\n\n- [ ] Highlight\n- [x] Other\n- [ ] Omit\n\nClient Credentials integrations can now use a certificate instead of a client secret. For Microsoft Entra, upload the public certificate once and Bifrost renews it automatically.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1889"
+    },
+    {
+      "number": 1890,
+      "title": "fix(integrations): preserve connection test inputs",
+      "url": "https://github.com/gobifrost/bifrost/pull/1890",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2027-01-02T02:27:47Z",
+      "merge_commit": "cab29dd6e5ab349646e03756b7bb1ea94c8a354a",
+      "body": "Pass connection test inputs through the existing execution parameters so the worker receives their exact values. Preserve the existing authorization, scope, and response behavior.\n\nValidation: focused unit and API/worker integration tests; API lint and type checks.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1890"
+    },
+    {
+      "number": 1891,
+      "title": "Enforce app bundle access by mode",
+      "url": "https://github.com/gobifrost/bifrost/pull/1891",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2027-01-02T02:35:23Z",
+      "merge_commit": "2f0852599f7467471c165475c49b534fe9674699",
+      "body": "Require the appropriate app permission for draft bundles while preserving published app rendering. Prevent shared caching of draft assets and cover the authorization paths with regression tests.\n\nValidation: focused API and authorization tests, API quality checks, and generated-artifact verification.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1891"
+    },
+    {
+      "number": 1892,
+      "title": "Harden account management session checks",
+      "url": "https://github.com/gobifrost/bifrost/pull/1892",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2027-01-02T03:30:21Z",
+      "merge_commit": "7bf749e0e5479c512770ff19ed7bfa9282589a99",
+      "body": "Require a matching active browser session for account credential management and record credential changes. Apply per-account limits to MFA verification actions.\n\nValidated with focused account, SSO, impersonation, authorization and contract tests, API quality checks, and generated-surface verification.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1892"
+    },
+    {
+      "number": 1893,
+      "title": "chore(deps-dev): bump ws from 8.23.1 to 8.23.4 in /client",
+      "url": "https://github.com/gobifrost/bifrost/pull/1893",
+      "author": {
+        "login": "dependabot[bot]",
+        "type": "Bot"
+      },
+      "merged_at": "2027-01-02T03:14:11Z",
+      "merge_commit": "4e6ad6938c84b2f27bd46c58592b351552cd31b9",
+      "body": "Bumps [ws](https://github.com/websockets/ws) from 8.23.1 to 8.23.4.\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a href=\"https://github.com/websockets/ws/releases\">ws's releases</a>.</em></p>\n<blockquote>\n<h2>8.23.4</h2>\n<h1>Bug fixes</h1>\n<ul>\n<li>Fixed a remote DoS vulnerability caused by decompression not being aborted\nwhen the payload limit was exceeded (0eecddb9). See <a href=\"https://github.com/websockets/ws/security/advisories/GHSA-8862-65x6-997w\">GHSA-8862-65x6-997w</a>\nfor the details.</li>\n<li>Fixed a remote DoS vulnerability caused by quadratic time processing of\nmany small buffered chunks (568e954c). See <a href=\"https://github.com/websockets/ws/security/advisories/GHSA-25qv-j4h4-x525\">GHSA-25qv-j4h4-x525</a> for the\ndetails.</li>\n</ul>\n<h2>8.23.3</h2>\n<h1>Bug fixes</h1>\n<ul>\n<li>The <code>Allow</code> header in now sent with the 405 response (<a href=\"https://redirect.github.com/websockets/ws/issues/2370\">#2370</a>).</li>\n<li>Invalid extension negotiation responses are no longer accepted (56d7ea9b).</li>\n<li>The opening handshake is now aborted if an intermediate response is received\n(32a3f0f8).</li>\n<li>The opening handshake is now aborted if more than one extension negotiation\nresponse is received (068aea44).</li>\n<li>Context takeover is now properly disabled if the <code>client_no_context_takeover</code>\nparameter is sent in the extension negotiation offer but not echoed back\n(f0c7ba61).</li>\n<li>The <code>Upgrade</code> header is now sent with the 426 response (<a href=\"https://redirect.github.com/websockets/ws/issues/2374\">#2374</a>).</li>\n</ul>\n<h2>8.23.2</h2>\n<h1>Bug fixes</h1>\n<ul>\n<li>Fixed a remote memory exhaustion DoS vulnerability (31df89f3). See\n<a href=\"https://github.com/websockets/ws/security/advisories/GHSA-rx28-c24h-x234\">GHSA-rx28-c24h-x234</a> for the details.</li>\n<li>Fixed a remote DoS vulnerability caused by an uncaught exception (3f52e49b).\nSee <a href=\"https://github.com/websockets/ws/security/advisories/GHSA-w7p6-25gg-jppr\">GHSA-w7p6-25gg-jppr</a> for the details.</li>\n</ul>\n</blockquote>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a href=\"https://github.com/websockets/ws/commit/ad13b491cb21315e96a720087003322b59da0ccd\"><code>ad13b49</code></a> [dist] 8.23.4</li>\n<li><a href=\"https://github.com/websockets/ws/commit/0eecddb9dd3e238528940e8458948cf365ca875e\"><code>0eecddb</code></a> [security] Close the inflate stream when <code>maxPayload</code> is exceeded</li>\n<li><a href=\"https://github.com/websockets/ws/commit/568e954cc83a8b01c397a57b87d6c4a2944424b7\"><code>568e954</code></a> [security] Avoid shifting consumed buffers</li>\n<li><a href=\"https://github.com/websockets/ws/commit/1b7552b5371ba42b5f7dd499f00ff527185bc2be\"><code>1b7552b</code></a> [dist] 8.23.3</li>\n<li><a href=\"https://github.com/websockets/ws/commit/f1d8e06827b23343956aa001998c3037a1e86020\"><code>f1d8e06</code></a> [test] Fix typos</li>\n<li><a href=\"https://github.com/websockets/ws/commit/154031a74978cebe34a43854af90c21187069ce8\"><code>154031a</code></a> [fix] Send the <code>Upgrade</code> header with the 426 response (<a href=\"https://redirect.github.com/websockets/ws/issues/2374\">#2374</a>)</li>\n<li><a href=\"https://github.com/websockets/ws/commit/f0c7ba61f5733564337178f08b0d99abee406b91\"><code>f0c7ba6</code></a> [fix] Honor <code>clientNoContextTakeover</code> even if unacknowledged (<a href=\"https://redirect.github.com/websockets/ws/issues/2373\">#2373</a>)</li>\n<li><a href=\"https://github.com/websockets/ws/commit/068aea44b0a8735fb671a0fc39c0093e1646bfe6\"><code>068aea4</code></a> [fix] Reject multiple extension negotiation responses (<a href=\"https://redirect.github.com/websockets/ws/issues/2372\">#2372</a>)</li>\n<li><a href=\"https://github.com/websockets/ws/commit/32a3f0f8d5f0023b0b0db1d742bdea1382353c8c\"><code>32a3f0f</code></a> [fix] Abort the handshake on intermediate responses</li>\n<li><a href=\"https://github.com/websockets/ws/commit/56d7ea9b9dcb2293949cd9a8813572c82aacbf0b\"><code>56d7ea9</code></a> [fix] Reject invalid extension negotiation responses (<a href=\"https://redirect.github.com/websockets/ws/issues/2371\">#2371</a>)</li>\n<li>Additional commits viewable in <a href=\"https://github.com/websockets/ws/compare/8.23.1...8.23.4\">compare view</a></li>\n</ul>\n</details>\n<br />\n\n\n[![Dependabot compatibility score](https://dependabot-badges.githubapp.com/badges/compatibility_score?dependency-name=ws&package-manager=npm_and_yarn&previous-version=8.23.1&new-version=8.23.4)](https://docs.github.com/en/github/managing-security-vulnerabilities/about-dependabot-security-updates#about-compatibility-scores)\n\nDependabot will resolve any conflicts with this PR as long as you don't alter it yourself. You can also trigger a rebase manually by commenting `@dependabot rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>Dependabot commands and options</summary>\n<br />\n\nYou can trigger Dependabot actions by commenting on this PR:\n- `@dependabot rebase` will rebase this PR\n- `@dependabot recreate` will recreate this PR, overwriting any edits that have been made to it\n- `@dependabot show <dependency name> ignore conditions` will show all of the ignore conditions of the specified dependency\n- `@dependabot ignore this major version` will close this PR and stop Dependabot creating any more for this major version (unless you reopen the PR or upgrade to it yourself)\n- `@dependabot ignore this minor version` will close this PR and stop Dependabot creating any more for this minor version (unless you reopen the PR or upgrade to it yourself)\n- `@dependabot ignore this dependency` will close this PR and stop Dependabot creating any more for this dependency (unless you reopen the PR or upgrade to it yourself)\nYou can disable automated security fix PRs for this repo from the [Security Alerts page](https://github.com/gobifrost/bifrost/network/alerts).\n\n</details>",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1893"
+    },
+    {
+      "number": 1897,
+      "title": "fix(usage): measure table storage in pages",
+      "url": "https://github.com/gobifrost/bifrost/pull/1897",
+      "author": {
+        "login": "MTG-Thomas",
+        "type": "User"
+      },
+      "merged_at": "2027-01-02T04:32:54Z",
+      "merge_commit": "71cf369f52e51d1c518143aa43521bebd84e0139",
+      "body": "## Product Updates\n\n- [ ] Highlight \u2014 new user-facing feature or breaking change; list entry UUID(s), or say the entry is being drafted.\n- [ ] Other \u2014 concise new user-facing feature or breaking change in the durable disposition.\n- [x] Omit \u2014 routine fix, hardening, or maintenance; give the reason. No announcement prose approval is needed.\n\nReason: fixes a nightly job; the report itself does not change.\n\n## Summary\n\nThe daily storage snapshot measured every document in one statement. On a large instance that statement hits the database's timeout, so the Storage report stays empty for tables and files.\n\nIt now walks documents by primary key, 10,000 at a time, each page in its own transaction, and then writes the day's rows as before. The counts and sizes are the same for data that does not change during the walk. A document written or deleted while it runs may or may not be counted, which is fine for a daily figure.\n\nTests: a new test compares several page sizes with one big page, including ids whose order depends on the collation and pages that end inside a table. I also ran the existing snapshot tests, the report end-to-end tests and `./test.sh quality api`.\n\n## Contribution Basis And Tracking\n\nActual use. We operate a production instance with 2.84 million documents (10.1 GB with indexes). The snapshot has timed out every night since December 15, so our Storage report shows no tables or files. On that server, measuring 20,000 documents takes 1.75 seconds.\n\nFixes #1894\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1897"
+    },
+    {
+      "number": 1898,
+      "title": "perf(audit): build an access summary from its hour, not the whole log",
+      "url": "https://github.com/gobifrost/bifrost/pull/1898",
+      "author": {
+        "login": "MTG-Thomas",
+        "type": "User"
+      },
+      "merged_at": "2027-01-02T04:01:03Z",
+      "merge_commit": "fb4d445cf002e322a72eb1bbe015a467e52a821c",
+      "body": "## Product Updates\n\n- [ ] Highlight \u2014 new user-facing feature or breaking change; list entry UUID(s), or say the entry is being drafted.\n- [ ] Other \u2014 concise new user-facing feature or breaking change in the durable disposition.\n- [x] Omit \u2014 routine fix, hardening, or maintenance; give the reason. No announcement prose approval is needed.\n\nReason: performance fix; the summaries are the same.\n\n## Summary\n\n`build_hour` filters on the hour and on `length(details->>'workflow_id') = 36` together. That second condition lets PostgreSQL choose `ix_audit_logs_workflow_timeline`, which it then reads from end to end for one hour.\n\nThe statement now selects the hour by action and time in a subquery with `OFFSET 0`, and filters on the workflow outside it. The rows it summarizes are the same.\n\nOn our production database, for one hour with 33,484 rows:\n\n| | Before | After |\n|---|---|---|\n| Time | 52 s on average that day | 0.4 s |\n\nTests: a new end-to-end test checks with `EXPLAIN` that building an hour does not use the workflow index; it fails on the old statement. I also ran the other summary tests, the index tests and `./test.sh quality api`.\n\n## Contribution Basis And Tracking\n\nActual use. The job runs every hour on our production instance, where `audit_logs` holds 7.6 million rows. On January 1 it hit the server's statement timeout of about 60 seconds 10 times.\n\nFixes #1895\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1898"
+    },
+    {
+      "number": 1899,
+      "title": "Harden dashboard and frame transport",
+      "url": "https://github.com/gobifrost/bifrost/pull/1899",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2027-01-02T04:10:54Z",
+      "merge_commit": "3c63cc522240afdf83ea9607f415d42b7c49dbba",
+      "body": "Apply execution diagnostic permissions to dashboard failure details and tighten production frame transport origin handling. Preserve the existing dashboard response shape and hosted-App recovery flow.\n\nValidation: focused dashboard, authentication and WebSocket recovery tests; API lint and type checks.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1899"
+    },
+    {
+      "number": 1901,
+      "title": "perf(audit): summarize workflow permission evidence hourly",
+      "url": "https://github.com/gobifrost/bifrost/pull/1901",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2027-01-02T04:45:22Z",
+      "merge_commit": "62422401d331c8223a669dc59a5a85d54fedc70d",
+      "body": "## Summary\n\nWorkflow permission analysis now reads permission evidence from the existing hourly audit summaries and reads raw events for uncovered hours and the partial cutoff hour. Existing summaries remain usable by Recommended Access while the maintenance job rebuilds permission coverage. Changes to an audit outcome invalidate the affected hour.\n\nMTG-Thomas reported analyses taking up to 57 seconds on a busy installation. In a synthetic PostgreSQL workload with 167,334 successful matching records, the existing SQL and row transfer took 547 ms. The new SQL took 7 ms with hourly coverage and 656 ms before coverage. Building a 33,484-row hour took 136 ms before and 244 ms after.\n\n## Verification\n\n24 focused tests passed for permission evidence, audit query plans, hourly summary rebuild and invalidation, and workflow conversion. API lint and type checks passed. The change touches audit storage and permission evidence and requires an independent focused review.\n\n## Product Updates\n\n- [x] Omit \u2014 Routine performance fix for existing permission analysis.\n\nFixes #1896",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1901"
     }
   ]
 }
