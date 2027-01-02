@@ -199,13 +199,15 @@ class TestListSdkWorkflows:
         assert "reads-placed-Fabrikam" not in {row.name for row in rows}
 
     async def test_superuser_sees_all_active(self, db_session):
-        admin = await _seed_user(db_session, is_superuser=True)
+        # Exercise platform authority independently of provider membership.
+        home = await _seed_org(db_session)
+        admin = await _seed_user(db_session, org_id=home.id, is_superuser=True)
         org = await _seed_org(db_session)
         await _seed_workflow(db_session, "reads-global-wf")
         await _seed_workflow(db_session, "reads-org-wf", org_id=org.id)
         await _seed_workflow(db_session, "reads-inactive-wf", is_active=False)
 
-        result = await list_sdk_workflows(db_session, _admin(user_id=admin.id), scope=None)
+        result = await list_sdk_workflows(db_session, _admin(home.id, user_id=admin.id), scope=None)
 
         names = {w.name for w in result}
         assert {"reads-global-wf", "reads-org-wf"} <= names
