@@ -120,7 +120,7 @@ async def list_users(
     response_model=UserPublic,
     status_code=status.HTTP_201_CREATED,
     summary="Create user",
-    description="Invite a new user into an organization (or, for Platform Admins, create a Global or Platform Admin user)",
+    description="Create a human user in an organization. Platform admins also need a home organization.",
 **operation_route("users.create"))
 async def create_user(
     request: UserCreate,

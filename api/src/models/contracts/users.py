@@ -46,7 +46,10 @@ class UserCreate(BaseModel):
     is_active: bool = True
     is_superuser: bool = False
     is_external: bool = False  # External (portal/guest) user — settable at invite
-    organization_id: UUID | None = None
+    organization_id: UUID | None = Field(
+        default=None,
+        description="Required for all human users, including platform admins. Pass the home organization's ID.",
+    )
     base_role_id: UUID | None = Field(default=None, description="Explicit base role; omit to use the organization's or instance's default.")
     invite: bool = False  # If True, generate invite record; link returned and event optionally fired
     trigger_automation: bool | None = None  # None treated as True for contract compat during transition

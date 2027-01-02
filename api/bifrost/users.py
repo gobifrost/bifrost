@@ -150,7 +150,7 @@ class users:
             email: User email address
             name: User display name
             is_superuser: Whether user is a platform admin (default: False)
-            org_id: Organization ID (required for non-superusers)
+            org_id: Home organization ID. Required for all users, including platform admins.
             is_active: Whether the user is active (default: True)
             base_role_id: Explicit base role; omit to use the configured provisioning default.
 
@@ -159,7 +159,7 @@ class users:
 
         Raises:
             PermissionError: If user is not platform admin
-            ValueError: If validation fails (e.g., org_id missing for non-superuser)
+            BifrostAPIError: If the API rejects the request, including HTTP 422 when org_id is missing.
             RuntimeError: If not authenticated
 
         Example:

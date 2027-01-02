@@ -1602,7 +1602,7 @@ export interface paths {
         put?: never;
         /**
          * Create user
-         * @description Invite a new user into an organization (or, for Platform Admins, create a Global or Platform Admin user)
+         * @description Create a human user in an organization. Platform admins also need a home organization.
          */
         post: operations["users.create"];
         delete?: never;
@@ -36344,7 +36344,10 @@ export interface components {
              * @default false
              */
             is_external: boolean;
-            /** Organization Id */
+            /**
+             * Organization Id
+             * @description Required for all human users, including platform admins. Pass the home organization's ID.
+             */
             organization_id?: string | null;
             /**
              * Base Role Id
