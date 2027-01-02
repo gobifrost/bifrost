@@ -6,6 +6,7 @@ import { RecoveryProofPool } from "../../e2e/setup/recovery-proofs";
 
 const directories: string[] = [];
 afterEach(async () => {
+	vi.unstubAllGlobals();
 	await Promise.all(
 		directories
 			.splice(0)
@@ -33,7 +34,7 @@ describe("one-use MFA proof storage", () => {
 		const submitted: string[] = [];
 		const submit = async (code: string) => {
 			submitted.push(code);
-			return "session";
+			return { access_token: "session", refresh_token: "refresh" };
 		};
 		await Promise.all([
 			first.run(credentials, submit),
@@ -43,6 +44,18 @@ describe("one-use MFA proof storage", () => {
 		expect(replenish).toHaveBeenCalledTimes(1);
 		await new RecoveryProofPool(dir, replenish).run(credentials, submit);
 		expect(submitted[2]).toBe("EEEE-FFFF");
+	});
+
+	it("replenishes using the matching browser session", async () => {
+		const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ recovery_codes: ["EEEE-FFFF"] }) }));
+		vi.stubGlobal("fetch", fetchMock);
+		const pool = new RecoveryProofPool(await directory());
+		const submit = async () => ({ access_token: "access", refresh_token: "refresh" });
+		await pool.run(credentials, submit);
+		await pool.run(credentials, submit);
+		expect(fetchMock).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+			headers: expect.objectContaining({ Authorization: "Bearer access", Cookie: "refresh_token=refresh" }),
+		}));
 	});
 
 	it("does not retry or reuse a proof after a failed submission", async () => {
@@ -56,7 +69,7 @@ describe("one-use MFA proof storage", () => {
 			"rejected",
 		);
 		expect(rejected).toHaveBeenCalledTimes(1);
-		const next = vi.fn(async () => "session");
+		const next = vi.fn(async () => ({ access_token: "session", refresh_token: "refresh" }));
 		await new RecoveryProofPool(dir, replenish).run(credentials, next);
 		expect(next).toHaveBeenCalledWith("CCCC-DDDD");
 	});

@@ -10,16 +10,18 @@ Provides endpoints for Multi-Factor Authentication:
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from src.core.auth import CurrentActiveUser, get_current_user_from_db
 from src.core.db_deps import DbSession
 from src.core.log_safety import log_safe
+from src.core.rate_limit import mfa_limiter
 from src.core.security import verify_password
 from src.services.mfa_service import MFAService
+from src.services.audit import emit_audit
 from shared.auth_cookies import trusted_device_cookie_name
-from shared.browser_impersonation import is_browser_impersonation
+from shared.app_connections import require_browser_app_approver
 from shared.human_sessions import issue_human_session
 from shared.identities import refuse_identity_sign_in
 
@@ -28,15 +30,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth/mfa", tags=["mfa"])
 
 
-def _refuse_impersonation_enrollment(current_user: CurrentActiveUser) -> None:
-    """Keep support sessions and machine credentials out of human enrollment."""
-    if current_user.workload_credential_id is not None:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Workload identities cannot manage MFA credentials")
-    if is_browser_impersonation(current_user):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Exit impersonation before managing MFA credentials",
-        )
+async def _require_account_browser(request: Request, current_user: CurrentActiveUser) -> None:
+    await require_browser_app_approver(request, current_user)
 
 
 # =============================================================================
@@ -147,7 +142,7 @@ async def get_mfa_status(
 # MFA Setup and Verification (Simplified Routes)
 # =============================================================================
 
-@router.post("/totp/setup", response_model=MFASetupResponse)
+@router.post("/totp/setup", response_model=MFASetupResponse, dependencies=[Depends(_require_account_browser)])
 async def setup_mfa(
     current_user: CurrentActiveUser,
     db: DbSession = None,
@@ -164,11 +159,11 @@ async def setup_mfa(
     Returns:
         MFA setup data including secret and QR code URI
     """
-    _refuse_impersonation_enrollment(current_user)
     user = await get_current_user_from_db(current_user, db)
     mfa_service = MFAService(db)
 
     setup_data = await mfa_service.setup_totp(user)
+    await emit_audit(db, "mfa.setup", resource_type="user", resource_id=user.id)
     await db.commit()
 
     logger.info(
@@ -179,7 +174,7 @@ async def setup_mfa(
     return MFASetupResponse(**setup_data)
 
 
-@router.post("/totp/verify", response_model=MFAVerifyResponse)
+@router.post("/totp/verify", response_model=MFAVerifyResponse, dependencies=[Depends(_require_account_browser)])
 async def verify_mfa(
     request: MFAVerifyRequest,
     current_user: CurrentActiveUser,
@@ -205,12 +200,12 @@ async def verify_mfa(
     Raises:
         HTTPException: If verification fails
     """
-    _refuse_impersonation_enrollment(current_user)
     user = await get_current_user_from_db(current_user, db)
     mfa_service = MFAService(db)
 
     try:
         recovery_codes = await mfa_service.verify_totp_enrollment(user, request.code)
+        await emit_audit(db, "mfa.enroll", resource_type="user", resource_id=user.id)
         await db.commit()
     except ValueError as e:
         raise HTTPException(
@@ -234,7 +229,7 @@ async def verify_mfa(
     )
 
 
-@router.delete("", status_code=status.HTTP_200_OK)
+@router.delete("", status_code=status.HTTP_200_OK, dependencies=[Depends(_require_account_browser)])
 async def remove_mfa(
     request: MFARemoveRequest,
     current_user: CurrentActiveUser,
@@ -254,6 +249,7 @@ async def remove_mfa(
     Raises:
         HTTPException: If verification fails
     """
+    await mfa_limiter.check("mfa_remove", str(current_user.user_id))
     if not request.password and not request.mfa_code:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -283,6 +279,7 @@ async def remove_mfa(
             )
 
     await mfa_service.remove_totp(user)
+    await emit_audit(db, "mfa.remove", resource_type="user", resource_id=user.id)
     await db.commit()
 
     logger.info(
@@ -297,7 +294,7 @@ async def remove_mfa(
 # Recovery Codes
 # =============================================================================
 
-@router.post("/recovery-codes/regenerate", response_model=RecoveryCodesResponse)
+@router.post("/recovery-codes/regenerate", response_model=RecoveryCodesResponse, dependencies=[Depends(_require_account_browser)])
 async def regenerate_recovery_codes(
     request: RegenerateRecoveryCodesRequest,
     current_user: CurrentActiveUser,
@@ -317,11 +314,11 @@ async def regenerate_recovery_codes(
     Raises:
         HTTPException: If MFA verification fails
     """
-    _refuse_impersonation_enrollment(current_user)
     user = await get_current_user_from_db(current_user, db)
     mfa_service = MFAService(db)
 
     # Verify MFA code
+    await mfa_limiter.check("mfa_recovery_regenerate", str(current_user.user_id))
     if not await mfa_service.verify_totp_code(user.id, request.mfa_code):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -329,6 +326,7 @@ async def regenerate_recovery_codes(
         )
 
     recovery_codes = await mfa_service.regenerate_recovery_codes(user.id)
+    await emit_audit(db, "mfa.recovery_codes.regenerate", resource_type="user", resource_id=user.id)
     await db.commit()
 
     logger.info(
@@ -346,7 +344,7 @@ async def regenerate_recovery_codes(
 # Trusted Devices
 # =============================================================================
 
-@router.get("/trusted-devices", response_model=TrustedDevicesResponse)
+@router.get("/trusted-devices", response_model=TrustedDevicesResponse, dependencies=[Depends(_require_account_browser)])
 async def list_trusted_devices(
     request: Request,
     current_user: CurrentActiveUser,
@@ -381,7 +379,7 @@ async def list_trusted_devices(
     return TrustedDevicesResponse(devices=device_list)
 
 
-@router.delete("/trusted-devices/{device_id}")
+@router.delete("/trusted-devices/{device_id}", dependencies=[Depends(_require_account_browser)])
 async def revoke_trusted_device(
     device_id: UUID,
     current_user: CurrentActiveUser,
@@ -401,6 +399,8 @@ async def revoke_trusted_device(
     """
     mfa_service = MFAService(db)
     revoked = await mfa_service.revoke_trusted_device(current_user.user_id, device_id)
+    if revoked:
+        await emit_audit(db, "mfa.trusted_device.revoke", resource_type="user", resource_id=current_user.user_id)
     await db.commit()
 
     if not revoked:
@@ -420,7 +420,7 @@ async def revoke_trusted_device(
     return {"message": "Device trust revoked"}
 
 
-@router.delete("/trusted-devices")
+@router.delete("/trusted-devices", dependencies=[Depends(_require_account_browser)])
 async def revoke_all_trusted_devices(
     current_user: CurrentActiveUser,
     db: DbSession = None,
@@ -433,6 +433,7 @@ async def revoke_all_trusted_devices(
     """
     mfa_service = MFAService(db)
     count = await mfa_service.revoke_all_trusted_devices(current_user.user_id)
+    await emit_audit(db, "mfa.trusted_devices.revoke", resource_type="user", resource_id=current_user.user_id)
     await db.commit()
 
     logger.info(

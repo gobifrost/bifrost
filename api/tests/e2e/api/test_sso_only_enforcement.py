@@ -10,8 +10,8 @@ users.
 
 import pytest
 
-from tests.e2e.fixtures.setup import _register_and_authenticate_user
-from tests.e2e.fixtures.users import E2EUser
+from tests.e2e.fixtures.setup import _login_user, _register_and_authenticate_user
+from tests.e2e.fixtures.users import E2EUser, browser_session_headers
 from tests.helpers.totp import complete_mfa_login, generate_totp_code
 
 MICROSOFT_CONFIG = {
@@ -295,6 +295,7 @@ class TestSSOOnlyPasswordGates:
     def test_change_password_non_admin_refused_admin_allowed(
         self, e2e_client, platform_admin, org1_user, org1
     ):
+        _login_user(org1_user)
         headers = platform_admin.headers
         temp_admin = E2EUser(
             email="sso-temp-admin@gobifrost.dev",
@@ -318,10 +319,12 @@ class TestSSOOnlyPasswordGates:
 
         try:
             _enable_sso_only(e2e_client, headers)
+            assert e2e_client._refresh_fixture_user(org1_user.access_token)
+            assert e2e_client._refresh_fixture_user(temp_admin.access_token)
 
             refused = e2e_client.post(
                 "/api/profile/password",
-                headers=org1_user.headers,
+                headers=browser_session_headers(org1_user),
                 json={
                     "current_password": org1_user.password,
                     "new_password": "NewAlicePass123!",
@@ -332,7 +335,7 @@ class TestSSOOnlyPasswordGates:
 
             allowed = e2e_client.post(
                 "/api/profile/password",
-                headers=temp_admin.headers,
+                headers=browser_session_headers(temp_admin),
                 json={
                     "current_password": temp_admin.password,
                     "new_password": "NewTempAdmin123!",
@@ -349,13 +352,15 @@ class TestSSOOnlyPasskeyGates:
     def test_registration_options_admin_only(
         self, e2e_client, platform_admin, org1_user
     ):
+        _login_user(org1_user)
+        _login_user(platform_admin)
         headers = platform_admin.headers
         try:
             _enable_sso_only(e2e_client, headers)
 
             refused = e2e_client.post(
                 "/auth/passkeys/register/options",
-                headers=org1_user.headers,
+                headers=browser_session_headers(org1_user),
                 json={},
             )
             assert refused.status_code == 403
@@ -363,7 +368,7 @@ class TestSSOOnlyPasskeyGates:
 
             allowed = e2e_client.post(
                 "/auth/passkeys/register/options",
-                headers=headers,
+                headers=browser_session_headers(platform_admin),
                 json={},
             )
             assert allowed.status_code == 200, allowed.text

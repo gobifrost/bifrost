@@ -113,7 +113,7 @@ export async function loginHumanApi(
 			data: { mfa_token: loginBody.mfa_token, code },
 		});
 		await assertOk(mfa, `MFA login ${credentials.email}`);
-		return (await mfa.json()).access_token;
+		return await mfa.json();
 	});
 }
 

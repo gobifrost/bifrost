@@ -120,10 +120,14 @@ async def test_password_change_revokes_every_refresh_family_and_prior_access(asy
         async with AsyncSession(async_engine) as db:
             principal = (await authenticate_human_token(db, claims)).principal
         assert principal is not None
-        await change_password(
-            PasswordChange(current_password="Original-password-42!", new_password="New-password-42!"),
-            principal, world.session,
-        )
+        from unittest.mock import AsyncMock, patch
+        from fastapi import Request
+
+        with patch("src.routers.profile.require_browser_app_approver", new=AsyncMock()):
+            await change_password(
+                PasswordChange(current_password="Original-password-42!", new_password="New-password-42!"),
+                Request({"type": "http", "headers": []}), principal, world.session,
+            )
         for token in tokens:
             with pytest.raises(HumanSessionUnavailable):
                 await rotate_human_session(token.refresh_token)

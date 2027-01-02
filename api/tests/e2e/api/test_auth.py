@@ -148,7 +148,7 @@ class TestMFAFlow:
         assert not includes_browser_proof("/api/applications")
         trusted_login = login()
         assert trusted_login.get("access_token")
-        devices = private_client.get("/auth/mfa/trusted-devices", headers=platform_admin.headers)
+        devices = private_client.get("/auth/mfa/trusted-devices", headers={"Authorization": f"Bearer {trusted_login['access_token']}"})
         assert devices.status_code == 200
         current = next(d for d in devices.json()["devices"] if d["is_current"])
         private_client.cookies.delete(cookie_name, path="/auth")
@@ -160,7 +160,7 @@ class TestMFAFlow:
         private_client.cookies.delete(cookie_name, path="/auth")
         private_client.cookies.set(cookie_name, proof, path="/auth")
         revoked = private_client.delete(
-            f"/auth/mfa/trusted-devices/{current['id']}", headers=platform_admin.headers
+            f"/auth/mfa/trusted-devices/{current['id']}", headers={"Authorization": f"Bearer {trusted_login['access_token']}"}
         )
         assert revoked.status_code == 200
         reverify = login()
@@ -174,7 +174,7 @@ class TestMFAFlow:
         trusted_again = login()
         assert trusted_again.get("access_token")
         revoked_all = private_client.delete(
-            "/auth/mfa/trusted-devices", headers=platform_admin.headers
+            "/auth/mfa/trusted-devices", headers={"Authorization": f"Bearer {trusted_again['access_token']}"}
         )
         assert revoked_all.status_code == 200
         after_revoke_all = login()

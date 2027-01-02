@@ -367,7 +367,7 @@ export async function loginUserViaAPI(
 			if (!result.ok)
 				throw new Error(`MFA login failed: ${result.status}`);
 			tokens = await result.json();
-			return tokens!.access_token;
+			return tokens!;
 		});
 		if (!tokens) throw new Error("MFA login omitted tokens");
 
