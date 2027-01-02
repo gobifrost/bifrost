@@ -1,0 +1,12 @@
+{
+  "key": "pr:1897",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Fixes a nightly job; the report itself does not change.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1897"
+    ]
+  }
+}
