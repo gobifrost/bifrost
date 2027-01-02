@@ -40,6 +40,7 @@ from src.services.authorization.enforce import (
     authorize_operation,
 )
 from src.services.authorization.evaluator import GLOBAL
+from src.services.authorization.execution_access import execution_read_access
 from shared.execution_timeseries import get_execution_time_series
 from shared.scope_resolver import ScopeNotAllowed
 
@@ -102,7 +103,7 @@ async def get_metrics(
 
             # Still need to fetch recent failures (they change frequently).
             recent_failures = await _get_recent_failures(
-                ctx, reach=failure_reach
+                ctx, reach=failure_reach, caller=caller
             )
 
             roi_24h = None
@@ -132,7 +133,7 @@ async def get_metrics(
 
         # Fallback: compute metrics directly (slower, for when snapshot doesn't exist)
         logger.warning("Snapshot not available, computing metrics directly")
-        return await _compute_metrics_directly(ctx, failure_reach)
+        return await _compute_metrics_directly(ctx, failure_reach, caller)
 
     except Exception as e:
         logger.exception(f"Error getting metrics: {str(e)}", exc_info=True)
@@ -345,6 +346,7 @@ async def _get_recent_failures(
     limit: int = 5,
     *,
     reach,
+    caller,
 ) -> list[RecentFailure]:
     """Get recent failed executions.
 
@@ -356,6 +358,10 @@ async def _get_recent_failures(
             ExecutionModel.workflow_name,
             ExecutionModel.error_message,
             ExecutionModel.started_at,
+            ExecutionModel.organization_id,
+            ExecutionModel.executed_by,
+            ExecutionModel.started_by_user_id,
+            ExecutionModel.root_execution_id,
         )
         .where(ExecutionModel.status == ExecutionStatus.FAILED.value)
         .order_by(ExecutionModel.started_at.desc())
@@ -371,7 +377,7 @@ async def _get_recent_failures(
         RecentFailure(
             execution_id=str(f.id),
             workflow_name=f.workflow_name or "Unknown",
-            error_message=f.error_message,
+            error_message=f.error_message if execution_read_access(caller, f).diagnostics else None,
             started_at=f.started_at.isoformat() if f.started_at else None,
         )
         for f in failures_rows
@@ -379,7 +385,7 @@ async def _get_recent_failures(
 
 
 async def _compute_metrics_directly(
-    ctx: Context, failure_reach
+    ctx: Context, failure_reach, caller
 ) -> DashboardMetricsResponse:
     """
     Compute metrics directly from tables.
@@ -454,7 +460,7 @@ async def _compute_metrics_directly(
     avg_duration_seconds = float(avg_duration_ms) / 1000.0 if avg_duration_ms else 0.0
 
     recent_failures = await _get_recent_failures(
-        ctx, reach=failure_reach
+        ctx, reach=failure_reach, caller=caller
     )
 
     # Execution statistics
