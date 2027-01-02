@@ -310,7 +310,7 @@ async def test_manifest_viewer_can_read_stale_bundle_without_rebuilding(monkeypa
     app = SimpleNamespace(
         id=app_id, organization_id=uuid4(), app_model="inline_v1", dependencies={"dayjs": "1.11.0"},
     )
-    ctx = SimpleNamespace(db=object(), user=object())
+    ctx = SimpleNamespace(db=object(), user=SimpleNamespace(embed=False))
     loader = AsyncMock(return_value=app)
     monkeypatch.setattr(app_code_files, "_get_application_by_id_or_404", loader)
     storage = SimpleNamespace(read_file=AsyncMock(return_value=json.dumps({
@@ -343,5 +343,8 @@ async def test_manifest_viewer_can_read_stale_bundle_without_rebuilding(monkeypa
         "organization_id": str(app.organization_id),
         "app_model": "inline_v1",
     }
-    loader.assert_awaited_once_with(ctx, app_id)
+    if mode == "draft":
+        loader.assert_awaited_once_with(ctx, app_id, permission="apps.read")
+    else:
+        loader.assert_awaited_once_with(ctx, app_id)
     build.assert_not_awaited()

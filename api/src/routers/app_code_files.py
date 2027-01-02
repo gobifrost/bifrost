@@ -244,6 +244,14 @@ class FileMode(str, Enum):
     live = "live"
 
 
+async def _get_bundle_application(ctx: Context, app_id: UUID, mode: FileMode) -> Application:
+    if mode == FileMode.draft:
+        if ctx.user.embed is True:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Draft bundles require app read access")
+        return await get_application_or_404(ctx, app_id)
+    return await _get_application_by_id_or_404(ctx, app_id)
+
+
 def _server_source_prefix(app: Application) -> str:
     if app.repo_path is None:
         raise HTTPException(
@@ -541,9 +549,7 @@ async def get_bundle_manifest(
 
     If no manifest exists yet, triggers a build and returns that one.
     """
-    # The manifest bootstraps the running app, just like its dist/assets.
-    # Source reads remain behind get_application_or_404 (apps.read).
-    app = await _get_application_by_id_or_404(ctx, app_id)
+    app = await _get_bundle_application(ctx, app_id, mode)
     app_storage = AppStorageService()
     storage_mode = "preview" if mode == FileMode.draft else "live"
     app_id_str = str(app.id)
@@ -716,7 +722,7 @@ async def get_bundle_asset(
     """
     from fastapi.responses import Response
 
-    app = await _get_application_by_id_or_404(ctx, app_id)
+    app = await _get_bundle_application(ctx, app_id, mode)
     app_storage = AppStorageService()
     storage_mode = "preview" if mode == FileMode.draft else "live"
 
@@ -734,11 +740,12 @@ async def get_bundle_asset(
     else:
         media_type = "application/octet-stream"
 
-    # Hashed filenames are immutable — cache aggressively.
+    # Draft artifacts are restricted to source readers and must not be
+    # retained by shared caches. Published hashed assets are immutable.
     return Response(
         content=data,
         media_type=media_type,
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        headers={"Cache-Control": "private, no-store" if mode == FileMode.draft else "public, max-age=31536000, immutable"},
     )
 
 

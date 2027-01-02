@@ -2533,7 +2533,15 @@ class TestEveryPowerIsNoted:
                 for node in ast.walk(_parse_source(inspect.getsource(route)))
                 if isinstance(node, ast.Call)
             }
-            assert loader_calls & {"get_application_or_404", "_get_application_by_id_or_404"}
+            assert "_get_bundle_application" in loader_calls
+
+        bundle_loader = _parse_source(inspect.getsource(app_code_files._get_bundle_application))
+        bundle_calls = {
+            _terminal_name(node.func)
+            for node in ast.walk(bundle_loader)
+            if isinstance(node, ast.Call)
+        }
+        assert {"get_application_or_404", "_get_application_by_id_or_404"} <= bundle_calls
 
         for loader, reference in (
             (applications.get_application_by_id_or_404, "app_id"),
