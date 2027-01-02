@@ -2,9 +2,9 @@
   "schema_version": 1,
   "repository": "gobifrost/bifrost",
   "base_ref": "ade714a08b95c84daa285e859ebece55f45c6754",
-  "target_ref": "7bf749e0e5479c512770ff19ed7bfa9282589a99",
-  "collected_at": "2027-01-02T03:44:31Z",
-  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...7bf749e0e5479c512770ff19ed7bfa9282589a99",
+  "target_ref": "3c63cc522240afdf83ea9607f415d42b7c49dbba",
+  "collected_at": "2027-01-02T04:28:49Z",
+  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...3c63cc522240afdf83ea9607f415d42b7c49dbba",
   "commits": [
     {
       "sha": "2399fbb049e6b6c121ca07980ffa649844c0d477",
@@ -5786,6 +5786,20 @@
       "subject": "Harden account management session checks (#1892)",
       "prs": [
         1892
+      ]
+    },
+    {
+      "sha": "fb4d445cf002e322a72eb1bbe015a467e52a821c",
+      "subject": "perf(audit): build an access summary from its hour, not the whole log (#1898)",
+      "prs": [
+        1898
+      ]
+    },
+    {
+      "sha": "3c63cc522240afdf83ea9607f415d42b7c49dbba",
+      "subject": "Harden dashboard and frame transport (#1899)",
+      "prs": [
+        1899
       ]
     }
   ],
@@ -16680,6 +16694,32 @@
       "merge_commit": "4e6ad6938c84b2f27bd46c58592b351552cd31b9",
       "body": "Bumps [ws](https://github.com/websockets/ws) from 8.23.1 to 8.23.4.\n<details>\n<summary>Release notes</summary>\n<p><em>Sourced from <a href=\"https://github.com/websockets/ws/releases\">ws's releases</a>.</em></p>\n<blockquote>\n<h2>8.23.4</h2>\n<h1>Bug fixes</h1>\n<ul>\n<li>Fixed a remote DoS vulnerability caused by decompression not being aborted\nwhen the payload limit was exceeded (0eecddb9). See <a href=\"https://github.com/websockets/ws/security/advisories/GHSA-8862-65x6-997w\">GHSA-8862-65x6-997w</a>\nfor the details.</li>\n<li>Fixed a remote DoS vulnerability caused by quadratic time processing of\nmany small buffered chunks (568e954c). See <a href=\"https://github.com/websockets/ws/security/advisories/GHSA-25qv-j4h4-x525\">GHSA-25qv-j4h4-x525</a> for the\ndetails.</li>\n</ul>\n<h2>8.23.3</h2>\n<h1>Bug fixes</h1>\n<ul>\n<li>The <code>Allow</code> header in now sent with the 405 response (<a href=\"https://redirect.github.com/websockets/ws/issues/2370\">#2370</a>).</li>\n<li>Invalid extension negotiation responses are no longer accepted (56d7ea9b).</li>\n<li>The opening handshake is now aborted if an intermediate response is received\n(32a3f0f8).</li>\n<li>The opening handshake is now aborted if more than one extension negotiation\nresponse is received (068aea44).</li>\n<li>Context takeover is now properly disabled if the <code>client_no_context_takeover</code>\nparameter is sent in the extension negotiation offer but not echoed back\n(f0c7ba61).</li>\n<li>The <code>Upgrade</code> header is now sent with the 426 response (<a href=\"https://redirect.github.com/websockets/ws/issues/2374\">#2374</a>).</li>\n</ul>\n<h2>8.23.2</h2>\n<h1>Bug fixes</h1>\n<ul>\n<li>Fixed a remote memory exhaustion DoS vulnerability (31df89f3). See\n<a href=\"https://github.com/websockets/ws/security/advisories/GHSA-rx28-c24h-x234\">GHSA-rx28-c24h-x234</a> for the details.</li>\n<li>Fixed a remote DoS vulnerability caused by an uncaught exception (3f52e49b).\nSee <a href=\"https://github.com/websockets/ws/security/advisories/GHSA-w7p6-25gg-jppr\">GHSA-w7p6-25gg-jppr</a> for the details.</li>\n</ul>\n</blockquote>\n</details>\n<details>\n<summary>Commits</summary>\n<ul>\n<li><a href=\"https://github.com/websockets/ws/commit/ad13b491cb21315e96a720087003322b59da0ccd\"><code>ad13b49</code></a> [dist] 8.23.4</li>\n<li><a href=\"https://github.com/websockets/ws/commit/0eecddb9dd3e238528940e8458948cf365ca875e\"><code>0eecddb</code></a> [security] Close the inflate stream when <code>maxPayload</code> is exceeded</li>\n<li><a href=\"https://github.com/websockets/ws/commit/568e954cc83a8b01c397a57b87d6c4a2944424b7\"><code>568e954</code></a> [security] Avoid shifting consumed buffers</li>\n<li><a href=\"https://github.com/websockets/ws/commit/1b7552b5371ba42b5f7dd499f00ff527185bc2be\"><code>1b7552b</code></a> [dist] 8.23.3</li>\n<li><a href=\"https://github.com/websockets/ws/commit/f1d8e06827b23343956aa001998c3037a1e86020\"><code>f1d8e06</code></a> [test] Fix typos</li>\n<li><a href=\"https://github.com/websockets/ws/commit/154031a74978cebe34a43854af90c21187069ce8\"><code>154031a</code></a> [fix] Send the <code>Upgrade</code> header with the 426 response (<a href=\"https://redirect.github.com/websockets/ws/issues/2374\">#2374</a>)</li>\n<li><a href=\"https://github.com/websockets/ws/commit/f0c7ba61f5733564337178f08b0d99abee406b91\"><code>f0c7ba6</code></a> [fix] Honor <code>clientNoContextTakeover</code> even if unacknowledged (<a href=\"https://redirect.github.com/websockets/ws/issues/2373\">#2373</a>)</li>\n<li><a href=\"https://github.com/websockets/ws/commit/068aea44b0a8735fb671a0fc39c0093e1646bfe6\"><code>068aea4</code></a> [fix] Reject multiple extension negotiation responses (<a href=\"https://redirect.github.com/websockets/ws/issues/2372\">#2372</a>)</li>\n<li><a href=\"https://github.com/websockets/ws/commit/32a3f0f8d5f0023b0b0db1d742bdea1382353c8c\"><code>32a3f0f</code></a> [fix] Abort the handshake on intermediate responses</li>\n<li><a href=\"https://github.com/websockets/ws/commit/56d7ea9b9dcb2293949cd9a8813572c82aacbf0b\"><code>56d7ea9</code></a> [fix] Reject invalid extension negotiation responses (<a href=\"https://redirect.github.com/websockets/ws/issues/2371\">#2371</a>)</li>\n<li>Additional commits viewable in <a href=\"https://github.com/websockets/ws/compare/8.23.1...8.23.4\">compare view</a></li>\n</ul>\n</details>\n<br />\n\n\n[![Dependabot compatibility score](https://dependabot-badges.githubapp.com/badges/compatibility_score?dependency-name=ws&package-manager=npm_and_yarn&previous-version=8.23.1&new-version=8.23.4)](https://docs.github.com/en/github/managing-security-vulnerabilities/about-dependabot-security-updates#about-compatibility-scores)\n\nDependabot will resolve any conflicts with this PR as long as you don't alter it yourself. You can also trigger a rebase manually by commenting `@dependabot rebase`.\n\n[//]: # (dependabot-automerge-start)\n[//]: # (dependabot-automerge-end)\n\n---\n\n<details>\n<summary>Dependabot commands and options</summary>\n<br />\n\nYou can trigger Dependabot actions by commenting on this PR:\n- `@dependabot rebase` will rebase this PR\n- `@dependabot recreate` will recreate this PR, overwriting any edits that have been made to it\n- `@dependabot show <dependency name> ignore conditions` will show all of the ignore conditions of the specified dependency\n- `@dependabot ignore this major version` will close this PR and stop Dependabot creating any more for this major version (unless you reopen the PR or upgrade to it yourself)\n- `@dependabot ignore this minor version` will close this PR and stop Dependabot creating any more for this minor version (unless you reopen the PR or upgrade to it yourself)\n- `@dependabot ignore this dependency` will close this PR and stop Dependabot creating any more for this dependency (unless you reopen the PR or upgrade to it yourself)\nYou can disable automated security fix PRs for this repo from the [Security Alerts page](https://github.com/gobifrost/bifrost/network/alerts).\n\n</details>",
       "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1893"
+    },
+    {
+      "number": 1898,
+      "title": "perf(audit): build an access summary from its hour, not the whole log",
+      "url": "https://github.com/gobifrost/bifrost/pull/1898",
+      "author": {
+        "login": "MTG-Thomas",
+        "type": "User"
+      },
+      "merged_at": "2027-01-02T04:01:03Z",
+      "merge_commit": "fb4d445cf002e322a72eb1bbe015a467e52a821c",
+      "body": "## Product Updates\n\n- [ ] Highlight \u2014 new user-facing feature or breaking change; list entry UUID(s), or say the entry is being drafted.\n- [ ] Other \u2014 concise new user-facing feature or breaking change in the durable disposition.\n- [x] Omit \u2014 routine fix, hardening, or maintenance; give the reason. No announcement prose approval is needed.\n\nReason: performance fix; the summaries are the same.\n\n## Summary\n\n`build_hour` filters on the hour and on `length(details->>'workflow_id') = 36` together. That second condition lets PostgreSQL choose `ix_audit_logs_workflow_timeline`, which it then reads from end to end for one hour.\n\nThe statement now selects the hour by action and time in a subquery with `OFFSET 0`, and filters on the workflow outside it. The rows it summarizes are the same.\n\nOn our production database, for one hour with 33,484 rows:\n\n| | Before | After |\n|---|---|---|\n| Time | 52 s on average that day | 0.4 s |\n\nTests: a new end-to-end test checks with `EXPLAIN` that building an hour does not use the workflow index; it fails on the old statement. I also ran the other summary tests, the index tests and `./test.sh quality api`.\n\n## Contribution Basis And Tracking\n\nActual use. The job runs every hour on our production instance, where `audit_logs` holds 7.6 million rows. On January 1 it hit the server's statement timeout of about 60 seconds 10 times.\n\nFixes #1895\n\n\ud83e\udd16 Generated with [Claude Code](https://claude.com/claude-code)\n",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1898"
+    },
+    {
+      "number": 1899,
+      "title": "Harden dashboard and frame transport",
+      "url": "https://github.com/gobifrost/bifrost/pull/1899",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2027-01-02T04:10:54Z",
+      "merge_commit": "3c63cc522240afdf83ea9607f415d42b7c49dbba",
+      "body": "Apply execution diagnostic permissions to dashboard failure details and tighten production frame transport origin handling. Preserve the existing dashboard response shape and hosted-App recovery flow.\n\nValidation: focused dashboard, authentication and WebSocket recovery tests; API lint and type checks.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1899"
     }
   ]
 }
