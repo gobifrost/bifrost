@@ -1,0 +1,18 @@
+{
+  "key": "pr:1902",
+  "classification": "highlight",
+  "entry_ids": [
+    "68fb5c23-1c50-47a8-832b-5c12d655b816"
+  ],
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1902",
+      "Jack approved the exact wording on 2027-01-02 UTC. “Approve this wording”"
+    ]
+  },
+  "security_review": {
+    "status": "required",
+    "review_ref": "https://github.com/gobifrost/bifrost/pull/1902"
+  }
+}
