@@ -204,7 +204,13 @@ async def test_permission_evidence_survives_rebuild_and_outcome_changes(db_sessi
                 "workflow_id": str(workflow_id),
                 "enforced": True,
                 "inputs": {"permission": permission},
-                "trace": {"steps": [{"key": "permission", "status": "passed", "facts": {}}]},
+                "trace": {"steps": [
+                    {"key": "permission", "status": "passed", "facts": {}},
+                    {
+                        "key": "privileged_target", "status": "passed",
+                        "facts": {"permission": "privilegedaccess.readwrite"},
+                    },
+                ]},
             },
         )
 
@@ -224,13 +230,14 @@ async def test_permission_evidence_survives_rebuild_and_outcome_changes(db_sessi
     await db_session.flush()
 
     cutoff = hour + timedelta(minutes=1)
+    expected = {"executions.read.all", "privilegedaccess.readwrite"}
     assert await missing_hours(db_session, hour, later_hour, limit=1) == [later_hour]
-    assert await recorded_permission_evidence(db_session, workflow_id, cutoff) == ["executions.read.all"]
+    assert set(await recorded_permission_evidence(db_session, workflow_id, cutoff)) == expected
 
     assert await build_hour(db_session, later_hour)
-    assert await recorded_permission_evidence(db_session, workflow_id, cutoff) == ["executions.read.all"]
+    assert set(await recorded_permission_evidence(db_session, workflow_id, cutoff)) == expected
     assert await recorded_permission_requirements(db_session, workflow_id, window_days=30) == [
-        "executions.read.all", "users.impersonate",
+        "executions.read.all", "privilegedaccess.readwrite", "users.impersonate",
     ]
 
     retained.outcome = "failure"
