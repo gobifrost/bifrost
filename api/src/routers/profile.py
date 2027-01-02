@@ -8,16 +8,17 @@ avatar, and password.
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy import select, update
 
-from shared.browser_impersonation import is_browser_impersonation
+from shared.app_connections import require_browser_app_approver
 from src.core.auth import CurrentUser
 from src.core.security import verify_password, get_password_hash
 from src.core.database import AsyncSession, get_db
 from src.models import PasswordChange, ProfileResponse, ProfileUpdate
 from src.models.orm.users import User
+from src.services.audit import emit_audit
 
 logger = logging.getLogger(__name__)
 
@@ -26,15 +27,6 @@ router = APIRouter(prefix="/api/profile", tags=["Profile"])
 # Allowed image types for avatar upload
 ALLOWED_CONTENT_TYPES = {"image/png", "image/jpeg", "image/jpg"}
 MAX_AVATAR_SIZE = 2 * 1024 * 1024  # 2MB
-
-
-def _refuse_impersonation_password_change(current_user: CurrentUser) -> None:
-    """Keep temporary support sessions from changing durable credentials."""
-    if is_browser_impersonation(current_user):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Exit impersonation before changing password",
-        )
 
 
 # =============================================================================
@@ -261,11 +253,12 @@ async def delete_avatar(
 )
 async def change_password(
     request: PasswordChange,
+    http_request: Request,
     current_user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db, scope="function")],
 ) -> None:
     """Change or set user's password."""
-    _refuse_impersonation_password_change(current_user)
+    await require_browser_app_approver(http_request, current_user)
 
     # Load user to verify current password
     stmt = select(User).where(User.id == current_user.user_id)
@@ -313,6 +306,7 @@ async def change_password(
     from shared.human_sessions import revoke_all_human_sessions_in_transaction
 
     await revoke_all_human_sessions_in_transaction(db, current_user.user_id)
+    await emit_audit(db, "user.password.change", resource_type="user", resource_id=current_user.user_id)
     await db.commit()
 
     if user.hashed_password:
