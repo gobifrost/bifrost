@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from bifrost.manifest import ManifestMCPConnection
+from src.core.constants import PROVIDER_ORG_ID
 from src.core.security import encrypt_secret
 from src.models.orm.external_mcp import MCPConnection, MCPServer, UserMCPCredential
 from src.models.orm.oauth import OAuthProvider, OAuthToken
@@ -97,7 +98,7 @@ async def test_personal_grant_is_bound_to_caller_template_and_current_destinatio
 
 
 async def test_deleting_user_does_not_convert_private_grant_into_service_token(db_session, catalog):
-    user = User(id=uuid4(), email=f"{uuid4()}@example.com", name="Private user", is_superuser=True)
+    user = User(id=uuid4(), email=f"{uuid4()}@example.com", name="Private user", organization_id=PROVIDER_ORG_ID)
     db_session.add(user)
     await db_session.flush()
     token = OAuthToken(

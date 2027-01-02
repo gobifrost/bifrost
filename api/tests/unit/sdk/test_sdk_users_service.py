@@ -24,6 +24,7 @@ import pytest
 from fastapi import HTTPException, Response
 
 from shared.sdk_users import UserServiceError
+from src.core.constants import PROVIDER_ORG_ID
 
 
 def _stub_actor(email: str = "admin@example.com", user_id=None):
@@ -142,6 +143,7 @@ class TestUserService:
             _admin(),
             email=f"plat-{tag}@example.com",
             name=f"Tag {tag} Zulu",
+            organization_id=PROVIDER_ORG_ID,
             is_superuser=True,
         )
         member = await create_user(
@@ -201,7 +203,6 @@ class TestUserService:
         assert exc_info.value.status_code == 422
 
     async def test_update_partial_promote_and_protection(self, db_session):
-        from src.core.constants import PROVIDER_ORG_ID
         from src.models import User as UserORM
         from shared.sdk_users import create_user, update_user
 
@@ -299,6 +300,7 @@ class TestUserService:
             _admin(),
             email=f"surviving-admin-{uuid4().hex[:8]}@example.com",
             name="Surviving Admin",
+            organization_id=PROVIDER_ORG_ID,
             is_superuser=True,
         )
         created = await create_user(
@@ -306,6 +308,7 @@ class TestUserService:
             _admin(),
             email=f"del-{uuid4().hex[:8]}@example.com",
             name="Gone",
+            organization_id=PROVIDER_ORG_ID,
             is_superuser=True,
         )
         deleted_id = await delete_user(
@@ -325,6 +328,7 @@ class TestUserService:
             _admin(),
             email=f"last-admin-{uuid4().hex[:8]}@example.com",
             name="Last Admin",
+            organization_id=PROVIDER_ORG_ID,
             is_superuser=True,
         )
         with pytest.raises(UserServiceError) as exc_info:
@@ -344,6 +348,7 @@ class TestUserService:
             _admin(),
             email=f"self-last-admin-{uuid4().hex[:8]}@example.com",
             name="Self Last Admin",
+            organization_id=PROVIDER_ORG_ID,
             is_superuser=True,
         )
         with pytest.raises(UserServiceError) as exc_info:

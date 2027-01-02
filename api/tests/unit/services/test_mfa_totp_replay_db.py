@@ -13,6 +13,7 @@ from pyotp import random_base32
 from pyotp.totp import TOTP
 from sqlalchemy import delete, select
 
+from src.core.constants import PROVIDER_ORG_ID
 from src.core.security import encrypt_secret
 from src.models.orm.mfa import MFAMethodStatus, MFAMethodType, UserMFAMethod
 from src.models.orm.users import User
@@ -26,6 +27,7 @@ async def _seed_method(
 ) -> tuple[User, str, UserMFAMethod]:
     secret = random_base32()
     user = User(
+        organization_id=PROVIDER_ORG_ID,
         id=uuid4(),
         email=f"totp-replay-{uuid4().hex[:8]}@example.com",
         name="TOTP Replay",

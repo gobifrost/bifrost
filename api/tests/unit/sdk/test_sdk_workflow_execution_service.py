@@ -43,6 +43,7 @@ from shared.sdk_workflow_execution import (
     is_uuid_workflow_ref,
     should_publish_request_execution_update,
 )
+from src.core.constants import PROVIDER_ORG_ID
 from src.core.principal import UserPrincipal
 from src.models.enums import ExecutionStatus
 from src.services.authorization.context import AuthorizationContext, Boundary, BoundaryKind, RoleGrant
@@ -1430,8 +1431,8 @@ class TestExecuteDispatch:
     async def test_explicit_org_id_override_wins(self, db_session):
         wf_org = await _seed_org(db_session)
         target_org = await _seed_org(db_session)
-        admin = await _seed_user(db_session, is_superuser=True)
-        principal = _admin(org_id=None, user_id=admin.id)
+        admin = await _seed_user(db_session, org_id=PROVIDER_ORG_ID, is_superuser=True)
+        principal = _admin(org_id=admin.organization_id, user_id=admin.id)
         wf = await _seed_workflow(
             db_session, f"wf-{uuid4().hex[:8]}", org_id=wf_org.id
         )

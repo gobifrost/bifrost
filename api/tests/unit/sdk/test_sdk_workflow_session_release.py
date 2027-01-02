@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from shared.sdk_workflow_execution import execute_sdk_workflow
 from shared.sdk_users import set_platform_admin
+from src.core.constants import PROVIDER_ORG_ID
 from src.core.principal import UserPrincipal
 from src.models import WorkflowExecutionRequest, WorkflowExecutionResponse
 from src.models.enums import ExecutionStatus
@@ -89,7 +90,7 @@ async def test_execute_releases_main_pool_connection_before_dispatch(
                     user_id=user_id,
                     email="pool-retention-probe@example.test",
                     name="Pool retention probe",
-                    organization_id=None,
+                    organization_id=PROVIDER_ORG_ID,
                     is_superuser=True,
                     is_verified=True,
                 ),
@@ -100,6 +101,7 @@ async def test_execute_releases_main_pool_connection_before_dispatch(
     try:
         async with sessions() as db:
             user = User(
+                organization_id=PROVIDER_ORG_ID,
                 id=user_id,
                 email="pool-retention-probe@example.test",
                 name="Pool retention probe",

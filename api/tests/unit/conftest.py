@@ -10,6 +10,7 @@ import pytest_asyncio
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.constants import PROVIDER_ORG_ID
 from src.models.enums import AgentAccessLevel
 from src.models.orm.agents import Agent
 from src.models.orm.users import User
@@ -69,14 +70,13 @@ async def seed_user(
     Mirrors ``seed_agent`` semantics, including durable cleanup after a test
     commits rows that reference the fixture User.
     """
-    # is_superuser=True so we satisfy the ck_users_org_requires_superuser
-    # check constraint without needing to seed an Organization row.
     user = User(
+        organization_id=PROVIDER_ORG_ID,
         id=uuid4(),
         email=f"seed_user_{uuid4().hex[:8]}@example.com",
         name="Seed User",
         is_active=True,
-        is_superuser=True,
+        is_superuser=False,
         is_verified=True,
         is_registered=True,
         created_at=datetime.now(timezone.utc),

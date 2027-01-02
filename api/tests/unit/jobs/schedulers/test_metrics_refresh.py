@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
+from src.core.constants import PROVIDER_ORG_ID
 from src.jobs.schedulers.metrics_refresh import refresh_metrics_snapshot
 from src.models.enums import ExecutionStatus
 from src.models.orm.executions import Execution
@@ -73,6 +74,7 @@ async def test_refresh_metrics_snapshot_aggregates_known_mix(db_session, monkeyp
     ])
 
     db_session.add(User(
+        organization_id=PROVIDER_ORG_ID,
         id=uuid4(),
         email=f"metrics_{uuid4().hex[:8]}@example.com",
         name="Metrics User",

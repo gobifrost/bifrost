@@ -74,26 +74,16 @@ class UserRepository(BaseRepository[User]):  # type: ignore[type-var]
         hashed_password: str | None = None,
         name: str | None = None,
         is_superuser: bool = False,
-        organization_id: UUID | None = None,
+        *,
+        organization_id: UUID,
     ) -> User:
+        """Provision a person in a home organization, including platform admins.
+
+        System accounts and nonhuman identities use separate creation paths.
         """
-        Create a new user.
+        if organization_id is None:
+            raise ValueError("Human users require an organization")
 
-        The user model uses is_superuser + nullable organization_id as source of truth:
-        - is_superuser=True, organization_id=UUID: Platform admin in an org
-        - is_superuser=False, organization_id=UUID: Regular org user
-        - is_superuser=True, organization_id=None: System account (global scope)
-
-        Args:
-            email: User email
-            hashed_password: Pre-hashed password (None for OAuth users)
-            name: Display name
-            is_superuser: Whether user is platform admin
-            organization_id: Organization membership (None for system accounts)
-
-        Returns:
-            Created user
-        """
         from shared.base_role_defaults import resolve_base_role
         from shared.sdk_users import set_platform_admin, set_user_base_role
 

@@ -37,13 +37,14 @@ from shared.sdk_execution_reads import (
     list_sdk_executions,
     list_sdk_workflows,
 )
+from src.core.constants import PROVIDER_ORG_ID
 from src.core.principal import UserPrincipal
 from src.models.enums import ExecutionStatus
 from src.services.authorization.context import AuthorizationContext
 from src.services.authorization.enforce import Caller
 
 
-def _admin(org_id=None, **kwargs) -> UserPrincipal:
+def _admin(org_id=PROVIDER_ORG_ID, **kwargs) -> UserPrincipal:
     return UserPrincipal(
         user_id=kwargs.get("user_id", uuid4()),
         email=kwargs.get("email", "sdk-reads-admin@test.local"),
@@ -78,7 +79,7 @@ async def _seed_org(db_session):
     return row
 
 
-async def _seed_user(db_session, *, org_id=None, is_superuser=False):
+async def _seed_user(db_session, *, org_id=PROVIDER_ORG_ID, is_superuser=False):
     from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID
     from src.models import User as UserORM
     from src.models.orm.users import UserRole, UserRoleBoundary

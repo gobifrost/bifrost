@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from shared.version import get_version
 from src.config import get_settings
 from src.core.cache.redis_client import get_redis
+from src.core.constants import PROVIDER_ORG_ID
 from src.models.enums import ExecutionStatus
 from src.models.orm.config import SystemConfig
 from src.models.orm.execution_workers import ExecutionWorker
@@ -955,6 +956,7 @@ async def test_a_lost_executor_s_agent_runs_end_and_their_callers_hear(db, monke
     monkeypatch.setattr(agent_run_service, "publish_agent_run_update", update_published)
     monkeypatch.setattr(agent_run_service, "publish_chat_run_event", chat_published)
     user = User(
+        organization_id=PROVIDER_ORG_ID,
         id=uuid4(), email=f"lost-{uuid4().hex[:8]}@example.com", name="Lost",
         is_active=True, is_superuser=True, is_verified=True, is_registered=True,
     )
