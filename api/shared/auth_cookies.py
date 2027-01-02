@@ -86,6 +86,7 @@ def has_same_origin_websocket_handshake(websocket: WebSocket) -> bool:
         host = urlsplit("//" + websocket.headers.get("host", ""))
         if (
             origin.scheme not in ("http", "https")
+            or (get_settings().is_production and origin.scheme != "https")
             or not origin.hostname or origin.username is not None or origin.password is not None
             or origin.path or origin.query or origin.fragment
             or not host.hostname or host.username is not None or host.password is not None

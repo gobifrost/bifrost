@@ -451,6 +451,38 @@ class TestMetrics:
         assert data.get("roi_24h") is None
 
     @pytest.mark.asyncio
+    async def test_dashboard_failure_details_follow_execution_access(
+        self, e2e_client, platform_admin, org1_user, db_session
+    ):
+        from uuid import uuid4
+
+        from sqlalchemy import delete
+        from src.models.enums import ExecutionStatus
+        from src.models.orm import Execution
+
+        execution_id = uuid4()
+        db_session.add(Execution(
+            id=execution_id, workflow_name="metrics-detail-test",
+            status=ExecutionStatus.FAILED.value,
+            organization_id=org1_user.organization_id, executed_by=platform_admin.user_id,
+            executed_by_name=platform_admin.name,
+            error_message="private diagnostic",
+        ))
+        await db_session.commit()
+        try:
+            user_response = e2e_client.get("/api/metrics", headers=org1_user.headers)
+            admin_response = e2e_client.get("/api/metrics", headers=platform_admin.headers)
+            assert user_response.status_code == 200
+            assert admin_response.status_code == 200
+            user_failure = next(f for f in user_response.json()["recent_failures"] if f["execution_id"] == str(execution_id))
+            admin_failure = next(f for f in admin_response.json()["recent_failures"] if f["execution_id"] == str(execution_id))
+            assert user_failure["error_message"] is None
+            assert admin_failure["error_message"] == "private diagnostic"
+        finally:
+            await db_session.execute(delete(Execution).where(Execution.id == execution_id))
+            await db_session.commit()
+
+    @pytest.mark.asyncio
     async def test_get_metrics_recent_failures_scoped_to_own_org(
         self, e2e_client, platform_admin, org1_user, org2_user, db_session
     ):

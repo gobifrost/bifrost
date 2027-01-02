@@ -1,0 +1,12 @@
+{
+  "key": "pr:1899",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores expected access and transport behavior.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1899"
+    ]
+  }
+}
