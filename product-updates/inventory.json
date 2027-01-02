@@ -2,9 +2,9 @@
   "schema_version": 1,
   "repository": "gobifrost/bifrost",
   "base_ref": "ade714a08b95c84daa285e859ebece55f45c6754",
-  "target_ref": "62422401d331c8223a669dc59a5a85d54fedc70d",
-  "collected_at": "2027-01-02T05:01:36Z",
-  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...62422401d331c8223a669dc59a5a85d54fedc70d",
+  "target_ref": "e0281561caf41845de65c88dd1b4ce5b33de7a6f",
+  "collected_at": "2027-01-02T16:29:57Z",
+  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...e0281561caf41845de65c88dd1b4ce5b33de7a6f",
   "commits": [
     {
       "sha": "2399fbb049e6b6c121ca07980ffa649844c0d477",
@@ -5814,6 +5814,20 @@
       "subject": "perf(audit): summarize workflow permission evidence hourly (#1901)",
       "prs": [
         1901
+      ]
+    },
+    {
+      "sha": "4b0e2342261623dc32c6ebe580c0e6d3261991d7",
+      "subject": "chore(release): prepare v2.4.0 (#1900)",
+      "prs": [
+        1900
+      ]
+    },
+    {
+      "sha": "e0281561caf41845de65c88dd1b4ce5b33de7a6f",
+      "subject": "Set human session lifetimes and require home organizations for people (#1902)",
+      "prs": [
+        1902
       ]
     }
   ],
@@ -16760,6 +16774,32 @@
       "merge_commit": "62422401d331c8223a669dc59a5a85d54fedc70d",
       "body": "## Summary\n\nWorkflow permission analysis now reads permission evidence from the existing hourly audit summaries and reads raw events for uncovered hours and the partial cutoff hour. Existing summaries remain usable by Recommended Access while the maintenance job rebuilds permission coverage. Changes to an audit outcome invalidate the affected hour.\n\nMTG-Thomas reported analyses taking up to 57 seconds on a busy installation. In a synthetic PostgreSQL workload with 167,334 successful matching records, the existing SQL and row transfer took 547 ms. The new SQL took 7 ms with hourly coverage and 656 ms before coverage. Building a 33,484-row hour took 136 ms before and 244 ms after.\n\n## Verification\n\n24 focused tests passed for permission evidence, audit query plans, hourly summary rebuild and invalidation, and workflow conversion. API lint and type checks passed. The change touches audit storage and permission evidence and requires an independent focused review.\n\n## Product Updates\n\n- [x] Omit \u2014 Routine performance fix for existing permission analysis.\n\nFixes #1896",
       "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1901"
+    },
+    {
+      "number": 1900,
+      "title": "chore(release): prepare v2.4.0",
+      "url": "https://github.com/gobifrost/bifrost/pull/1900",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2027-01-02T05:31:28Z",
+      "merge_commit": "4b0e2342261623dc32c6ebe580c0e6d3261991d7",
+      "body": "Prepare the v2.4.0 release inventory, reviewed release notes, and plugin versions for the combined changes through 7bf749e.\n\nValidated the Product Updates inventory and release material.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1900"
+    },
+    {
+      "number": 1902,
+      "title": "Set human session lifetimes and require home organizations for people",
+      "url": "https://github.com/gobifrost/bifrost/pull/1902",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2027-01-02T16:26:23Z",
+      "merge_commit": "e0281561caf41845de65c88dd1b4ce5b33de7a6f",
+      "body": "Add a configurable maximum session lifetime to Authentication settings and apply it to new sign-ins and derived credentials. Require a home organization for people while preserving global identities and system accounts.\n\nThe upgrade checks existing accounts before migration. The runbook covers rolling updates, approvals that span versions, and rollback.\n\nVerified with 357 backend tests, 68 client tests, lint, type checks, and disposable Compose and Kubernetes upgrade rehearsals from v2.4.0. The Kubernetes rehearsal used direct API connections during version overlap. The Compose rehearsal covered API and database migration and rollback.\n\nThe full unit suite passed after updating the account fixtures. Focused tests also cover platform administrators outside the provider organization. See the [upgrade and rollback guide](https://github.com/gobifrost/bifrost/blob/1871efb10d8511475b92cc3c5def8f996f380a1b/docs/runbooks/human-auth-cutover.md#organization-and-session-lifetime-upgrade).",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1902"
     }
   ]
 }

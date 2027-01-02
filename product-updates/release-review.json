@@ -1,32 +1,17 @@
 {
-  "target_ref": "62422401d331c8223a669dc59a5a85d54fedc70d",
+  "target_ref": "e0281561caf41845de65c88dd1b4ce5b33de7a6f",
   "review": {
     "status": "approved",
     "evidence": [
-      "https://github.com/gobifrost/bifrost/pull/1889",
-      "https://github.com/gobifrost/bifrost/pull/1890",
-      "https://github.com/gobifrost/bifrost/pull/1891",
-      "https://github.com/gobifrost/bifrost/pull/1892",
-      "https://github.com/gobifrost/bifrost/pull/1893",
-      "Independent combined release review on 2027-01-02.",
-      "https://github.com/gobifrost/bifrost/pull/1898",
-      "https://github.com/gobifrost/bifrost/pull/1899",
-      "https://github.com/gobifrost/bifrost/pull/1897",
-      "https://github.com/gobifrost/bifrost/pull/1901"
+      "https://github.com/gobifrost/bifrost/pull/1902",
+      "Independent review of 8989e61ea and verified merge tree e0281561c."
     ]
   },
   "security": {
     "status": "approved",
     "evidence": [
-      "https://github.com/gobifrost/bifrost/pull/1889",
-      "https://github.com/gobifrost/bifrost/pull/1890",
-      "https://github.com/gobifrost/bifrost/pull/1891",
-      "https://github.com/gobifrost/bifrost/pull/1892",
-      "https://github.com/gobifrost/bifrost/pull/1893",
-      "https://github.com/gobifrost/bifrost/pull/1898",
-      "https://github.com/gobifrost/bifrost/pull/1899",
-      "https://github.com/gobifrost/bifrost/pull/1897",
-      "https://github.com/gobifrost/bifrost/pull/1901"
+      "https://github.com/gobifrost/bifrost/pull/1902",
+      "Independent review of 8989e61ea and verified merge tree e0281561c."
     ],
     "fixed_cves": [
       "No CVE identifiers are verified for the Bifrost fixes in this release."
@@ -35,17 +20,9 @@
   "breaking_changes": {
     "status": "approved",
     "evidence": [
-      "https://github.com/gobifrost/bifrost/pull/1889",
-      "https://github.com/gobifrost/bifrost/pull/1890",
-      "https://github.com/gobifrost/bifrost/pull/1891",
-      "https://github.com/gobifrost/bifrost/pull/1892",
-      "https://github.com/gobifrost/bifrost/pull/1893",
-      "https://github.com/gobifrost/bifrost/pull/1898",
-      "https://github.com/gobifrost/bifrost/pull/1899",
-      "Jack approved the exact release wording in the private release coordination on 2027-01-02.",
-      "https://github.com/gobifrost/bifrost/pull/1897",
-      "https://github.com/gobifrost/bifrost/pull/1901"
+      "https://github.com/gobifrost/bifrost/pull/1902",
+      "Independent review of 8989e61ea and verified merge tree e0281561c."
     ],
-    "summary": "No breaking migration identified. Account credential changes require a matching live browser session; see the security advisories for upgrade guidance."
+    "summary": "Run the account check before upgrading and resolve any flagged accounts. Finish upgrading all API replicas before changing the limit. If a pending CLI or MCP approval needs to be restarted during the upgrade, start it again."
   }
 }
