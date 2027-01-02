@@ -5,7 +5,7 @@ Tests for the profile management endpoints.
 """
 
 
-from tests.e2e.fixtures.users import E2EUser
+from tests.e2e.fixtures.users import E2EUser, browser_session_headers
 from tests.e2e.fixtures.setup import _login_user
 
 
@@ -133,7 +133,7 @@ class TestPasswordChange:
         """Test changing password with wrong current password."""
         response = e2e_client.post(
             "/api/profile/password",
-            headers=platform_admin.headers,
+            headers=browser_session_headers(platform_admin),
             json={
                 "current_password": "wrongpassword",
                 "new_password": "newpassword123",
@@ -151,7 +151,7 @@ class TestPasswordChange:
         try:
             response = e2e_client.post(
                 "/api/profile/password",
-                headers=platform_admin.headers,
+                headers=browser_session_headers(platform_admin),
                 json={
                     "current_password": original_password,
                     "new_password": new_password,
@@ -166,7 +166,7 @@ class TestPasswordChange:
             _login_user(platform_admin)
             response = e2e_client.post(
                 "/api/profile/password",
-                headers=platform_admin.headers,
+                headers=browser_session_headers(platform_admin),
                 json={
                     "current_password": new_password,
                     "new_password": original_password,
@@ -180,7 +180,7 @@ class TestPasswordChange:
                 _login_user(platform_admin)
                 response = e2e_client.post(
                     "/api/profile/password",
-                    headers=platform_admin.headers,
+                    headers=browser_session_headers(platform_admin),
                     json={
                         "current_password": new_password,
                         "new_password": original_password,

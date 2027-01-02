@@ -51,3 +51,9 @@ class E2EUser:
             "Authorization": f"Bearer {self.access_token}",
             "Content-Type": "application/json",
         }
+
+
+def browser_session_headers(user: E2EUser) -> dict[str, str]:
+    """Pair a fixture's bearer token with the matching live browser session."""
+    assert user.refresh_token
+    return {**user.headers, "Cookie": f"refresh_token={user.refresh_token}"}

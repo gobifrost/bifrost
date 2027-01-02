@@ -38,14 +38,18 @@ def test_browser_marker_cannot_replace_a_workload_bearer_or_socket_token(expired
     assert auth.select_websocket_auth_token(socket) == token
 
 
-def test_workload_principal_cannot_manage_human_credentials_even_with_admin_roles() -> None:
+async def test_workload_principal_cannot_manage_human_credentials_even_with_admin_roles() -> None:
     from src.routers import mfa, passkeys
 
     principal = _workload_principal(_claims())
     assert principal.is_platform_admin
-    for require_human in (mfa._refuse_impersonation_enrollment, passkeys._refuse_impersonation_enrollment, require_app_approver):
+    with pytest.raises(HTTPException) as refused:
+        require_app_approver(principal)
+    assert refused.value.status_code == 403
+    request = Request({"type": "http", "headers": []})
+    for require_human in (mfa._require_account_browser, passkeys._require_account_browser):
         with pytest.raises(HTTPException) as refused:
-            require_human(principal)
+            await require_human(request, principal)
         assert refused.value.status_code == 403
 
 
@@ -58,3 +62,16 @@ async def test_workload_cannot_be_the_original_browser_operator(monkeypatch) -> 
     assert refused.value.status_code == 401
     with pytest.raises(BrowserImpersonationError, match="original human"):
         await create_browser_impersonation(None, principal, uuid4(), initiator_refresh_jti="not-a-human-session")
+
+
+async def test_runtime_authority_cannot_manage_account_credentials() -> None:
+    from src.core.principal import UserPrincipal
+    from src.routers import mfa, passkeys
+
+    principal = UserPrincipal(user_id=uuid4(), email="user@example.com", organization_id=uuid4())
+    principal.runtime_authority = SimpleNamespace()
+    request = Request({"type": "http", "headers": []})
+    for require_human in (mfa._require_account_browser, passkeys._require_account_browser):
+        with pytest.raises(HTTPException) as refused:
+            await require_human(request, principal)
+        assert refused.value.status_code == 403

@@ -15,9 +15,9 @@ import json
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
-from shared.browser_impersonation import is_browser_impersonation
+from shared.app_connections import require_browser_app_approver
 from src.core.auth import CurrentActiveUser
 from src.core.db_deps import DbSession
 from src.core.log_safety import log_safe, log_safe_exception
@@ -34,6 +34,7 @@ from src.models.contracts.passkeys import (
     PasskeyRegistrationVerifyResponse,
 )
 from src.services.passkey_service import PasskeyService
+from src.services.audit import emit_audit
 
 from src.models import LoginResponse
 from src.routers.auth import _generate_login_tokens
@@ -52,15 +53,8 @@ async def _passkey_allowed_for(db: DbSession, user=None) -> bool:
     return await OAuthConfigService(db).is_passkey_allowed_for(user)
 
 
-def _refuse_impersonation_enrollment(user: CurrentActiveUser) -> None:
-    """Keep support sessions and machine credentials out of human enrollment."""
-    if user.workload_credential_id is not None:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Workload identities cannot manage passkeys")
-    if is_browser_impersonation(user):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Exit impersonation before managing passkeys",
-        )
+async def _require_account_browser(request: Request, user: CurrentActiveUser) -> None:
+    await require_browser_app_approver(request, user)
 
 
 # =============================================================================
@@ -70,6 +64,7 @@ def _refuse_impersonation_enrollment(user: CurrentActiveUser) -> None:
 
 @router.post(
     "/register/options",
+    dependencies=[Depends(_require_account_browser)],
     response_model=PasskeyRegistrationOptionsResponse,
     summary="Get passkey registration options",
     description="Generate WebAuthn registration options for creating a new passkey. "
@@ -81,7 +76,6 @@ async def get_registration_options(
     db: DbSession,
 ) -> PasskeyRegistrationOptionsResponse:
     """Generate WebAuthn registration options for the current user."""
-    _refuse_impersonation_enrollment(user)
     if not await _passkey_allowed_for(db, await db.get(User, user.user_id)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -107,6 +101,7 @@ async def get_registration_options(
 
 @router.post(
     "/register/verify",
+    dependencies=[Depends(_require_account_browser)],
     response_model=PasskeyRegistrationVerifyResponse,
     summary="Verify passkey registration",
     description="Verify the passkey registration response from the browser. "
@@ -118,7 +113,6 @@ async def verify_registration(
     db: DbSession,
 ) -> PasskeyRegistrationVerifyResponse:
     """Verify and complete passkey registration."""
-    _refuse_impersonation_enrollment(user)
     if not await _passkey_allowed_for(db, await db.get(User, user.user_id)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -136,6 +130,7 @@ async def verify_registration(
             device_name=request.device_name,
         )
 
+        await emit_audit(db, "passkey.register", resource_type="user", resource_id=user.user_id)
         await db.commit()
 
         logger.info(f"Passkey registered for user {user.user_id}: {passkey.id}")
@@ -287,6 +282,7 @@ async def list_passkeys(
 
 @router.delete(
     "/{passkey_id}",
+    dependencies=[Depends(_require_account_browser)],
     response_model=PasskeyDeleteResponse,
     summary="Delete a passkey",
     description="Delete a passkey by ID. Users can only delete their own passkeys.",
@@ -308,6 +304,7 @@ async def delete_passkey(
                 detail="Passkey not found",
             )
 
+        await emit_audit(db, "passkey.delete", resource_type="user", resource_id=user.user_id)
         await db.commit()
 
         logger.info(f"Passkey {log_safe(passkey_id)} deleted for user {user.user_id}")
