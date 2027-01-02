@@ -10,6 +10,7 @@ from fastapi import Request, Response, WebSocket
 
 from shared.auth_cookies import (
     clear_auth_cookies,
+    has_same_origin_websocket_handshake,
     read_access_cookie,
     read_frame_asset_cookie,
     read_frame_socket_cookie,
@@ -26,6 +27,24 @@ def _cookies(response: Response) -> dict[str, str]:
     for header in response.headers.getlist("set-cookie"):
         jar.load(header)
     return {name: morsel.value for name, morsel in jar.items() if morsel.value}
+
+
+def test_production_websocket_origin_requires_https(monkeypatch) -> None:
+    monkeypatch.setattr("shared.auth_cookies.get_settings", lambda: SimpleNamespace(is_production=True))
+
+    async def receive():
+        return {"type": "websocket.connect"}
+
+    async def send(_message):
+        pass
+
+    def socket(origin: bytes) -> WebSocket:
+        return WebSocket({"type": "websocket", "path": "/ws/connect", "headers": [
+            (b"origin", origin), (b"host", b"example.com"),
+        ]}, receive, send)
+
+    assert has_same_origin_websocket_handshake(socket(b"https://example.com"))
+    assert not has_same_origin_websocket_handshake(socket(b"http://example.com"))
 
 
 def test_production_trusted_device_cookie_is_account_and_auth_scoped(monkeypatch) -> None:
@@ -141,7 +160,10 @@ def test_rotation_to_fewer_chunks_never_reads_old_unreferenced_fragments() -> No
     assert read_access_cookie(cookies) == short
 
 
-def test_frame_transport_requires_the_document_and_socket_session_to_match() -> None:
+def test_frame_transport_requires_the_document_and_socket_session_to_match(monkeypatch) -> None:
+    from src.core.auth import select_websocket_auth_token
+
+    monkeypatch.setattr("shared.auth_cookies.get_settings", lambda: SimpleNamespace(is_production=True))
     session_id = str(uuid4())
     token = create_access_token({"sub": str(uuid4()), "sid": session_id})
     issued = Response()
@@ -180,3 +202,5 @@ def test_frame_transport_requires_the_document_and_socket_session_to_match() -> 
     assert read_frame_socket_cookie(socket(session_id)) == token
     assert read_frame_socket_cookie(socket(str(uuid4()))) is None
     assert read_frame_socket_cookie(socket(session_id, b"https://parent.example.com")) is None
+    assert select_websocket_auth_token(socket(session_id)) == token
+    assert select_websocket_auth_token(socket(session_id, b"http://example.com")) is None
