@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -394,6 +394,8 @@ class TestUpdateUser:
 
         try:
             async with last_admin_sessions() as deactivate_session, last_admin_sessions() as remove_session:
+                blocker = await deactivate_session.scalar(text("SELECT pg_backend_pid()"))
+                waiter = await remove_session.scalar(text("SELECT pg_backend_pid()"))
                 await account_guards.refuse_last_active_platform_admin_removal(deactivate_session, {first.id})
                 await deactivate_session.execute(
                     update(UserORM).where(UserORM.id == first.id).values(is_active=False)
@@ -416,10 +418,26 @@ class TestUpdateUser:
                     return None
 
                 removal = asyncio.create_task(remove_second_admin())
-                await asyncio.sleep(0)
-                assert not removal.done()
-                await deactivate_session.commit()
-                assert await removal == "At least one active person must hold the Platform Admin role"
+                try:
+                    # Observe the actual lock dependency before releasing the role lock.
+                    async with asyncio.timeout(5), last_admin_sessions() as observer:
+                        while not await observer.scalar(
+                            text(
+                                "SELECT CAST(:blocker AS integer) = ANY("
+                                "pg_blocking_pids(CAST(:waiter AS integer)))"
+                            ),
+                            {"blocker": blocker, "waiter": waiter},
+                        ):
+                            if removal.done():
+                                await removal
+                                pytest.fail("Role removal finished before deactivation committed")
+                    async with asyncio.timeout(5):
+                        await deactivate_session.commit()
+                        assert await removal == "At least one active person must hold the Platform Admin role"
+                finally:
+                    if not removal.done():
+                        removal.cancel()
+                    await asyncio.gather(removal, return_exceptions=True)
         finally:
             async with last_admin_sessions() as cleanup:
                 await cleanup.execute(delete(UserRole).where(UserRole.user_id.in_([first.id, second.id])))
