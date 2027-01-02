@@ -235,7 +235,8 @@ async def _state(database_url: str) -> dict:
             await connection.execute(
                 sa.text(
                     "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
-                    "WHERE conname = 'ck_users_org_requires_superuser'"
+                    "WHERE conrelid = 'users'::regclass AND conname IN ("
+                    "'ck_users_org_requires_superuser', 'ck_users_human_requires_organization')"
                 )
             )
         ).scalar_one()
@@ -407,7 +408,9 @@ def test_identity_assignment_survives_capability_normalization_and_reconsent(mig
         at_head = asyncio.run(_state(database_url))
         capabilities = asyncio.run(_capability_state(database_url, ids["g_sched"]))
         assert at_head["constraint"] == (
-            "CHECK (((organization_id IS NOT NULL) OR (is_superuser = true) OR (identity_kind IS NOT NULL)))"
+            "CHECK (((organization_id IS NOT NULL) OR (is_system = true) OR (identity_kind IS NOT NULL)))"
+            if migration_target == "head"
+            else "CHECK (((organization_id IS NOT NULL) OR (is_superuser = true) OR (identity_kind IS NOT NULL)))"
         )
         assert at_head["name_index"] == (
             "CREATE UNIQUE INDEX uq_users_identity_name_per_org ON public.users USING btree "

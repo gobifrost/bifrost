@@ -169,9 +169,10 @@ async def _seed_spike_residue(database_url: str, *, full: bool) -> tuple[str, st
                 sa.text(
                     """
                     INSERT INTO users (id, email, name, hashed_password, is_active, is_superuser,
-                                       is_verified, is_registered, is_system, mfa_enabled, base_role_id)
-                    VALUES (gen_random_uuid(), 'history-cutover@example.test', 'History Cutover', 'x', true, true,
-                            true, true, false, false, '00000000-0000-0000-0000-000000000006')
+                                       is_verified, is_registered, is_system, mfa_enabled, base_role_id, organization_id)
+                    VALUES (gen_random_uuid(), 'history-cutover@example.test', 'History Cutover', 'x', true, false,
+                            true, true, false, false, '00000000-0000-0000-0000-000000000006',
+                            '00000000-0000-0000-0000-000000000002')
                     """
                 )
             )

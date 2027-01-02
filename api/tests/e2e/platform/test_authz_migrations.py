@@ -257,9 +257,9 @@ _TIMING_FILE = Path("/tmp/bifrost/authz-cascade-timing.txt")
 
 _SEED_USER = """
 INSERT INTO users (id, email, is_active, is_superuser, is_verified, is_registered, is_system,
-                   mfa_enabled, base_role_id)
-VALUES (CAST(:user AS uuid), 'cascade@example.test', true, true, true, true, false, false,
-        '00000000-0000-0000-0000-000000000006')
+                   mfa_enabled, base_role_id, organization_id)
+VALUES (CAST(:user AS uuid), 'cascade@example.test', true, false, true, true, false, false,
+        '00000000-0000-0000-0000-000000000006', '00000000-0000-0000-0000-000000000002')
 """
 _SEED_EXECUTIONS = """
 INSERT INTO executions (id, workflow_name, status, parameters, time_saved, value, executed_by,

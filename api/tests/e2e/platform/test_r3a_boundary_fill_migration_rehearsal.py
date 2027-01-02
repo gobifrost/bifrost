@@ -29,6 +29,7 @@ from tests.e2e.platform.test_r2b_roles_migration_rehearsal import (
     _run_in_database,
     _temporary_migration_database_url,
     _upgrade,
+    _upgrade_after_account_review,
 )
 
 pytestmark = pytest.mark.e2e
@@ -151,7 +152,10 @@ def test_unbounded_assignments_gain_their_home_org_boundary(migration_target: st
             (ids["unbounded"], ids["role_2"], "organization", ids["org_a"]),
         }
 
-        _upgrade(database_url, migration_target)
+        if migration_target == "head":
+            _upgrade_after_account_review(database_url, ids["global_admin"])
+        else:
+            _upgrade(database_url, migration_target)
         assert asyncio.run(_boundaries(database_url, ids)) == after
 
         if migration_target == "head":

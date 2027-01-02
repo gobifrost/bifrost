@@ -485,6 +485,26 @@ def rehearsal_ids() -> dict[str, str]:
     }
 
 
+def _upgrade_after_account_review(database_url: str, user_id: str) -> None:
+    """Rehearse explicit placement of the legacy admin with an unbounded custom role."""
+    _upgrade(database_url, "20270114_audit_perm_evidence")
+    with pytest.raises(sa.exc.DBAPIError, match="require explicit review"):
+        _upgrade(database_url, "head")
+
+    async def assign_reviewed_home(connection: AsyncConnection) -> None:
+        query = Path(__file__).parents[3] / "alembic/versions/20270114_reconcile_admin_membership.sql"
+        assert list(await connection.scalars(sa.text(query.read_text()))) == [UUID(user_id)]
+        # Only the fixture owner can choose this home. Keep every grant intact.
+        assigned = await connection.scalar(sa.text("""
+            UPDATE users SET organization_id='00000000-0000-0000-0000-000000000002'
+            WHERE id=CAST(:id AS uuid) AND organization_id IS NULL RETURNING id
+        """), {"id": user_id})
+        assert assigned == UUID(user_id)
+
+    asyncio.run(_run_in_database(database_url, assign_reviewed_home))
+    _upgrade(database_url, "head")
+
+
 def test_r2b_roles_migration_rehearses_legacy_upgrade_outside_template(
     rehearsal_ids: dict[str, str],
 ) -> None:
@@ -498,7 +518,7 @@ def test_r2b_roles_migration_rehearses_legacy_upgrade_outside_template(
         _upgrade(database_url, LEGACY_REVISION)
         asyncio.run(_seed_legacy_rows(database_url, ids))
 
-        _upgrade(database_url, "head")
+        _upgrade_after_account_review(database_url, ids["no_org_user"])
         migrated_snapshot = asyncio.run(_snapshot_state(database_url, ids))
         _assert_migrated_state(migrated_snapshot, ids)
 
