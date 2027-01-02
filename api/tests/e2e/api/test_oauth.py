@@ -493,6 +493,10 @@ class TestOAuthAccess:
             headers=platform_admin.headers,
         )
 
+    def test_certificate_generation_requires_global_integration_write(self, e2e_client, org1_user):
+        response = e2e_client.post("/api/oauth/certificate-drafts", headers=org1_user.headers)
+        assert response.status_code == 403
+
     def test_org_user_cannot_manage_oauth(self, e2e_client, org1_user, test_integration):
         """Org user cannot create OAuth connections (requires superuser)."""
         response = e2e_client.post(

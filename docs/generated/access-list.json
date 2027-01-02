@@ -6581,6 +6581,20 @@
     "mcp_tool": null,
     "method": "POST",
     "operation_id": null,
+    "path": "/api/oauth/certificate-drafts",
+    "permission": "integrations.readwrite",
+    "reason": "Global integration write permission to generate a certificate draft bound to the requesting user."
+  },
+  {
+    "access_class": "permission",
+    "boundary": "organization",
+    "current_gate": "authenticated",
+    "inline_checks": [],
+    "inline_effect": null,
+    "intended_change": null,
+    "mcp_tool": null,
+    "method": "POST",
+    "operation_id": null,
     "path": "/api/oauth/connections",
     "permission": "integrations.readwrite",
     "reason": "Named integration permission at the selected organization, within original-user reach."

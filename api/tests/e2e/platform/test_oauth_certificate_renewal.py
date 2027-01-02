@@ -1,4 +1,4 @@
-"""Exercise scheduled rollover across DB transactions with Microsoft Graph stubbed."""
+"""Exercise certificate setup and scheduled rollover with Microsoft Graph stubbed."""
 
 import base64
 from datetime import UTC, datetime, timedelta
@@ -10,15 +10,40 @@ import httpx
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
+from fastapi import HTTPException
 from sqlalchemy import delete
 
+from src.core.cache.redis_client import get_redis
 from src.core.database import get_db_context
 from src.jobs.platform.system_maintenance import OAuthRefreshPayload, run_oauth_refresh
 from src.jobs.schedulers import oauth_token_refresh
+from src.models.contracts.oauth import UpdateOAuthConnectionRequest
 from src.models.orm.integrations import Integration
 from src.models.orm.oauth import OAuthProvider
 from src.services import notification_service, oauth_certificates
 from src.services.oauth_provider import certificate_expiry
+
+
+@pytest.mark.asyncio
+async def test_only_the_draft_creator_can_use_the_cached_signing_key():
+    owner = uuid4()
+    draft = await oauth_certificates.create_draft(owner)
+    try:
+        request = UpdateOAuthConnectionRequest(
+            token_endpoint_auth_method="private_key_jwt",
+            certificate_draft_id=draft.draft_id,
+            certificate=draft.certificate,
+        )
+        with pytest.raises(HTTPException) as denied:
+            await oauth_certificates.resolve_draft(request, uuid4())
+        assert denied.value.status_code == 422
+        assert request.private_key is None
+
+        await oauth_certificates.resolve_draft(request, owner)
+        assert request.private_key is not None
+    finally:
+        async with get_redis() as cache:
+            await cache.delete(f"oauth:certificate:{owner}:{draft.draft_id}")
 
 
 @pytest.mark.asyncio
