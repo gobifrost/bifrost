@@ -107,6 +107,7 @@ class AuditAccessRollupHour(Base):
     __tablename__ = "audit_access_rollup_hours"
 
     hour_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    permission_evidence_ready: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
 class AuditAccessRollup(Base):
@@ -122,3 +123,4 @@ class AuditAccessRollup(Base):
     workflow_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     actions: Mapped[list] = mapped_column(JSONB)
     execution_ids: Mapped[list[UUID]] = mapped_column(ARRAY(Uuid))
+    permission_evidence: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'"))
