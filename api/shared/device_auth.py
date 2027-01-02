@@ -15,13 +15,14 @@ if data.user_code ~= ARGV[1] then return 0 end
 if data.status ~= 'pending' then return 2 end
 data.status = ARGV[2]
 data.user_id = ARGV[3]
+data.session_id = ARGV[4]
 redis.call('SET', KEYS[1], cjson.encode(data), 'XX', 'KEEPTTL')
 return 1
 """
 
 
 async def decide_device_login(
-    user_code: str, user_id: str, approved: bool,
+    user_code: str, user_id: str, approved: bool, session_id: str,
 ) -> Literal["expired", "decided", "ok"]:
     """Atomically accept the first decision and preserve the original expiry."""
     redis = await get_shared_redis()
@@ -35,8 +36,10 @@ async def decide_device_login(
         1,
         device_code_key(device_code),
         user_code,
-        "authorized" if approved else "denied",
+        # Legacy readers must never redeem a grant without validating its source.
+        "session_authorized" if approved else "denied",
         user_id,
+        session_id,
     ))
     if result == 0:
         return "expired"

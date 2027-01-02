@@ -30,6 +30,7 @@ def test_enabled_login_preference_requires_provider() -> None:
 
 def test_old_preference_rows_decode_with_login_enabled() -> None:
     """Rows written before the SSO-only flags default both to True."""
+    assert OAuthLoginPreference.model_validate({}).maximum_session_days == 30
     assert OAuthLoginPreference.model_validate({}).password_login_enabled is True
     assert OAuthLoginPreference.model_validate({}).passkey_login_enabled is True
     legacy = OAuthLoginPreference.model_validate(
@@ -117,7 +118,7 @@ async def test_sso_only_preference_persisted_with_provider() -> None:
 
     assert await service.set_login_preference(preference) == preference
     added = db.add.call_args.args[0]
-    assert added.value_json == preference.model_dump(mode="json")
+    assert added.value_json == preference.model_dump(mode="json", exclude={"maximum_session_days"})
     db.flush.assert_awaited_once()
 
 
@@ -168,7 +169,7 @@ async def test_login_preference_is_persisted_for_configured_provider() -> None:
 
     assert await service.set_login_preference(preference) == preference
     added = db.add.call_args.args[0]
-    assert added.value_json == preference.model_dump(mode="json")
+    assert added.value_json == preference.model_dump(mode="json", exclude={"maximum_session_days"})
     db.flush.assert_awaited_once()
 
 

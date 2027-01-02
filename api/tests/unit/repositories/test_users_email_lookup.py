@@ -3,6 +3,9 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
+import pytest
+
+from src.core.constants import PROVIDER_ORG_ID
 from src.models.orm.users import User
 from src.repositories.users import UserRepository
 
@@ -14,6 +17,7 @@ async def test_get_by_email_treats_like_wildcards_literally(db_session):
 
     def make(email: str) -> User:
         return User(
+            organization_id=PROVIDER_ORG_ID,
             id=uuid4(),
             email=email,
             name="Email Lookup",
@@ -44,3 +48,12 @@ async def test_get_by_email_treats_like_wildcards_literally(db_session):
     # A wildcard pattern is just a different (non-matching) literal address.
     assert await repo.get_by_email(f"adm%{suffix}@example.com") is None
     assert await repo.get_by_email(f"adminX{suffix}@example.com") is None
+
+
+@pytest.mark.parametrize("admin", [False, True])
+async def test_provisioning_requires_a_home_before_writing(db_session, admin):
+    repo = UserRepository(db_session)
+    email = f"{uuid4().hex}@example.com"
+    with pytest.raises(ValueError, match="Human users require an organization"):
+        await repo.create_user(email, organization_id=None, is_superuser=admin)
+    assert await repo.get_by_email(email) is None

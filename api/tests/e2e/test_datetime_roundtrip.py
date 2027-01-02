@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.core.constants import PROVIDER_ORG_ID
 from src.models.orm.forms import Form
 from src.models.orm.users import User
 
@@ -45,10 +46,11 @@ async def test_user_datetime_roundtrip(db_session: AsyncSession):
         id=uuid4(),
         email=f"test-{uuid4()}@example.com",
         name="Test User",
-        is_superuser=True,
+        organization_id=PROVIDER_ORG_ID,
     )
     db_session.add(user)
-    await db_session.commit()
+    await db_session.flush()
+    db_session.expunge(user)
 
     # Retrieve it
     result = await db_session.execute(select(User).where(User.id == user.id))

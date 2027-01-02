@@ -852,19 +852,42 @@ async def remove_users_from_role(
     if not holders:
         return []
     role = await _load_role_info(session, role_id)
-    for user_id in holders:
+    targets = [
         await _require_assignment_target(session, caller, operation, role, user_id)
+        for user_id in holders
+    ]
 
     if role_id == PLATFORM_ADMIN_ROLE_ID:
+        from shared.identities import is_identity
         from shared.account_guards import (
             AccountGuardError,
             refuse_last_active_platform_admin_removal,
         )
+        from src.services.user_role_assignments import ADMIN_REMOVAL_MESSAGE
+
+        if any(
+            target is not None and target.organization_id is None and not is_identity(target)
+            for target in targets
+        ):
+            raise RoleServiceError(409, ADMIN_REMOVAL_MESSAGE)
 
         try:
             await refuse_last_active_platform_admin_removal(session, holders)
         except AccountGuardError as exc:
             raise RoleServiceError(exc.status_code, exc.detail) from None
+
+        from shared.sdk_users import UserServiceError, set_platform_admin
+
+        for target in targets:
+            if target is not None:
+                try:
+                    await set_platform_admin(
+                        session, target, False, assigned_by=caller.principal.email
+                    )
+                except UserServiceError as exc:
+                    raise RoleServiceError(exc.status_code, exc.detail) from None
+        await session.flush()
+        return holders
 
     await session.execute(
         delete(UserRoleORM).where(

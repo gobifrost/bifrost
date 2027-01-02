@@ -20,7 +20,6 @@ import { useOrganizations } from "@/hooks/useOrganizations";
 import { useRoles } from "@/hooks/useRoles";
 import { UserLookupNotice } from "./UserLookupNotice";
 import { useBulkUserOperation } from "@/hooks/useUsers";
-import { GLOBAL_TARGET } from "@/lib/authorization";
 import { cn } from "@/lib/utils";
 import { useAuthorization } from "@/services/authorization";
 
@@ -190,8 +189,7 @@ function BulkMoveOrgDialogInner({
 	const handleSubmit = async () => {
 		if (submitBusy.current || !lookupReady) return;
 		setSubmitError(null);
-		// `undefined` means "no selection". Org select normalizes to null (= platform) or a UUID.
-		if (orgId === undefined) {
+		if (!orgId) {
 			const message = "Choose a destination organization";
 			setSubmitError(message);
 			return;
@@ -260,10 +258,7 @@ function BulkMoveOrgDialogInner({
 					value={orgId}
 					onChange={setOrgId}
 					// A move needs authority at the destination too.
-					showGlobal={authorization.canAt(
-						"userlifecycle.readwrite",
-						GLOBAL_TARGET,
-					)}
+					showGlobal={false}
 					filterOrganizations={(org) =>
 						authorization.canAt("userlifecycle.readwrite", {
 							kind: "org",

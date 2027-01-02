@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 
 from shared.sdk_execution_reads import SdkExecutionReadError, get_sdk_execution
+from src.core.constants import PROVIDER_ORG_ID
 from src.core.principal import UserPrincipal
 from src.models.enums import ExecutionStatus
 from src.models.orm.executions import Execution
@@ -19,7 +20,7 @@ def _admin(user_id=None) -> UserPrincipal:
     return UserPrincipal(
         user_id=user_id or uuid4(),
         email="pending-reads-admin@test.local",
-        organization_id=None,
+        organization_id=PROVIDER_ORG_ID,
         name="Pending Reads Admin",
         is_superuser=True,
         is_verified=True,
@@ -33,6 +34,7 @@ async def test_database_row_is_returned(db_session):
     admin_id = uuid4()
     db_session.add(
         UserORM(
+            organization_id=PROVIDER_ORG_ID,
             id=admin_id,
             email=f"pending-path-{admin_id.hex[:8]}@example.com",
             name="Admin",

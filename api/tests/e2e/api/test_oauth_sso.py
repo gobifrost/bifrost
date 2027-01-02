@@ -14,6 +14,7 @@ from httpx import ASGITransport, AsyncClient as RealAsyncClient, Request as Http
 from PIL import Image
 from sqlalchemy import delete, select
 
+from src.core.constants import PROVIDER_ORG_ID
 from src.core.cache import get_shared_redis
 from src.core.cache.keys import oauth_state_key
 from src.core.database import get_db
@@ -66,7 +67,7 @@ async def _entra_callback(
         email=f"oauth-linked-{uuid4().hex[:8]}@clientco.com",
         name="Kim Braun",
         is_active=True,
-        is_superuser=True,
+        organization_id=PROVIDER_ORG_ID,
         is_verified=True,
         is_registered=True,
     )

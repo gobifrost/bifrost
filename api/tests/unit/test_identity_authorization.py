@@ -8,8 +8,11 @@ import asyncio
 from uuid import UUID, uuid4
 
 import pytest
+import pytest_asyncio
 from fastapi import HTTPException
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 import shared.account_guards as account_guards
 from shared.builtin_roles import (
@@ -32,6 +35,32 @@ from src.services.user_role_assignments import RoleAssignmentError
 from tests.helpers.authorization import admin_caller
 
 pytestmark = pytest.mark.asyncio
+
+
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def last_admin_sessions(async_engine):
+    """Own the entire admin population, even after E2E bootstrap in a mixed run.
+
+    The concurrency case commits on independent connections. Clone test.sh's
+    migrated template once and bypass PgBouncer for database creation and removal.
+    """
+    name = f"last_admin_{uuid4().hex}"
+    url = async_engine.url.set(host="postgres", port=5432, database="postgres")
+    control = create_async_engine(url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    async with control.connect() as connection:
+        await connection.exec_driver_sql(f"CREATE DATABASE {name} TEMPLATE bifrost_test_template")
+        try:
+            # Function-scoped event loops must not share pooled connections.
+            engine = create_async_engine(url.set(database=name), poolclass=NullPool)
+            yield async_sessionmaker(engine, expire_on_commit=False)
+        finally:
+            await connection.exec_driver_sql(f"DROP DATABASE {name}")
+
+
+@pytest_asyncio.fixture
+async def last_admin_session(last_admin_sessions):
+    async with last_admin_sessions() as session:
+        yield session
 
 
 def _delegate(
@@ -73,8 +102,6 @@ async def _user(
     from shared.sdk_users import set_platform_admin
     from src.models import User as UserORM
 
-    # A Global user is inserted as a superuser (ck_users_org_requires_superuser);
-    # the assignment follows from the writer.
     user = UserORM(
         email=f"ia-{uuid4().hex[:8]}@example.com",
         organization_id=org_id,
@@ -176,6 +203,62 @@ class TestUpdateUser:
         moved = await self._update(db_session, both, user, organization_id=destination.id)
         assert moved.organization_id == destination.id
 
+    async def test_admin_moves_require_authority_and_demotion_on_both_paths(self, db_session) -> None:
+        from shared.sdk_users import ADMIN_MOVE_MESSAGE, UserServiceError, bulk_update_users
+        from src.models import BulkUserOperation
+
+        destination = await _org(db_session)
+        admin = await _user(db_session, PROVIDER_ORG_ID, admin=True)
+        await _user(db_session, PROVIDER_ORG_ID, admin=True)
+        lifecycle = _delegate(({"userlifecycle.readwrite"}, _at(PROVIDER_ORG_ID) + _at(destination.id)))
+        move = BulkUserOperation(user_ids=[admin.id], operation="move_org", organization_id=destination.id)
+        with pytest.raises(HTTPException) as denied:
+            await self._update(db_session, lifecycle, admin, organization_id=destination.id)
+        assert denied.value.status_code == 403
+        refused = await bulk_update_users(db_session, lifecycle, move)
+        assert refused.failed[0].reason == "You need Read and Write Privileged Access to change this account"
+
+        # Both paths use the assignment even when a legacy flag is stale.
+        admin.is_superuser = False
+        await db_session.flush()
+        with pytest.raises(UserServiceError) as conflict:
+            await self._update(db_session, admin_caller(), admin, organization_id=destination.id)
+        assert (conflict.value.status_code, conflict.value.detail) == (409, ADMIN_MOVE_MESSAGE)
+        batch = await bulk_update_users(db_session, admin_caller(), move)
+        assert batch.failed[0].reason == ADMIN_MOVE_MESSAGE
+        assert admin.organization_id == PROVIDER_ORG_ID
+        moved = await self._update(
+            db_session, admin_caller(), admin, is_superuser=False, organization_id=destination.id
+        )
+        assert moved.organization_id == destination.id
+        assert await _boundaries(db_session, admin.id, PLATFORM_ADMIN_ROLE_ID) == set()
+
+    async def test_echoing_an_admins_existing_home_is_not_a_move(self, db_session) -> None:
+        from shared.sdk_users import bulk_update_users
+        from src.models import BulkUserOperation
+
+        home = await _org(db_session)
+        admin = await _user(db_session, home.id, admin=True)
+        for fields in ({}, {"is_superuser": True}):
+            updated = await self._update(
+                db_session, admin_caller(), admin, name="Edited", organization_id=home.id, **fields
+            )
+            assert (updated.name, updated.organization_id, updated.is_superuser) == ("Edited", home.id, True)
+        move = BulkUserOperation(user_ids=[admin.id], operation="move_org", organization_id=home.id)
+        assert (await bulk_update_users(db_session, admin_caller(), move)).succeeded == [admin.id]
+        assert await _boundaries(db_session, admin.id, PLATFORM_ADMIN_ROLE_ID) == {("platform", None)}
+
+    async def test_explicit_destination_cannot_override_provider_on_promotion(self, db_session) -> None:
+        from shared.sdk_users import ADMIN_MOVE_MESSAGE, UserServiceError
+
+        user = await _user(db_session, PROVIDER_ORG_ID)
+        destination = await _org(db_session)
+        with pytest.raises(UserServiceError) as conflict:
+            await self._update(db_session, admin_caller(), user, is_superuser=True, organization_id=destination.id)
+        assert conflict.value.detail == ADMIN_MOVE_MESSAGE
+        assert user.organization_id == PROVIDER_ORG_ID
+        assert await _boundaries(db_session, user.id, PLATFORM_ADMIN_ROLE_ID) == set()
+
     async def test_a_platform_operator_cannot_be_moved_out_of_the_provider_org(self, db_session) -> None:
         from shared.sdk_users import OPERATOR_MOVE_MESSAGE, UserServiceError
         from src.models import UserRole
@@ -226,15 +309,6 @@ class TestUpdateUser:
         assert user.base_role_id == custom.id
         assert await _boundaries(db_session, user.id, PLATFORM_ADMIN_ROLE_ID) == set()
 
-    async def test_demoting_a_global_admin_needs_an_organization_first(self, db_session) -> None:
-        from shared.sdk_users import UserServiceError
-
-        user = await _user(db_session, None, admin=True)
-        with pytest.raises(UserServiceError) as exc_info:
-            await self._update(db_session, admin_caller(), user, is_superuser=False)
-        assert exc_info.value.status_code == 409
-        assert user.is_superuser is True
-
     async def test_promoting_adds_platform_admin_and_keeps_the_base_role(self, db_session) -> None:
         user = await _user(db_session, PROVIDER_ORG_ID)
         updated = await self._update(db_session, admin_caller(), user, is_superuser=True)
@@ -267,13 +341,13 @@ class TestUpdateUser:
         await self._update(db_session, admin_caller(), promoted, is_superuser=True)
         assert promoted.id in (await policy.get_login_preference()).excluded_user_ids
 
-    async def test_last_active_platform_admin_cannot_be_demoted_or_deactivated(self, db_session) -> None:
+    async def test_last_active_platform_admin_cannot_be_demoted_or_deactivated(self, last_admin_session) -> None:
         from shared.sdk_users import UserServiceError
 
-        admin = await _user(db_session, PROVIDER_ORG_ID, admin=True)
+        admin = await _user(last_admin_session, PROVIDER_ORG_ID, admin=True)
         for fields in ({"is_superuser": False}, {"is_active": False}):
             with pytest.raises(UserServiceError) as exc_info:
-                await self._update(db_session, admin_caller(), admin, **fields)
+                await self._update(last_admin_session, admin_caller(), admin, **fields)
             assert exc_info.value.status_code == 409
             assert "active person" in exc_info.value.detail
 
@@ -309,17 +383,19 @@ class TestUpdateUser:
         assert user.is_superuser is False
 
     async def test_concurrent_deactivation_and_role_removal_keep_an_active_platform_admin(
-        self, db_session, async_session_factory
+        self, last_admin_session, last_admin_sessions
     ) -> None:
         from src.models import User as UserORM
         from src.models import UserRole
 
-        first = await _user(db_session, PROVIDER_ORG_ID, admin=True)
-        second = await _user(db_session, PROVIDER_ORG_ID, admin=True)
-        await db_session.commit()
+        first = await _user(last_admin_session, PROVIDER_ORG_ID, admin=True)
+        second = await _user(last_admin_session, PROVIDER_ORG_ID, admin=True)
+        await last_admin_session.commit()
 
         try:
-            async with async_session_factory() as deactivate_session, async_session_factory() as remove_session:
+            async with last_admin_sessions() as deactivate_session, last_admin_sessions() as remove_session:
+                blocker = await deactivate_session.scalar(text("SELECT pg_backend_pid()"))
+                waiter = await remove_session.scalar(text("SELECT pg_backend_pid()"))
                 await account_guards.refuse_last_active_platform_admin_removal(deactivate_session, {first.id})
                 await deactivate_session.execute(
                     update(UserORM).where(UserORM.id == first.id).values(is_active=False)
@@ -342,12 +418,28 @@ class TestUpdateUser:
                     return None
 
                 removal = asyncio.create_task(remove_second_admin())
-                await asyncio.sleep(0)
-                assert not removal.done()
-                await deactivate_session.commit()
-                assert await removal == "At least one active person must hold the Platform Admin role"
+                try:
+                    # Observe the actual lock dependency before releasing the role lock.
+                    async with asyncio.timeout(5), last_admin_sessions() as observer:
+                        while not await observer.scalar(
+                            text(
+                                "SELECT CAST(:blocker AS integer) = ANY("
+                                "pg_blocking_pids(CAST(:waiter AS integer)))"
+                            ),
+                            {"blocker": blocker, "waiter": waiter},
+                        ):
+                            if removal.done():
+                                await removal
+                                pytest.fail("Role removal finished before deactivation committed")
+                    async with asyncio.timeout(5):
+                        await deactivate_session.commit()
+                        assert await removal == "At least one active person must hold the Platform Admin role"
+                finally:
+                    if not removal.done():
+                        removal.cancel()
+                    await asyncio.gather(removal, return_exceptions=True)
         finally:
-            async with async_session_factory() as cleanup:
+            async with last_admin_sessions() as cleanup:
                 await cleanup.execute(delete(UserRole).where(UserRole.user_id.in_([first.id, second.id])))
                 await cleanup.execute(delete(UserORM).where(UserORM.id.in_([first.id, second.id])))
                 await cleanup.commit()
@@ -407,16 +499,16 @@ class TestBulk:
             admin_caller(),
             BulkUserOperation(user_ids=[operator.id], operation="move_org", organization_id=None),
         )
-        assert [f.reason for f in result.failed] == [OPERATOR_MOVE_MESSAGE]
+        assert [f.reason for f in result.failed] == ["Human users require an organization"]
 
-    async def test_last_active_platform_admin_cannot_be_bulk_deactivated(self, db_session) -> None:
+    async def test_last_active_platform_admin_cannot_be_bulk_deactivated(self, last_admin_session) -> None:
         from shared.sdk_users import UserServiceError, bulk_update_users
         from src.models import BulkUserOperation
 
-        admin = await _user(db_session, PROVIDER_ORG_ID, admin=True)
+        admin = await _user(last_admin_session, PROVIDER_ORG_ID, admin=True)
         with pytest.raises(UserServiceError) as exc_info:
             await bulk_update_users(
-                db_session,
+                last_admin_session,
                 admin_caller(),
                 BulkUserOperation(user_ids=[admin.id], operation="set_active", is_active=False),
             )
@@ -863,6 +955,49 @@ class TestRolePermissions:
 
 
 class TestRoleAssignments:
+    async def test_noop_admin_change_repairs_stale_flag(self, db_session) -> None:
+        from shared.sdk_users import set_platform_admin
+
+        user = await _user(db_session, PROVIDER_ORG_ID)
+        user.is_superuser = True
+        await set_platform_admin(db_session, user, False, assigned_by="test")
+        assert user.is_superuser is False
+
+    async def test_human_without_organization_is_rejected(self, db_session) -> None:
+        from shared.sdk_users import UserServiceError, create_user
+
+        with pytest.raises(UserServiceError) as exc:
+            await create_user(db_session, admin_caller(), email="no-org@example.com", name="No org")
+        assert exc.value.status_code == 422
+
+    async def test_bulk_move_to_global_is_rejected(self, db_session) -> None:
+        from shared.sdk_users import bulk_update_users
+        from src.models import BulkUserOperation
+
+        user = await _user(db_session, PROVIDER_ORG_ID)
+        result = await bulk_update_users(
+            db_session, admin_caller(),
+            BulkUserOperation(user_ids=[user.id], operation="move_org", organization_id=None),
+        )
+        assert not result.succeeded
+        assert result.failed[0].user_id == user.id
+        assert user.organization_id == PROVIDER_ORG_ID
+
+    async def test_role_membership_removal_clears_platform_admin_flag(self, db_session) -> None:
+        from shared.sdk_roles import remove_users_from_role
+
+        await _user(db_session, PROVIDER_ORG_ID, admin=True)
+        target = await _user(db_session, PROVIDER_ORG_ID, admin=True)
+
+        removed = await remove_users_from_role(
+            db_session, admin_caller(), role_id=PLATFORM_ADMIN_ROLE_ID,
+            user_ids=[target.id], operation="roles.users.remove",
+        )
+
+        assert removed == [target.id]
+        assert target.is_superuser is False
+        assert await _boundaries(db_session, target.id, PLATFORM_ADMIN_ROLE_ID) == set()
+
     async def _put(self, db_session, caller, user, base=None, additional=()):
         from src.models.contracts.role_assignments import UserRoleAssignmentsUpdate
         from src.services.user_role_assignments import replace_role_assignments
@@ -1299,7 +1434,7 @@ class TestRoleAssignments:
             assert exc_info.value.status_code == 422
         assert user.is_superuser is False
 
-    async def test_platform_admin_is_only_for_provider_org_and_global_people(self, db_session) -> None:
+    async def test_customer_user_cannot_be_granted_platform_admin(self, db_session) -> None:
         from src.services.user_role_assignments import (
             ADMIN_HOLDER_MESSAGE,
             RoleAssignmentError,
@@ -1315,20 +1450,6 @@ class TestRoleAssignments:
             )
         assert (exc_info.value.status_code, exc_info.value.detail) == (409, ADMIN_HOLDER_MESSAGE)
         assert customer.is_superuser is False
-
-    async def test_a_global_platform_admin_cannot_lose_the_role(self, db_session) -> None:
-        from src.services.user_role_assignments import ADMIN_REMOVAL_MESSAGE, RoleAssignmentError
-
-        global_admin = await _user(db_session, None, admin=True)
-        with pytest.raises(RoleAssignmentError) as exc_info:
-            await self._put(db_session, admin_caller(), global_admin, additional=[])
-        assert (exc_info.value.status_code, exc_info.value.detail) == (409, ADMIN_REMOVAL_MESSAGE)
-        assert global_admin.is_superuser is True
-
-        from src.services.user_role_assignments import get_role_assignments
-
-        view = await get_role_assignments(db_session, admin_caller(), user_id=global_admin.id)
-        assert PLATFORM_ADMIN_ROLE_ID not in {r.id for r in view.assignable_roles}
 
     async def test_platform_admin_assignment_requires_privileged_access(self, db_session) -> None:
 
@@ -1422,12 +1543,12 @@ class TestRoleAssignments:
             await self._put(db_session, caller, user, additional=[{"role_id": DECRYPTION_ROLE_ID}])
         assert exc_info.value.status_code == 400
 
-    async def test_platform_admin_cannot_remove_their_own_last_admin_role(self, db_session) -> None:
+    async def test_platform_admin_cannot_remove_their_own_last_admin_role(self, last_admin_session) -> None:
         from src.services.user_role_assignments import RoleAssignmentError
 
-        user = await _user(db_session, PROVIDER_ORG_ID, admin=True)
+        user = await _user(last_admin_session, PROVIDER_ORG_ID, admin=True)
         with pytest.raises(RoleAssignmentError) as exc_info:
-            await self._put(db_session, admin_caller(user_id=user.id), user, additional=[])
+            await self._put(last_admin_session, admin_caller(user_id=user.id), user, additional=[])
         assert exc_info.value.status_code == 409
 
     async def test_assign_users_to_role_writes_the_default_boundary(self, db_session) -> None:

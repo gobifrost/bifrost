@@ -151,6 +151,8 @@ This starts:
 
 ### Upgrading
 
+For upgrades from v2.4.0, see the [account check and session lifetime guidance](docs/runbooks/human-auth-cutover.md#organization-and-session-lifetime-upgrade).
+
 For a planned full stop, use the [instance drain procedure](docs/runbooks/static-worker-handoff.md#full-stop-upgrades)
 once every API replica supports it. For compatible rolling upgrades, use
 [worker handoff](docs/runbooks/static-worker-handoff.md#bluegreen-handoff).

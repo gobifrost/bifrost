@@ -9247,7 +9247,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Session Lifetime
+         * @description Set the maximum lifetime for new human sessions.
+         */
+        patch: operations["update_session_lifetime_api_settings_oauth_login_preference_patch"];
         trace?: never;
     };
     "/api/settings/oauth/{provider}": {
@@ -16472,7 +16476,7 @@ export interface components {
             operation: string;
             /**
              * Organization Id
-             * @description Target org for move_org. None means move to platform/provider org.
+             * @description Destination organization required for move_org.
              */
             organization_id?: string | null;
             /**
@@ -26871,6 +26875,12 @@ export interface components {
              */
             passkey_login_enabled: boolean;
             /**
+             * Maximum Session Days
+             * @description Maximum lifetime in days for newly created human sessions
+             * @default 30
+             */
+            maximum_session_days: number;
+            /**
              * Excluded User Ids
              * @description Users exempt from login restrictions; null safely exempts platform admins
              */
@@ -31361,6 +31371,14 @@ export interface components {
              * @description Last update timestamp
              */
             updated_at: string;
+        };
+        /**
+         * SessionLifetimeUpdate
+         * @description Update the session limit independently of sign-in methods and exclusions.
+         */
+        SessionLifetimeUpdate: {
+            /** Maximum Session Days */
+            maximum_session_days: number;
         };
         /**
          * SetConfigRequest
@@ -53270,6 +53288,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["OAuthLoginPreference"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthLoginPreference"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_session_lifetime_api_settings_oauth_login_preference_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionLifetimeUpdate"];
             };
         };
         responses: {

@@ -303,3 +303,52 @@ def test_device_flow_refresh_token_works(
 
 def browser_headers(user):
     return {**user.headers, "Cookie": f"refresh_token={user.refresh_token}"}
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", ["legacy", "missing_session", "current"])
+async def test_device_approval_version_and_parent_deadline(
+    e2e_client, org1_user, async_session_factory, shape,
+):
+    import json
+    from uuid import UUID
+
+    from sqlalchemy import select
+    from src.core.cache import get_shared_redis
+    from src.core.cache.keys import device_code_key
+    from src.models.orm.human_sessions import HumanAuthSession
+
+    parent = jwt.decode(org1_user.headers["Authorization"].split()[1], options={"verify_signature": False})
+    code = e2e_client.post("/auth/device/code").json()
+    decision = e2e_client.post(
+        "/auth/device/authorize", json={"user_code": code["user_code"]},
+        headers=browser_headers(org1_user),
+    )
+    assert decision.status_code == 200
+    redis = await get_shared_redis()
+    key = device_code_key(code["device_code"])
+    record = json.loads(await redis.get(key))
+    # The previous reader only redeemed status == "authorized".
+    assert record["status"] == "session_authorized"
+    assert record["user_id"] == parent["sub"]
+    assert record["session_id"] == parent["sid"]
+    if shape != "current":
+        del record["session_id"]
+        if shape == "legacy":
+            record["status"] = "authorized"
+        await redis.set(key, json.dumps(record), keepttl=True)
+    response = e2e_client.post("/auth/device/token", json={"device_code": code["device_code"]})
+    assert response.status_code == 200
+    if shape != "current":
+        assert response.json() == {"error": "expired_token"}
+        await redis.delete(key)
+        return
+    child = jwt.decode(response.json()["access_token"], options={"verify_signature": False})
+    assert child["sid"] != parent["sid"]
+    async with async_session_factory() as db:
+        deadlines = (await db.execute(select(HumanAuthSession.id, HumanAuthSession.absolute_expires_at).where(
+            HumanAuthSession.id.in_([UUID(parent["sid"]), UUID(child["sid"])])
+        ))).all()
+    assert len(deadlines) == 2
+    assert len({deadline for _, deadline in deadlines}) == 1

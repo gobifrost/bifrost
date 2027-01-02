@@ -34,6 +34,31 @@ class _FakeRelyingParty:
 
 @pytest.mark.e2e
 class TestOAuthLoginPreference:
+    def test_session_lifetime_persists_and_validates(self, e2e_client, platform_admin, org1_user) -> None:
+        path = "/api/settings/oauth/login-preference"
+        headers = platform_admin.headers
+        def saved():
+            return e2e_client.get("/api/settings/oauth", headers=headers).json()["login_preference"]
+
+        original = saved()
+        try:
+            response = e2e_client.patch(path, headers=headers, json={"maximum_session_days": 14})
+            assert response.status_code == 200
+            assert response.json()["maximum_session_days"] == 14
+            assert saved() == {**original, "maximum_session_days": 14}
+            response = e2e_client.put(path, headers=headers, json={"auto_redirect_to_sso": False})
+            assert response.status_code == 200
+            assert response.json()["maximum_session_days"] == 14
+            for invalid in (0, -1, 1.5, 3651, True):
+                assert e2e_client.patch(path, headers=headers, json={"maximum_session_days": invalid}).status_code == 422
+            assert e2e_client.patch(path, headers=org1_user.headers, json={"maximum_session_days": 7}).status_code == 403
+            assert e2e_client.put(path, headers=headers, json=original).status_code == 409
+        finally:
+            assert e2e_client.patch(path, headers=headers, json={
+                "maximum_session_days": original["maximum_session_days"]
+            }).status_code == 200
+            assert e2e_client.put(path, headers=headers, json=original).status_code == 200
+
     def test_preferred_provider_lifecycle(
         self,
         e2e_client,
@@ -74,6 +99,7 @@ class TestOAuthLoginPreference:
                 "password_login_enabled": True,
                 "passkey_login_enabled": True,
                 "excluded_organization_ids": [],
+                "maximum_session_days": 30,
             }
 
             response = e2e_client.get("/auth/status")
@@ -115,6 +141,7 @@ class TestOAuthLoginPreference:
                 "password_login_enabled": True,
                 "passkey_login_enabled": True,
                 "excluded_organization_ids": [],
+                "maximum_session_days": 30,
             }
         finally:
             e2e_client.put(

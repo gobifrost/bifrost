@@ -83,6 +83,7 @@ async def test_browser_session_is_provenanced_and_revocable(db_session: AsyncSes
     refresh_jti = str(uuid4())
     db_session.add(HumanAuthSession(
         user_id=initiator.id, current_jti_hash=sha256(refresh_jti.encode()).hexdigest(),
+        absolute_expires_at=datetime.now(timezone.utc) + timedelta(days=30),
         expires_at=datetime.now(timezone.utc) + timedelta(days=7),
     ))
     await db_session.flush()
@@ -141,6 +142,7 @@ async def test_browser_session_requires_current_impersonation_permission(db_sess
     refresh_jti = str(uuid4())
     db_session.add(HumanAuthSession(
         user_id=initiator.id, current_jti_hash=sha256(refresh_jti.encode()).hexdigest(),
+        absolute_expires_at=datetime.now(timezone.utc) + timedelta(days=30),
         expires_at=datetime.now(timezone.utc) + timedelta(days=7),
     ))
     await db_session.flush()

@@ -644,6 +644,7 @@ async def _generate_login_tokens(
     response: Response | None = None,
     *,
     sign_in_method: SignInMethod | None,
+    derived_from_session_id: UUID | None = None,
 ) -> LoginResponse:
     """
     Generate login response with access and refresh tokens.
@@ -667,7 +668,7 @@ async def _generate_login_tokens(
     user.last_login = datetime.now(timezone.utc)
     await db.commit()
 
-    tokens = await issue_human_session(user.id)
+    tokens = await issue_human_session(user.id, derived_from_session_id=derived_from_session_id)
 
     # Set cookies for browser clients
     if response:
@@ -1591,7 +1592,7 @@ async def exchange_device_token(
         )
         return DeviceTokenErrorResponse(error="access_denied")
 
-    if status == "authorized":
+    if status == "session_authorized":
         user_id = device_data.get("user_id")
 
         if not user_id:
@@ -1612,10 +1613,16 @@ async def exchange_device_token(
             )
             return DeviceTokenErrorResponse(error="access_denied")
 
-        # Generate tokens using existing helper
-        login_response = await _generate_login_tokens(
-            user, db, response=None, sign_in_method=None
-        )
+        try:
+            source = UUID(str(device_data.get("session_id")))
+        except ValueError:
+            return DeviceTokenErrorResponse(error="expired_token")
+        try:
+            login_response = await _generate_login_tokens(
+                user, db, response=None, sign_in_method=None, derived_from_session_id=source,
+            )
+        except HumanSessionUnavailable:
+            return DeviceTokenErrorResponse(error="expired_token")
 
         # Delete device code (one-time use)
         await r.delete(device_code_key(token_request.device_code))

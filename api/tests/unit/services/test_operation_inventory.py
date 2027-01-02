@@ -25,7 +25,7 @@ def test_every_observed_surface_is_classified_with_a_reason() -> None:
         "cli": 217,  # Includes git connections save-app.
         "manifest": 16,
         "mcp": 111,  # Includes connection field tools and create_knowledge.
-        "rest": 820,  # Includes OAuth certificate generation.
+        "rest": 821,  # Includes the session lifetime setting.
         "sdk": 22,  # The app SDK uses both GET and POST for tables.count().
     }
     for surface, rows in inventory["uncataloged"].items():

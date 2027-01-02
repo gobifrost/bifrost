@@ -47,9 +47,13 @@ async def test_device_code_exchange_is_not_a_sign_in():
     from src.models.contracts.auth import DeviceTokenRequest
 
     user = _user()
+    source = uuid4()
     redis = AsyncMock()
     redis.get = AsyncMock(
-        return_value=json.dumps({"status": "authorized", "user_id": str(user.id), "user_code": "ABCD-EFGH"})
+        return_value=json.dumps({
+            "status": "session_authorized", "session_id": str(source),
+            "user_id": str(user.id), "user_code": "ABCD-EFGH",
+        })
     )
     repository = MagicMock()
     repository.get_by_id = AsyncMock(return_value=user)
@@ -67,3 +71,4 @@ async def test_device_code_exchange_is_not_a_sign_in():
         await auth.exchange_device_token(request, DeviceTokenRequest(device_code="device-code"), AsyncMock())
 
     assert login.await_args.kwargs["sign_in_method"] is None
+    assert login.await_args.kwargs["derived_from_session_id"] == source

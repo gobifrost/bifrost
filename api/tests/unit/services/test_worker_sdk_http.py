@@ -27,6 +27,7 @@ from bifrost.client import (
     _set_client,
     get_engine_socket_path,
 )
+from src.core.constants import PROVIDER_ORG_ID
 from src.models.orm.audit import AuditLog
 from src.services.execution.virtual_import import remove_virtual_import_hook
 from src.services.execution.worker_sdk_http import (
@@ -3108,6 +3109,7 @@ class TestSocketRoles:
         # and form for the parent-served routes to find over their own session.
         async with async_session_factory() as seed:
             user = UserModel(
+                organization_id=PROVIDER_ORG_ID,
                 email=f"{stem}@example.com",
                 name="Socket Role User",
                 is_active=True,

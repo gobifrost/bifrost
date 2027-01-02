@@ -23,6 +23,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select
 
+from src.core.constants import PROVIDER_ORG_ID
 from src.models.contracts.knowledge import (
     KnowledgeDocumentCreate,
     KnowledgeDocumentUpdate,
@@ -746,11 +747,13 @@ async def test_update_preserves_original_creator(db_session):
     db_session.add_all(
         [
             User(
+                organization_id=PROVIDER_ORG_ID,
                 id=creator_id,
                 email=f"creator-{uuid4()}@example.com",
                 is_superuser=True,
             ),
             User(
+                organization_id=PROVIDER_ORG_ID,
                 id=editor_id,
                 email=f"editor-{uuid4()}@example.com",
                 is_superuser=True,

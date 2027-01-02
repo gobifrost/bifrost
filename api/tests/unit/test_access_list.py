@@ -1964,10 +1964,9 @@ _ELEVATED_SITES: dict[str, tuple[int, str | tuple[str, ...]]] = {
     "shared.sdk_integrations.refresh_sdk_oauth_token": (2, "current_role_derivation"),
     "shared.sdk_table_metadata.delete_sdk_table": (1, "internal_authorized_resource"),
     "shared.sdk_table_metadata.list_sdk_tables": (1, "internal_authorized_resource"),
-    "shared.sdk_users.bulk_update_users": (1, "current_role_derivation"),
-    "shared.sdk_users.create_user": (4, "current_role_derivation"),
+    "shared.sdk_users.create_user": (3, "current_role_derivation"),
     "shared.sdk_users.list_users": (2, "current_role_derivation"),
-    "shared.sdk_users.update_user": (9, "current_role_derivation"),
+    "shared.sdk_users.update_user": (13, "current_role_derivation"),
     "shared.sdk_workflow_execution.execute_sdk_workflow": (5, "current_role_derivation"),
     "shared.system_account_guard.is_system_account": (1, "actor_facts"),
     "shared.unattended_execution.create_unattended_context": (2, "actor_facts"),
@@ -2013,6 +2012,8 @@ _ELEVATED_SITES: dict[str, tuple[int, str | tuple[str, ...]]] = {
     # its named operation gate, both at enqueue and in the durable runner.
     "src.routers.workflow_conversions._admin_caller": (1, "route"),
     "shared.workflow_conversions._require_current_conversion_admin": (1, "route"),
+    # Current human Platform Admin authority supplements the settings write permission.
+    "src.routers.oauth_config.update_session_lifetime": (1, "route"),
     "src.routers.users.create_user": (2, "actor_facts"),
     "src.routers.users.get_user_forms": (2, "internal_authorized_resource"),
     "src.routers.users.update_user": (2, "actor_facts"),

@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from uuid import UUID, uuid4
 
@@ -49,6 +49,7 @@ class PreparedHumanSession:
     session_id: UUID
     access_token: str
     access_expires_at: datetime
+    deadline: datetime
 
 
 class HumanSessionUnavailable(Exception):
@@ -87,9 +88,13 @@ def _refresh_expiry(refresh_token: str) -> datetime:
     return datetime.fromtimestamp(payload["exp"], timezone.utc)
 
 
-def _mint_refresh_token(user_id: UUID, session_id: UUID) -> tuple[str, str, datetime]:
+def _mint_refresh_token(user_id: UUID, session_id: UUID, deadline: datetime) -> tuple[str, str, datetime]:
     """Mint a refresh token bound to one durable session and its actual expiry."""
-    refresh_token, jti = create_refresh_token({"sub": str(user_id), "sid": str(session_id)})
+    if int(deadline.timestamp()) <= int(datetime.now(timezone.utc).timestamp()):
+        raise HumanSessionUnavailable("The session has expired.")
+    refresh_token, jti = create_refresh_token(
+        {"sub": str(user_id), "sid": str(session_id)}, session_deadline=deadline,
+    )
     return refresh_token, jti, _refresh_expiry(refresh_token)
 
 
@@ -109,21 +114,21 @@ async def _human_session_transaction() -> AsyncIterator[AsyncSession]:
             raise
 
 
-async def _issue_access_token(user_id: UUID, session_id: UUID) -> tuple[str, datetime]:
+async def _issue_access_token(user_id: UUID, session_id: UUID, deadline: datetime) -> tuple[str, datetime]:
     """Mint a candidate access token before entering a session mutation transaction."""
     try:
-        issued = await issue_access_token(HumanSubject(user_id=user_id, session_id=session_id))
+        issued = await issue_access_token(HumanSubject(user_id=user_id, session_id=session_id, session_deadline=deadline))
     except TokenSubjectUnavailable as exc:
         raise HumanSessionUnavailable("The human account is not available.") from exc
     return issued.token, issued.expires_at
 
 
-async def _preflight_current_refresh_session(user_id: UUID, session_id: UUID, jti: str) -> bool:
+async def _preflight_current_refresh_session(user_id: UUID, session_id: UUID, jti: str) -> datetime | None:
     """Cheap non-authoritative guard before paying to mint a rotation candidate."""
     now = datetime.now(timezone.utc)
     async with get_db_context() as db:
         found = await db.scalar(
-            select(HumanAuthSession.id).where(
+            select(HumanAuthSession.absolute_expires_at).where(
                 HumanAuthSession.id == session_id,
                 HumanAuthSession.user_id == user_id,
                 HumanAuthSession.current_jti_hash == _jti_hash(jti),
@@ -131,25 +136,42 @@ async def _preflight_current_refresh_session(user_id: UUID, session_id: UUID, jt
                 HumanAuthSession.expires_at > now,
             )
         )
-    return found is not None
+    return found
 
 
 async def issue_human_session(
     user_id: UUID, *, derived_from_session_id: UUID | None = None,
 ) -> SessionTokens:
     """Create and commit a durable human refresh session before returning it."""
-    candidate = await prepare_human_session(user_id)
+    candidate = await prepare_human_session(user_id, derived_from_session_id=derived_from_session_id)
     async with _human_session_transaction() as db:
         return await stage_human_session(
             db, candidate, derived_from_session_id=derived_from_session_id,
         )
 
 
-async def prepare_human_session(user_id: UUID) -> PreparedHumanSession:
+async def prepare_human_session(
+    user_id: UUID, *, derived_from_session_id: UUID | None = None,
+) -> PreparedHumanSession:
     """Mint the read-only candidate before opening the session write transaction."""
     session_id = uuid4()
-    access_token, expires_at = await _issue_access_token(user_id, session_id)
-    return PreparedHumanSession(user_id, session_id, access_token, expires_at)
+    from src.services.oauth_config_service import OAuthConfigService
+
+    async with get_db_context() as db:
+        if derived_from_session_id is None:
+            days = await OAuthConfigService(db).get_maximum_session_days()
+            deadline = datetime.now(timezone.utc) + timedelta(days=days)
+        else:
+            deadline = await db.scalar(select(HumanAuthSession.absolute_expires_at).where(
+                HumanAuthSession.id == derived_from_session_id,
+                HumanAuthSession.user_id == user_id,
+                HumanAuthSession.revoked_at.is_(None),
+                HumanAuthSession.expires_at > datetime.now(timezone.utc),
+            ))
+            if deadline is None:
+                raise HumanSessionUnavailable("The source session is no longer available.")
+    access_token, expires_at = await _issue_access_token(user_id, session_id, deadline)
+    return PreparedHumanSession(user_id, session_id, access_token, expires_at, deadline)
 
 
 async def stage_human_session(
@@ -163,13 +185,13 @@ async def stage_human_session(
 
     now = datetime.now(timezone.utc)
     if derived_from_session_id is not None:
-        source = await db.scalar(select(HumanAuthSession.id).where(
+        source = await db.scalar(select(HumanAuthSession.absolute_expires_at).where(
             HumanAuthSession.id == derived_from_session_id,
             HumanAuthSession.user_id == user_id,
             HumanAuthSession.revoked_at.is_(None),
             HumanAuthSession.expires_at > now,
         ))
-        if source is None:
+        if source != candidate.deadline:
             raise HumanSessionUnavailable("The source session is no longer available.")
 
     await db.execute(
@@ -178,13 +200,14 @@ async def stage_human_session(
             HumanAuthSession.expires_at <= now,
         )
     )
-    refresh_token, jti, expires_at = _mint_refresh_token(user_id, session_id)
+    refresh_token, jti, expires_at = _mint_refresh_token(user_id, session_id, candidate.deadline)
     db.add(
         HumanAuthSession(
             id=session_id,
             user_id=user_id,
             current_jti_hash=_jti_hash(jti),
             expires_at=expires_at,
+            absolute_expires_at=candidate.deadline,
         )
     )
     await db.flush()
@@ -204,9 +227,10 @@ async def rotate_human_session(raw_refresh_token: str) -> SessionTokens:
         "This refresh token predates durable sessions; reauthentication is required.",
     )
     jti = _refresh_claim_jti(payload)
-    if not await _preflight_current_refresh_session(user_id, session_id, jti):
+    deadline = await _preflight_current_refresh_session(user_id, session_id, jti)
+    if deadline is None:
         raise HumanSessionUnavailable("Refresh token has been revoked or already used.")
-    access_token, access_expires_at = await _issue_access_token(user_id, session_id)
+    access_token, access_expires_at = await _issue_access_token(user_id, session_id, deadline)
 
     async with _human_session_transaction() as db:
         user = await db.scalar(select(User).where(User.id == user_id).with_for_update())
@@ -225,10 +249,10 @@ async def rotate_human_session(raw_refresh_token: str) -> SessionTokens:
             )
             .with_for_update()
         )
-        if session is None:
+        if session is None or session.absolute_expires_at != deadline:
             raise HumanSessionUnavailable("Refresh token has been revoked or already used.")
 
-        refresh_token, successor_jti, expires_at = _mint_refresh_token(user_id, session_id)
+        refresh_token, successor_jti, expires_at = _mint_refresh_token(user_id, session_id, deadline)
         session.current_jti_hash = _jti_hash(successor_jti)
         session.expires_at = expires_at
         await db.flush()

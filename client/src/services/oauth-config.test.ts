@@ -25,6 +25,7 @@ import {
 	useUpdateGoogleConfig,
 	useUpdateMicrosoftConfig,
 	useUpdateOAuthLoginPreference,
+	useUpdateSessionLifetime,
 	useUpdateOIDCConfig,
 } from "./oauth-config";
 
@@ -32,6 +33,15 @@ describe("OAuth config service", () => {
 	beforeEach(() => {
 		mocks.invalidateQueries.mockReset();
 		mocks.useMutation.mockClear();
+	});
+
+	it("updates the lifetime independently from sign-in preferences", () => {
+		useUpdateSessionLifetime();
+		expect(mocks.useMutation).toHaveBeenCalledWith(
+			"patch",
+			"/api/settings/oauth/login-preference",
+			expect.objectContaining({ onSuccess: expect.any(Function) }),
+		);
 	});
 
 	it("updates the login preference and invalidates both consumers", () => {

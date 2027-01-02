@@ -24,6 +24,7 @@ from src.models.contracts.oauth_config import (
     OAuthProviderConfigResponse,
     OAuthSSOProvider,
     OIDCConfigRequest,
+    SessionLifetimeUpdate,
 )
 from src.services.oauth_config_service import (
     OAuthConfigService,
@@ -144,6 +145,10 @@ async def set_oauth_login_preference(
     """Update the platform-wide preferred SSO behavior."""
     await _authorize_oauth_settings(ctx, user, write=True)
     service = OAuthConfigService(db)
+    days = await service.get_maximum_session_days()
+    if "maximum_session_days" in preference.model_fields_set and preference.maximum_session_days != days:
+        raise HTTPException(status_code=409, detail="Session lifetime changed. Reload the settings.")
+    preference.maximum_session_days = days
     try:
         result = await service.set_login_preference(
             preference,
@@ -163,6 +168,31 @@ async def set_oauth_login_preference(
         resource_type="settings",
         details=result.model_dump(mode="json"),
     )
+    await db.commit()
+    return result
+
+
+@router.patch("/login-preference", response_model=OAuthLoginPreference)
+async def update_session_lifetime(
+    change: SessionLifetimeUpdate,
+    ctx: Context,
+    user: CurrentActiveUser,
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> OAuthLoginPreference:
+    """Set the maximum lifetime for new human sessions."""
+    await _authorize_oauth_settings(ctx, user, write=True)
+    caller = await load_caller(ctx.db, user)
+    if not caller.is_platform_admin or caller.is_execution_credential:
+        raise HTTPException(status_code=403, detail="Only a platform administrator can change session lifetime")
+    service = OAuthConfigService(db)
+    await service.set_maximum_session_days(change, updated_by=user.email)
+    from src.services.audit import emit_audit
+
+    await emit_audit(
+        db, "settings.oauth.login_policy.update", resource_type="settings",
+        details=change.model_dump(mode="json"),
+    )
+    result = await service.get_login_preference_for_settings()
     await db.commit()
     return result
 

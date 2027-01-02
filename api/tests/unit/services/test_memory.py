@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
+from src.core.constants import PROVIDER_ORG_ID
 from src.models.orm import MemoryStore, User
 from src.services.memory import MemoryDisabledError, MemoryService
 
@@ -22,6 +23,7 @@ class _FakeEmbedder:
 
 async def _user(db_session, email: str) -> User:
     user = User(
+        organization_id=PROVIDER_ORG_ID,
         id=uuid4(),
         email=email,
         name=email,

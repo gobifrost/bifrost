@@ -208,12 +208,13 @@ class TestPlatformOperator:
         )
         try:
             assert invited["is_superuser"] is False
-            refused = [
-                {"email": f"r3a-admin-{world['tag']}@example.com", "is_superuser": True, "organization_id": str(PROVIDER_ORG_ID)},
-                {"email": f"r3a-global-{world['tag']}@example.com"},
-            ]
-            for body in refused:
-                assert e2e_client.post("/api/users", headers=headers, json=body).status_code == 403
+            admin = {"email": f"r3a-admin-{world['tag']}@example.com", "is_superuser": True,
+                     "organization_id": str(PROVIDER_ORG_ID)}
+            assert e2e_client.post("/api/users", headers=headers, json=admin).status_code == 403
+            missing_home = {"email": f"r3a-global-{world['tag']}@example.com"}
+            invalid = e2e_client.post("/api/users", headers=headers, json=missing_home)
+            assert invalid.status_code == 422
+            assert invalid.json()["detail"] == "Human users require an organization"
         finally:
             e2e_client.delete(f"/api/users/{invited['id']}", headers=platform_admin.headers)
 

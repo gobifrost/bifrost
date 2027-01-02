@@ -157,8 +157,10 @@ async def decide_app_connection(
     approved: bool, consent_token: str = "",
 ) -> AppConnectionResult:
     require_app_approver(user)
+    if user.auth_session_id is None:
+        raise HTTPException(403, "Sign in again before deciding this connection")
     if kind == "cli":
-        result = await decide_device_login(request_id, str(user.user_id), approved)
+        result = await decide_device_login(request_id, str(user.user_id), approved, str(user.auth_session_id))
         if result == "expired":
             raise HTTPException(404, "Invalid or expired user code")
         if result == "decided":
@@ -182,5 +184,6 @@ async def decide_app_connection(
     code = secrets.token_urlsafe(32)
     code_record = {key: record[key] for key in ("client_id", "redirect_uri", "code_challenge", "scope")}
     code_record["user_id"] = str(user.user_id)
+    code_record["session_id"] = str(user.auth_session_id)
     await redis.setex(_mcp_auth_code_key(code), TTL_MCP_AUTH_CODE, _seal_auth_code_record(code, code_record))
     return AppConnectionResult(redirect_url=callback_response(record["redirect_uri"], code=code, state=record["state"]))

@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from shared import home
 from shared.sdk_users import set_platform_admin
+from src.core.constants import PROVIDER_ORG_ID
 from src.core.principal import UserPrincipal
 from src.models.enums import AgentAccessLevel, AppAccessLevel, FormAccessLevel
 from src.models.contracts.home import HomeCollectionWrite, HomePreferenceWrite
@@ -54,7 +55,7 @@ async def _user(
         is_superuser=superuser,
         is_external=external,
         is_verified=True,
-        organization_id=org.id if org else None,
+        organization_id=org.id if org else PROVIDER_ORG_ID,
     )
     db.add(row)
     await db.flush()
