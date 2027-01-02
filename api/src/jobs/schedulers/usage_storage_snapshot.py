@@ -6,7 +6,8 @@ from collections import Counter
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import String, and_, case, delete, func, or_, select, tuple_
+from sqlalchemy import String, and_, case, delete, func, or_, select, text, tuple_
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.database import get_db_context
 from src.models.orm.file_metadata import FileMetadata
@@ -19,10 +20,10 @@ from src.models.orm.usage_metering import FileStorageDaily, TableStorageDaily
 _DOCUMENTS_PER_PAGE = 10_000
 
 
-async def _measure_documents() -> tuple[Counter[UUID], Counter[UUID]]:
+async def _measure_documents(db: AsyncSession) -> tuple[Counter[UUID], Counter[UUID]]:
     """Count documents and logical bytes per table, one primary-key page at a time.
 
-    Each page has its own transaction, so no snapshot is held for the whole walk.
+    The caller's transaction keeps the pages and their table scopes consistent.
     """
     counts: Counter[UUID] = Counter()
     sizes: Counter[UUID] = Counter()
@@ -36,19 +37,18 @@ async def _measure_documents() -> tuple[Counter[UUID], Counter[UUID]]:
         if last is not None:
             page = page.where(tuple_(Document.table_id, Document.id) > last)
         rows = page.order_by(Document.table_id, Document.id).limit(_DOCUMENTS_PER_PAGE).subquery()
-        async with get_db_context() as db:
-            measured = (
-                await db.execute(
-                    select(
-                        rows.c.table_id,
-                        func.count().label("document_count"),
-                        func.coalesce(func.sum(rows.c.bytes), 0).label("logical_bytes"),
-                        func.max(rows.c.id).label("last_id"),
-                    )
-                    .group_by(rows.c.table_id)
-                    .order_by(rows.c.table_id)
+        measured = (
+            await db.execute(
+                select(
+                    rows.c.table_id,
+                    func.count().label("document_count"),
+                    func.coalesce(func.sum(rows.c.bytes), 0).label("logical_bytes"),
+                    func.max(rows.c.id).label("last_id"),
                 )
-            ).all()
+                .group_by(rows.c.table_id)
+                .order_by(rows.c.table_id)
+            )
+        ).all()
         for row in measured:
             counts[row.table_id] += row.document_count
             sizes[row.table_id] += int(row.logical_bytes)
@@ -69,8 +69,10 @@ async def refresh_usage_storage_daily() -> dict[str, int | str]:
         (FileMetadata.solution_id.is_not(None), Solution.organization_id),
         else_=FileMetadata.organization_id,
     ).label("organization_id")
-    document_counts, document_bytes = await _measure_documents()
     async with get_db_context() as db:
+        # Keep totals and ownership from the same database snapshot across pages.
+        await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+        document_counts, document_bytes = await _measure_documents(db)
         await db.execute(
             delete(TableStorageDaily).where(
                 TableStorageDaily.snapshot_date == snapshot_date

@@ -4,7 +4,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.models.orm.file_metadata import FileMetadata
 from src.models.orm.organizations import Organization
@@ -150,7 +150,9 @@ async def test_snapshot_measures_documents_across_pages(db_session, monkeypatch)
         await db_session.commit()
         mine = select(TableStorageDaily).where(TableStorageDaily.organization_id == org_id)
         rows = (await db_session.execute(mine)).scalars().all()
-        return {row.table_id: (row.document_count, row.logical_bytes) for row in rows}
+        values = {row.table_id: (row.document_count, row.logical_bytes) for row in rows}
+        await db_session.commit()
+        return values
 
     whole = await snapshot(1_000)
     assert {table_id: count for table_id, (count, _) in whole.items()} == {
@@ -163,3 +165,44 @@ async def test_snapshot_measures_documents_across_pages(db_session, monkeypatch)
     assert whole[second.id][1] == 3 * 12 + 3
     for per_page in (1, 2, 3, 8):
         assert await snapshot(per_page) == whole
+
+
+@pytest.mark.asyncio
+async def test_snapshot_keeps_measured_scope_if_table_moves(
+    db_session, async_session_factory, monkeypatch
+):
+    from src.jobs.schedulers import usage_storage_snapshot
+
+    source_id, destination_id = uuid4(), uuid4()
+    db_session.add_all(
+        [
+            Organization(id=source_id, name="Source organization", created_by="test"),
+            Organization(id=destination_id, name="Destination organization", created_by="test"),
+        ]
+    )
+    await db_session.flush()
+    table = Table(id=uuid4(), name="Moving table", organization_id=source_id)
+    db_session.add_all(
+        [
+            table,
+            Document(table_id=table.id, id="document", data={"body": "abc"}),
+        ]
+    )
+    await db_session.commit()
+
+    measure_documents = usage_storage_snapshot._measure_documents
+
+    async def measure_then_move(db):
+        totals = await measure_documents(db)
+        async with async_session_factory.begin() as mover:
+            await mover.execute(
+                update(Table).where(Table.id == table.id).values(organization_id=destination_id)
+            )
+        return totals
+
+    monkeypatch.setattr(usage_storage_snapshot, "_measure_documents", measure_then_move)
+    await usage_storage_snapshot.refresh_usage_storage_daily()
+
+    snapshot = select(TableStorageDaily).where(TableStorageDaily.table_id == table.id)
+    row = (await db_session.execute(snapshot)).scalar_one()
+    assert (row.organization_id, row.document_count, row.logical_bytes) == (source_id, 1, 15)
