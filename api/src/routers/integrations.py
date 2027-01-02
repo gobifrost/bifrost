@@ -2279,30 +2279,26 @@ from bifrost import integrations
 import httpx
 import time
 
-async def test():
+async def test(integration_name, endpoint, org_id):
     """Test integration connectivity by making a GET request to the specified endpoint."""
-    integration_name = "{integration_name}"
-    endpoint = "{endpoint}"
-    org_id = {org_id}
-
     # Get integration config (includes OAuth tokens if available)
     integration = await integrations.get(integration_name, org_id)
     if not integration:
-        return {{"success": False, "error": f"Integration '{{integration_name}}' not found"}}
+        return {"success": False, "error": f"Integration '{integration_name}' not found"}
 
     base_url = integration.config.get("base_url", "").rstrip("/")
     if not base_url:
-        return {{"success": False, "error": "base_url not configured"}}
+        return {"success": False, "error": "base_url not configured"}
 
     # Build headers based on available auth
-    headers = {{}}
+    headers = {}
     auth_method = "none"
 
     if integration.oauth and integration.oauth.access_token:
-        headers["Authorization"] = f"Bearer {{integration.oauth.access_token}}"
+        headers["Authorization"] = f"Bearer {integration.oauth.access_token}"
         auth_method = "oauth"
     elif integration.config.get("token"):
-        headers["Authorization"] = f"Bearer {{integration.config['token']}}"
+        headers["Authorization"] = f"Bearer {integration.config['token']}"
         auth_method = "bearer"
     elif integration.config.get("api_key"):
         header_name = integration.config.get("header_name", "Authorization")
@@ -2310,7 +2306,7 @@ async def test():
         auth_method = "api_key"
 
     # Make request
-    url = f"{{base_url}}{{endpoint}}"
+    url = f"{base_url}{endpoint}"
     start_time = time.time()
 
     async with httpx.AsyncClient() as client:
@@ -2318,15 +2314,15 @@ async def test():
 
     duration_ms = int((time.time() - start_time) * 1000)
 
-    return {{
+    return {
         "success": response.status_code < 400,
         "status_code": response.status_code,
         "url": url,
         "auth_method": auth_method,
         "duration_ms": duration_ms,
-    }}
+    }
 
-result = await test()
+result = await test(integration_name, endpoint, org_id)
 '''
 
 
@@ -2392,14 +2388,6 @@ async def test_integration_connection(
         execution_id=execution_id,
     )
 
-    # Format the test code with parameters
-    org_id_str = f'"{request.organization_id}"' if request.organization_id else "None"
-    test_code = _TEST_INTEGRATION_CODE.format(
-        integration_name=integration.name,
-        endpoint=request.endpoint,
-        org_id=org_id_str,
-    )
-
     script_name = f"test_integration_{integration.name}"
     lineage = await principal_lineage(ctx.db, user)
     scope_label = f"org {request.organization_id}" if request.organization_id else "global"
@@ -2411,8 +2399,12 @@ async def test_integration_connection(
         await enqueue_code_execution(
             context=shared_ctx,
             script_name=script_name,
-            code_base64=base64.b64encode(test_code.encode()).decode(),
-            parameters={},
+            code_base64=base64.b64encode(_TEST_INTEGRATION_CODE.encode()).decode(),
+            parameters={
+                "integration_name": integration.name,
+                "endpoint": request.endpoint,
+                "org_id": str(request.organization_id) if request.organization_id else None,
+            },
             execution_id=execution_id,
             sync=True,
             lineage=lineage,

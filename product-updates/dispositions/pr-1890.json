@@ -1,0 +1,12 @@
+{
+  "key": "pr:1890",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Maintenance of existing integration connection test behavior.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1890"
+    ]
+  }
+}

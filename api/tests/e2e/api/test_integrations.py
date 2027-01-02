@@ -112,6 +112,15 @@ class TestIntegrationsCRUD:
             headers=platform_admin.headers,
         )
 
+    def test_connection_without_base_url(self, e2e_client, platform_admin, integration):
+        response = e2e_client.post(
+            f"/api/integrations/{integration['id']}/test",
+            headers=platform_admin.headers,
+            json={"endpoint": "/status?value=quoted"},
+        )
+        assert response.status_code == 200
+        assert response.json()["error_details"] == "base_url not configured"
+
     def test_list_integrations(self, e2e_client, platform_admin, integration):
         """Platform admin can list integrations."""
         response = e2e_client.get(
