@@ -1,8 +1,9 @@
 {
   "key": "pr:1889",
-  "classification": "other",
-  "entry_ids": [],
-  "summary": "Client Credentials integrations can now use a certificate instead of a client secret. For Microsoft Entra, upload the public certificate once and Bifrost renews it automatically.",
+  "classification": "highlight",
+  "entry_ids": [
+    "0655f99e-7822-43f6-9a22-49efea92bfe2"
+  ],
   "review": {
     "status": "approved",
     "evidence": [
