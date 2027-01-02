@@ -1,5 +1,5 @@
 {
-  "target_ref": "71cf369f52e51d1c518143aa43521bebd84e0139",
+  "target_ref": "62422401d331c8223a669dc59a5a85d54fedc70d",
   "review": {
     "status": "approved",
     "evidence": [
@@ -11,7 +11,8 @@
       "Independent combined release review on 2027-01-02.",
       "https://github.com/gobifrost/bifrost/pull/1898",
       "https://github.com/gobifrost/bifrost/pull/1899",
-      "https://github.com/gobifrost/bifrost/pull/1897"
+      "https://github.com/gobifrost/bifrost/pull/1897",
+      "https://github.com/gobifrost/bifrost/pull/1901"
     ]
   },
   "security": {
@@ -24,7 +25,8 @@
       "https://github.com/gobifrost/bifrost/pull/1893",
       "https://github.com/gobifrost/bifrost/pull/1898",
       "https://github.com/gobifrost/bifrost/pull/1899",
-      "https://github.com/gobifrost/bifrost/pull/1897"
+      "https://github.com/gobifrost/bifrost/pull/1897",
+      "https://github.com/gobifrost/bifrost/pull/1901"
     ],
     "fixed_cves": [
       "No CVE identifiers are verified for the Bifrost fixes in this release."
@@ -41,7 +43,8 @@
       "https://github.com/gobifrost/bifrost/pull/1898",
       "https://github.com/gobifrost/bifrost/pull/1899",
       "Jack approved the exact release wording in the private release coordination on 2027-01-02.",
-      "https://github.com/gobifrost/bifrost/pull/1897"
+      "https://github.com/gobifrost/bifrost/pull/1897",
+      "https://github.com/gobifrost/bifrost/pull/1901"
     ],
     "summary": "No breaking migration identified. Account credential changes require a matching live browser session; see the security advisories for upgrade guidance."
   }
