@@ -113,7 +113,7 @@ class BulkUserOperation(BaseModel):
     operation: str = Field(..., description="One of: move_org, replace_roles, set_base_role, set_active")
     organization_id: UUID | None = Field(
         default=None,
-        description="Target org for move_org. None means move to platform/provider org.",
+        description="Destination organization required for move_org.",
     )
     role_ids: list[UUID] | None = Field(
         default=None,
@@ -125,7 +125,7 @@ class BulkUserOperation(BaseModel):
     @model_validator(mode="after")
     def validate_operation(self):
         if self.operation == "move_org":
-            # organization_id may be None (= platform)
+            # Report missing destinations per user alongside other move failures.
             pass
         elif self.operation == "replace_roles":
             if self.role_ids is None:

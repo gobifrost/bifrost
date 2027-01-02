@@ -5,7 +5,7 @@ Defines the configuration models for OAuth SSO providers (Microsoft, Google, OID
 These are stored in the system_configs table with category='oauth_sso'.
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
@@ -61,6 +61,15 @@ OAUTH_OIDC_PRIVATE_KEY_ALG = "oidc_private_key_alg"
 OAUTH_OIDC_SCOPES = "oidc_scopes"
 
 
+SessionDays = Annotated[int, Field(gt=0, le=3650, strict=True)]
+
+
+class SessionLifetimeUpdate(BaseModel, extra="forbid"):
+    """Update the session limit independently of sign-in methods and exclusions."""
+
+    maximum_session_days: SessionDays
+
+
 class OAuthLoginPreference(BaseModel):
     """Preferred SSO behavior before the full login screen is shown."""
 
@@ -79,6 +88,11 @@ class OAuthLoginPreference(BaseModel):
     passkey_login_enabled: bool = Field(
         default=True,
         description="Whether passkey login/enrollment is available to accounts without an SSO exclusion",
+    )
+
+    maximum_session_days: SessionDays = Field(
+        default=30,
+        description="Maximum lifetime in days for newly created human sessions",
     )
 
     excluded_user_ids: list[UUID] | None = Field(

@@ -1,6 +1,78 @@
-# Human Authentication Cutover
+# Human Authentication Upgrades
 
-This runbook describes the durable human-session semantics in 2.0. Stable
+## Organization and Session Lifetime Upgrade
+
+Use the normal Compose update or Kubernetes rolling update from v2.4.0.
+The bundled API serves MCP too. Keep the usual backup and record your image
+digests and database revision. No manual shutdown is required. Fresh installs
+need no preflight.
+
+### Existing accounts
+
+The migration checks accounts automatically before changing the session
+schema. To identify exceptions ahead of time on v2.4.0, run the
+[account check](../../api/alembic/versions/20270114_reconcile_admin_membership.sql)
+from the target release against the existing database. For the bundled Compose
+stack, run this from the target source directory using the existing project:
+
+```sh
+docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U bifrost -d bifrost \
+  -c 'BEGIN READ ONLY' -f - -c 'ROLLBACK' < api/alembic/versions/20270114_reconcile_admin_membership.sql
+```
+
+For an external database, run the same file using a read-only connection.
+Keep returned user IDs private. An empty result requires no action. If the
+check returns IDs or initialization reports accounts requiring review, use
+the preceding API to verify each person's intended organization and effective
+grants. Assign their home through authorized user management. Resolve role
+conflicts explicitly, repeat the check and resume the upgrade. Never promote
+someone based on a legacy administrator flag. The migration rechecks under
+lock and moves verified administrators without a home to the provider
+organization. Global identities and system accounts keep their scope.
+
+If Compose has replaced the old API when initialization stops, restore the
+previous version with `docker compose up -d` using your recorded image pins.
+Verify sign-in before correcting accounts. If initialization reports a lock
+timeout, inspect blocking transactions in PostgreSQL. Allow the transaction
+to finish and retry initialization. The migration limits each lock wait to
+five seconds.
+
+### Rolling update
+
+1. Update the stack normally. Complete the rollout across all API replicas
+   and any separately hosted MCP servers before changing the session limit.
+   Check image digests and readiness on every serving path.
+2. Confirm browser sign-in and refresh, then approve fresh CLI and MCP
+   connections. Restart any approval that expired during the rollout.
+   Approvals issued by a different server version cannot be exchanged safely.
+3. Existing sessions retain earlier refresh expirations and receive a fixed
+   deadline 30 days from migration. During overlap, older servers can issue
+   sessions only up to that deadline or an earlier active session deadline
+   for the same person. Older servers can still mint access tokens with their
+   original lifetime. Allow those tokens to expire after replacing the last
+   old server before relying on full enforcement.
+4. New sign-ins on upgraded servers use the limit in Settings → Security →
+   Authentication. Changing the limit does not reset existing deadlines.
+   Upgraded servers enforce the original deadline on refresh and derived
+   sessions. When an old server handles both approval and redemption it
+   cannot verify the source session. The database still caps refresh expiry
+   as described above. Complete the rollout promptly.
+
+### Rollback
+
+Prefer a forward repair. For an immediate application rollback to v2.4.0,
+retain the upgraded database. Its fixed compatibility deadline continues
+running during rollback. Verify sign-in, refresh and role assignments.
+Finish the forward upgrade before the 30-day deadline. After that deadline,
+old servers cannot create sessions. Use a compatible image for recovery.
+Do not routinely downgrade the database. Reversing the migrations loses
+session deadlines and restores legacy write behavior. It does not restore
+removed privileges or previous organization assignments. A database reversal
+requires a separate recovery plan including revocation of affected sessions.
+
+## Original 2.0 Transition
+
+This section describes the durable human-session semantics in 2.0. Stable
 1.4.1 upgrades directly; there is no intermediate token-release image. The
 normal-image-update compatibility target and remaining release gates are in
 [Upgrading From 1.4.1 to 2.0](stable-2-upgrade.md). The implementation/coverage ledger is

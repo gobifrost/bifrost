@@ -7,6 +7,38 @@ Tests role CRUD operations and user assignment.
 import pytest
 
 
+@pytest.mark.asyncio
+async def test_platform_admin_membership_removal_updates_user(
+    e2e_client, platform_admin, db_session
+):
+    from uuid import uuid4
+    from sqlalchemy import delete, select
+    from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID
+    from shared.sdk_users import set_platform_admin
+    from src.core.constants import PROVIDER_ORG_ID
+    from src.models import User
+
+    target = User(email=f"membership-{uuid4()}@example.com", name="Membership test",
+                  organization_id=PROVIDER_ORG_ID, is_superuser=False)
+    db_session.add(target)
+    await db_session.flush()
+    await set_platform_admin(db_session, target, True, assigned_by="test")
+    target_id = target.id
+    await db_session.commit()
+    try:
+        response = e2e_client.delete(
+            f"/api/roles/{PLATFORM_ADMIN_ROLE_ID}/users/{target_id}",
+            headers=platform_admin.headers,
+        )
+        assert response.status_code == 204, response.text
+        db_session.expire_all()
+        stored = await db_session.scalar(select(User).where(User.id == target_id))
+        assert stored is not None and stored.is_superuser is False
+    finally:
+        await db_session.execute(delete(User).where(User.id == target_id))
+        await db_session.commit()
+
+
 @pytest.mark.e2e
 class TestRoleCRUD:
     """Test role CRUD operations."""

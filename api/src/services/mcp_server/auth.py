@@ -412,7 +412,11 @@ class BifrostAuthProvider:
                     )
 
             try:
-                tokens = await issue_human_session(user.id)
+                source = UUID(str(auth_code_data.get("session_id")))
+            except ValueError:
+                return JSONResponse({"error": "invalid_grant"}, status_code=400)
+            try:
+                tokens = await issue_human_session(user.id, derived_from_session_id=source)
             except HumanSessionUnavailable:
                 return JSONResponse(
                     {"error": "invalid_grant", "error_description": "User not found"},

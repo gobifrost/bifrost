@@ -28,6 +28,7 @@ from shared.mcp_oauth import _mcp_auth_code_key, _mcp_state_key, _seal_auth_code
 from shared.app_connections import preview_mcp_connection, decide_app_connection
 from src.core.principal import UserPrincipal
 
+_SOURCE_SESSION = uuid4()
 _VERIFIER = "verifier-for-unit-tests"
 _REDIRECT_URI = "http://client.example/cb"
 
@@ -81,7 +82,8 @@ def minted(user: SimpleNamespace, redis: _FakeRedis):
     """Patch the shared issuer and record the requested human user."""
     minted_users: list[Any] = []
 
-    async def issue_human_session(user_id: Any) -> SimpleNamespace:
+    async def issue_human_session(user_id: Any, *, derived_from_session_id: Any) -> SimpleNamespace:
+        assert derived_from_session_id == _SOURCE_SESSION
         minted_users.append(user_id)
         return SimpleNamespace(
             access_token="minted.jwt",
@@ -114,7 +116,7 @@ async def _issue_code(provider: BifrostAuthProvider, redis: _FakeRedis, user: Si
         "code_challenge": _challenge(_VERIFIER),
         "scope": "mcp:access",
     })
-    principal = UserPrincipal(user_id=user.id, email=user.email, organization_id=user.organization_id)
+    principal = UserPrincipal(auth_session_id=_SOURCE_SESSION, user_id=user.id, email=user.email, organization_id=user.organization_id)
     @asynccontextmanager
     async def get_db_context():
         yield AsyncMock()
@@ -301,7 +303,7 @@ def test_auth_code_key_depends_on_the_secret(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(get_settings(), "secret_key", "another-secret-value-of-at-least-32-chars")
 
     second = _mcp_auth_code_key("code")
-    prefixed = second.startswith("bifrost:mcp:auth_code:")
+    prefixed = second.startswith("bifrost:mcp:auth_code:session:")
 
     assert second != first
     assert prefixed

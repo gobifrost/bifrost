@@ -44,6 +44,16 @@ export function useUpdateOAuthLoginPreference() {
 	});
 }
 
+export function useUpdateSessionLifetime() {
+	const queryClient = useQueryClient();
+	return $api.useMutation("patch", "/api/settings/oauth/login-preference", {
+		onSuccess: () =>
+			queryClient.invalidateQueries({
+				queryKey: ["get", "/api/settings/oauth"],
+			}),
+	});
+}
+
 /**
  * Hook to update Microsoft OAuth configuration
  */

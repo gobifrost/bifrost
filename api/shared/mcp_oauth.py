@@ -22,7 +22,8 @@ def _secret_hmac(message: str) -> str:
 
 def _mcp_auth_code_key(code: str) -> str:
     """Key for MCP authorization code storage, derived from the code with the server secret."""
-    return f"bifrost:mcp:auth_code:{_secret_hmac(code)}"
+    # Older readers cannot validate the source session of a new grant.
+    return f"bifrost:mcp:auth_code:session:{_secret_hmac(code)}"
 
 
 def _auth_code_tag(code: str, record: dict[str, Any]) -> str:

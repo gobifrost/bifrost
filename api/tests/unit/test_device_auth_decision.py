@@ -16,10 +16,10 @@ async def test_records_explicit_decision(result, expected, approved):
     redis.get.return_value = b"device-code"
     redis.eval.return_value = result
     with patch("shared.device_auth.get_shared_redis", return_value=redis):
-        assert await decide_device_login("ABCD-EFGH", "user-id", approved) == expected
+        assert await decide_device_login("ABCD-EFGH", "user-id", approved, "session-id") == expected
     assert redis.eval.call_args.args[1:] == (
         1, "bifrost:auth:device:device-code", "ABCD-EFGH",
-        "authorized" if approved else "denied", "user-id",
+        "session_authorized" if approved else "denied", "user-id", "session-id",
     )
     redis.setex.assert_not_called()
 
@@ -29,7 +29,7 @@ async def test_missing_code_does_not_record_a_decision():
     redis = AsyncMock()
     redis.get.return_value = None
     with patch("shared.device_auth.get_shared_redis", return_value=redis):
-        assert await decide_device_login("ABCD-EFGH", "user-id", False) == "expired"
+        assert await decide_device_login("ABCD-EFGH", "user-id", False, "session-id") == "expired"
     redis.eval.assert_not_called()
 
 

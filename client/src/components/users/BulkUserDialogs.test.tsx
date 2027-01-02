@@ -254,34 +254,7 @@ describe("BulkMoveOrgDialog", () => {
 		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 
-	it("supports moving users to Global", async () => {
-		const onOpenChange = vi.fn();
-		const { user } = renderWithProviders(
-			<BulkMoveOrgDialog
-				open={true}
-				onOpenChange={onOpenChange}
-				users={[makeUser()]}
-				onPartialFailure={vi.fn()}
-			/>,
-		);
-
-		await user.selectOptions(
-			screen.getByLabelText(/destination organization/i),
-			"__global__",
-		);
-		await user.click(screen.getByRole("button", { name: /move users/i }));
-
-		await waitFor(() => expect(mockBulkMutate).toHaveBeenCalled());
-		expect(
-			mockBulkMutate.mock.calls[0]![0].body.organization_id,
-		).toBeNull();
-		expect(onOpenChange).toHaveBeenCalledWith(false);
-	});
-
-	it("offers Global only to callers who manage user lifecycle platform-wide", () => {
-		mockCanAt.mockImplementation(
-			(_permission, target) => target.kind !== "global",
-		);
+	it("requires an organization even for platform-wide callers", () => {
 		renderWithProviders(
 			<BulkMoveOrgDialog
 				open={true}

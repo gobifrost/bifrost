@@ -113,6 +113,7 @@ async def test_refresh_recovery_checks_the_current_durable_family(async_engine, 
         family = HumanAuthSession(
             id=uuid4(), user_id=other.id if state == "other_user" else user.id,
             current_jti_hash=uuid4().hex + uuid4().hex,
+            absolute_expires_at=now + timedelta(days=30),
             expires_at=now + timedelta(days=-1 if state == "expired" else 1),
             revoked_at=now if state == "revoked" else None,
         )

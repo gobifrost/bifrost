@@ -555,6 +555,7 @@ class HumanSubject:
 
     user_id: UUID
     session_id: UUID | None = None
+    session_deadline: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -689,9 +690,14 @@ async def _snapshot_human_claims(db: AsyncSession, subject: HumanSubject) -> Hum
     role_claims = await _role_claims(db, held_roles, context)
     settings = get_settings()
     now = _now()
+    expires = now + ACCESS_TOKEN_MIN_SECONDS + secrets.randbelow(ACCESS_TOKEN_SPREAD_SECONDS + 1)
+    if subject.session_deadline is not None:
+        expires = min(expires, int(subject.session_deadline.timestamp()))
+        if expires <= now:
+            raise TokenSubjectUnavailable("The session has expired.")
     return HumanAccessTokenClaims(
         iss=settings.jwt_issuer, aud=settings.jwt_audience, iat=now,
-        exp=now + ACCESS_TOKEN_MIN_SECONDS + secrets.randbelow(ACCESS_TOKEN_SPREAD_SECONDS + 1),
+        exp=expires,
         jti=str(uuid4()), av=str(await read_epoch(db)), sub=row.id, sid=subject.session_id,
         usr=UserClaims(
             id=row.id, email=row.email, name=row.name, kind=row.identity_kind,

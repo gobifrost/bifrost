@@ -123,6 +123,7 @@ async def set_platform_admin(
         is not None
     )
     if holds == is_admin:
+        user.is_superuser = is_admin
         return
     if is_admin:
         try:
@@ -219,23 +220,27 @@ def refuse_reserved_email(email: str) -> None:
         raise UserServiceError(422, RESERVED_EMAIL_MESSAGE)
 
 
+ADMIN_MOVE_MESSAGE = "Platform admin must be demoted before moving to a non-provider org"
 OPERATOR_MOVE_MESSAGE = (
     "Remove Platform Operator before moving this user out of the provider organization"
 )
 
 
-async def _platform_operator_holders(session: AsyncSession, user_ids: list[UUID]) -> set[UUID]:
-    """The users among ``user_ids`` who hold Platform Operator at any boundary."""
-    from shared.builtin_roles import PLATFORM_OPERATOR_ROLE_ID
+async def _provider_role_holders(session: AsyncSession, user_ids: list[UUID]) -> tuple[set[UUID], set[UUID]]:
+    """Identify direct role holders without relying on the cached admin flag."""
+    from shared.builtin_roles import PLATFORM_ADMIN_ROLE_ID, PLATFORM_OPERATOR_ROLE_ID
     from src.models import UserRole as UserRoleORM
 
-    rows = await session.execute(
-        select(UserRoleORM.user_id).where(
+    rows = (await session.execute(
+        select(UserRoleORM.user_id, UserRoleORM.role_id).where(
             UserRoleORM.user_id.in_(user_ids),
-            UserRoleORM.role_id == PLATFORM_OPERATOR_ROLE_ID,
+            UserRoleORM.role_id.in_([PLATFORM_OPERATOR_ROLE_ID, PLATFORM_ADMIN_ROLE_ID]),
         )
+    )).all()
+    return (
+        {uid for uid, role in rows if role == PLATFORM_OPERATOR_ROLE_ID},
+        {uid for uid, role in rows if role == PLATFORM_ADMIN_ROLE_ID},
     )
-    return set(rows.scalars())
 
 
 async def _resolve_user(session: AsyncSession, user_id: str):
@@ -423,9 +428,9 @@ async def create_user(
     """Create a user, its invite, and the audit row.
 
     An ordinary invite (a User in an organization) is users.readwrite at
-    that organization. A Global user or a Platform Admin is
+    that organization. Creating a Platform Admin requires
     userlifecycle.readwrite at Global, and a Platform Admin can only be
-    created by a Platform Admin. The new user gets no additional roles.
+    created by a Platform Admin. All people have a home organization.
 
     Mirrors the historical handler: no password is set, the user is
     trusted-verified but unregistered, and the response carries a pending
@@ -451,7 +456,9 @@ async def create_user(
     )
 
     refuse_reserved_email(email)
-    if is_superuser or organization_id is None:
+    if organization_id is None:
+        raise UserServiceError(422, "Human users require an organization")
+    if is_superuser:
         require_operation(
             caller, "users.create", GLOBAL, permission="userlifecycle.readwrite"
         )
@@ -486,9 +493,6 @@ async def create_user(
         name=name,
         hashed_password="",
         is_active=is_active,
-        # A Global user is inserted as a superuser
-        # (ck_users_org_requires_superuser); set_platform_admin then adds the
-        # assignment the flag stands for.
         is_superuser=is_superuser,
         is_external=is_external,
         is_verified=True,
@@ -689,12 +693,16 @@ async def update_user(
         organization_id,
         db_user.id in await privileged_user_ids(session, [db_user.id]),
     )
-    if (
-        organization_id is not None
-        and organization_id != PROVIDER_ORG_ID
-        and db_user.id in await _platform_operator_holders(session, [db_user.id])
-    ):
-        raise UserServiceError(409, OPERATOR_MOVE_MESSAGE)
+    if organization_id not in (None, PROVIDER_ORG_ID):
+        operators, admins = await _provider_role_holders(session, [db_user.id])
+        if db_user.id in operators:
+            raise UserServiceError(409, OPERATOR_MOVE_MESSAGE)
+        # Profile clients can echo an existing home and role. Only a new
+        # grant or a real move changes placement.
+        if is_superuser and db_user.id not in admins:
+            raise UserServiceError(409, ADMIN_MOVE_MESSAGE)
+        if organization_id != db_user.organization_id and db_user.id in admins and is_superuser is not False:
+            raise UserServiceError(409, ADMIN_MOVE_MESSAGE)
     # Where the writes below leave the user: an explicit organization wins
     # over promotion, which moves them to the provider organization.
     destination = (
@@ -703,6 +711,9 @@ async def update_user(
         else PROVIDER_ORG_ID if is_superuser else db_user.organization_id
     )
     if destination != db_user.organization_id:
+        from src.services.authorization.enforce import org_target, require_operation
+
+        require_operation(caller, "users.update", org_target(destination), permission="userlifecycle.readwrite")
         from src.services.identity_providers import (
             managed_user_move_message,
             managing_connections,
@@ -952,12 +963,10 @@ async def bulk_update_users(
 
     await lock_role_graph(session)
     held = await held_permissions_by_user(session, list(users_by_id))
-    operators = (
-        await _platform_operator_holders(session, list(users_by_id))
-        if request.operation == "move_org"
-        else set()
-    )
+    operators: set[UUID] = set()
+    admin_holders: set[UUID] = set()
     if request.operation == "move_org":
+        operators, admin_holders = await _provider_role_holders(session, list(users_by_id))
         from src.services.identity_providers import (
             managed_user_move_message,
             managing_connections,
@@ -1047,13 +1056,16 @@ async def bulk_update_users(
             succeeded.append(uid)
 
         elif request.operation == "move_org":
-            target = request.organization_id  # may be None (= Global)
+            target = request.organization_id
+            if target is None:
+                fail(uid, "Human users require an organization")
+                continue
             if not allows_operation(caller, operation, org_target(target), permission=permission):
                 fail(uid, denial_message(permission))
                 continue
-            if u.is_superuser:
-                if target is not None and target != PROVIDER_ORG_ID:
-                    fail(uid, "Platform admin must be demoted before moving to a non-provider org")
+            if uid in admin_holders:
+                if target != u.organization_id and target != PROVIDER_ORG_ID:
+                    fail(uid, ADMIN_MOVE_MESSAGE)
                     continue
                 access_checks.note_power("userlifecycle.readwrite", target, subject=f"user:{uid}")
             if uid in operators and target != PROVIDER_ORG_ID:

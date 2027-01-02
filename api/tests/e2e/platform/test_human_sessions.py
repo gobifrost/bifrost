@@ -55,7 +55,7 @@ def human_session_service(
             depth_token = harness.transaction_depth.set(harness.active_transactions + 1)
             try:
                 yield db
-                if harness.commit_started is not None:
+                if harness.commit_started is not None and harness.mint_transaction_counts:
                     harness.commit_started.set()
                     assert harness.allow_commit is not None
                     await harness.allow_commit.wait()
@@ -177,6 +177,20 @@ async def test_concurrent_refresh_rotations_allow_exactly_one_successor(
         assert await human_sessions.has_live_refresh_token_jti(world.session, user.id, successor_jti) is True
 
 
+async def test_retry_after_lost_refresh_response_preserves_the_winning_generation(
+    async_engine: AsyncEngine, human_session_service: _SessionServiceHarness,
+) -> None:
+    async with committed_world(async_engine) as world:
+        user = await world.person(await world.organization())
+        await world.session.commit()
+        original = await human_sessions.issue_human_session(user.id)
+        winner = await human_sessions.rotate_human_session(original.refresh_token)
+        with pytest.raises(human_sessions.HumanSessionUnavailable):
+            await human_sessions.rotate_human_session(original.refresh_token)
+        successor = await human_sessions.rotate_human_session(winner.refresh_token)
+        assert _refresh_claims(successor.refresh_token)[0] == _refresh_claims(original.refresh_token)[0]
+
+
 async def test_revocation_after_refresh_candidate_mint_refuses_rotation(
     async_engine: AsyncEngine,
     human_session_service: _SessionServiceHarness,
@@ -258,3 +272,69 @@ async def test_cancelled_session_issue_rolls_back_its_flushed_registry_row(
             _ = await issue
 
         assert await _active_session_count(async_engine, user.id) == 0
+
+
+async def test_rotation_and_frame_inherit_absolute_deadline(async_engine: AsyncEngine) -> None:
+    async with committed_world(async_engine) as world:
+        user = await world.person(await world.organization())
+        await world.session.commit()
+        original = await human_sessions.issue_human_session(user.id)
+        sid, _ = _refresh_claims(original.refresh_token)
+        deadline = (datetime.now(timezone.utc) + timedelta(minutes=5)).replace(microsecond=0)
+        await world.session.execute(
+            update(HumanAuthSession).where(HumanAuthSession.id == sid).values(absolute_expires_at=deadline)
+        )
+        await world.session.commit()
+        fresh = await human_sessions.issue_human_session(user.id)
+        fresh_row = await world.session.get(HumanAuthSession, _refresh_claims(fresh.refresh_token)[0])
+        assert fresh_row is not None and fresh_row.absolute_expires_at > deadline
+        rotated = await human_sessions.rotate_human_session(original.refresh_token)
+        child = await human_sessions.issue_human_session(user.id, derived_from_session_id=sid)
+        for pair in (rotated, child):
+            for kind, token in (("access", pair.access_token), ("refresh", pair.refresh_token)):
+                claims = decode_token(token, expected_type=kind)
+                assert claims and claims["exp"] == int(deadline.timestamp())
+            assert pair.expires_at == deadline
+
+        await world.session.execute(
+            update(HumanAuthSession).where(HumanAuthSession.id == sid).values(
+                absolute_expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)
+            )
+        )
+        # A previous-version writer only knows about the sliding expiry.
+        await world.session.execute(
+            update(HumanAuthSession).where(HumanAuthSession.id == sid).values(
+                expires_at=datetime.now(timezone.utc) + timedelta(days=7)
+            )
+        )
+        await world.session.commit()
+        with pytest.raises(human_sessions.HumanSessionUnavailable):
+            await human_sessions.rotate_human_session(rotated.refresh_token)
+        with pytest.raises(human_sessions.HumanSessionUnavailable):
+            await human_sessions.issue_human_session(user.id, derived_from_session_id=sid)
+
+
+async def test_lifetime_is_fixed_at_sign_in(async_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.models.contracts.oauth_config import OAuthLoginPreference
+    from src.services.oauth_config_service import OAuthConfigService
+
+    policy = OAuthLoginPreference()
+
+    async def preference(_service):
+        return policy.maximum_session_days
+
+    monkeypatch.setattr(OAuthConfigService, "get_maximum_session_days", preference)
+    async with committed_world(async_engine) as world:
+        user = await world.person(await world.organization())
+        await world.session.commit()
+        start = datetime.now(timezone.utc)
+        first = await human_sessions.issue_human_session(user.id)
+        policy.maximum_session_days = 1
+        second = await human_sessions.issue_human_session(user.id)
+        await human_sessions.rotate_human_session(first.refresh_token)
+        end = datetime.now(timezone.utc)
+        for pair, days in ((first, 30), (second, 1)):
+            row = await world.session.get(HumanAuthSession, _refresh_claims(pair.refresh_token)[0])
+            assert row is not None
+            assert start + timedelta(days=days) <= row.absolute_expires_at <= end + timedelta(days=days)
+            assert row.expires_at <= row.absolute_expires_at

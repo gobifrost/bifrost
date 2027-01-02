@@ -117,6 +117,10 @@ class User(Base):
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )
     __table_args__ = (
+        CheckConstraint(
+            "organization_id IS NOT NULL OR is_system = true OR identity_kind IS NOT NULL",
+            name="ck_users_human_requires_organization",
+        ),
         Index("ix_users_email", "email"),
         Index("ix_users_organization_id", "organization_id"),
     )

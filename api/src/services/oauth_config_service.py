@@ -18,7 +18,8 @@ from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.log_safety import log_safe
@@ -42,6 +43,7 @@ from src.models.contracts.oauth_config import (
     OAUTH_MICROSOFT_TENANT_ID,
     OAUTH_MICROSOFT_TOKEN_ENDPOINT_AUTH_METHOD,
     OAUTH_LOGIN_PREFERENCE,
+    SessionLifetimeUpdate,
     OAUTH_OIDC_CLIENT_ID,
     OAUTH_OIDC_CLIENT_SECRET,
     OAUTH_OIDC_DISCOVERY_URL,
@@ -318,6 +320,26 @@ class OAuthConfigService:
         )
         await self.db.flush()
 
+    async def get_maximum_session_days(self) -> int:
+        """Read the lifetime separately so login-policy writers cannot reset it."""
+        value = await self._get_config_value("maximum_session_days")
+        if value is None:
+            return OAuthLoginPreference().maximum_session_days
+        return SessionLifetimeUpdate(maximum_session_days=int(value)).maximum_session_days
+
+    async def set_maximum_session_days(self, change: SessionLifetimeUpdate, updated_by: str) -> None:
+        # Concurrent first saves must use the partial global configuration index.
+        statement = insert(SystemConfig).values(
+            category=OAUTH_CONFIG_CATEGORY, key="maximum_session_days", organization_id=None,
+            value_json={"value": str(change.maximum_session_days)},
+            created_by=updated_by, updated_by=updated_by,
+        )
+        await self.db.execute(statement.on_conflict_do_update(
+            index_elements=[SystemConfig.category, SystemConfig.key],
+            index_where=SystemConfig.organization_id.is_(None),
+            set_={"value_json": statement.excluded.value_json, "updated_by": updated_by, "updated_at": func.now()},
+        ))
+
     async def get_login_preference(self) -> OAuthLoginPreference:
         """Return the platform-wide preferred SSO behavior."""
         result = await self.db.execute(
@@ -336,6 +358,7 @@ class OAuthConfigService:
         """Resolve the safe legacy admin default into editable user exclusions."""
 
         preference = await self.get_login_preference()
+        preference.maximum_session_days = await self.get_maximum_session_days()
         if preference.excluded_user_ids is None:
             preference.excluded_user_ids = list(
                 (
@@ -440,7 +463,7 @@ class OAuthConfigService:
             )
         )
         existing = result.scalar_one_or_none()
-        value_json = preference.model_dump(mode="json")
+        value_json = preference.model_dump(mode="json", exclude={"maximum_session_days"})
 
         if existing:
             existing.value_json = value_json

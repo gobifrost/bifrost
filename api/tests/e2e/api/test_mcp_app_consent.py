@@ -235,3 +235,69 @@ def test_spent_refresh_cookie_cannot_approve_with_a_valid_access_token(
 
     assert response.status_code == 403
     assert response.json()["detail"] == "Sign in again before approving this connection"
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", ["legacy", "missing_session", "current"])
+async def test_mcp_approval_version_and_parent_deadline(
+    e2e_client, org1_user, browser_headers, async_session_factory, shape,
+):
+    from uuid import UUID
+
+    import jwt
+    from sqlalchemy import select
+    from shared.mcp_oauth import _mcp_auth_code_key, _open_auth_code_record, _seal_auth_code_record, _secret_hmac
+    from src.core.cache import get_shared_redis
+    from src.models.orm.human_sessions import HumanAuthSession
+
+    client_id, request_id = start(e2e_client)
+    headers = browser_headers(org1_user)
+    parent = jwt.decode(headers["Authorization"].split()[1], options={"verify_signature": False})
+    path = f"/auth/app-connections/{request_id}"
+    preview = e2e_client.get(path, headers=headers)
+    assert preview.status_code == 200
+    decision = e2e_client.post(path, headers=headers, json={
+        "approved": True, "consent_token": preview.json()["consent_token"],
+    })
+    assert decision.status_code == 200
+    code = parse_qs(urlsplit(decision.json()["redirect_url"]).query)["code"][0]
+    redis = await get_shared_redis()
+    key = _mcp_auth_code_key(code)
+    # The previous reader looked up the unversioned key.
+    legacy_key = f"bifrost:mcp:auth_code:{_secret_hmac(code)}"
+    assert key != legacy_key
+    assert not await redis.exists(legacy_key)
+    record = _open_auth_code_record(code, await redis.get(key))
+    assert record is not None
+    assert record["client_id"] == client_id
+    assert record["redirect_uri"] == URI
+    assert record["code_challenge"] == CHALLENGE
+    assert record["user_id"] == parent["sub"]
+    assert record["session_id"] == parent["sid"]
+    if shape != "current":
+        del record["session_id"]
+        if shape == "legacy":
+            await redis.setex(legacy_key, 300, _seal_auth_code_record(code, record))
+            await redis.delete(key)
+        else:
+            await redis.set(key, _seal_auth_code_record(code, record), keepttl=True)
+    response = e2e_client.post("/token", data={
+        "grant_type": "authorization_code", "code": code, "redirect_uri": URI,
+        "code_verifier": VERIFIER, "client_id": client_id,
+    })
+    if shape != "current":
+        assert response.status_code == 400
+        assert response.json()["error"] == "invalid_grant"
+        if shape == "legacy":
+            await redis.delete(legacy_key)
+        return
+    assert response.status_code == 200, response.text
+    child = jwt.decode(response.json()["access_token"], options={"verify_signature": False})
+    assert child["sid"] != parent["sid"]
+    async with async_session_factory() as db:
+        deadlines = (await db.execute(select(HumanAuthSession.id, HumanAuthSession.absolute_expires_at).where(
+            HumanAuthSession.id.in_([UUID(parent["sid"]), UUID(child["sid"])])
+        ))).all()
+    assert len(deadlines) == 2
+    assert len({deadline for _, deadline in deadlines}) == 1

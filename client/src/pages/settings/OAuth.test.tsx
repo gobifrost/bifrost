@@ -49,8 +49,13 @@ const configData = {
 		default_sso_provider: null,
 		password_login_enabled: true,
 		passkey_login_enabled: true,
+		maximum_session_days: 30,
 	},
 };
+
+vi.mock("@/contexts/AuthContext", () => ({
+	useAuth: () => ({ isPlatformAdmin: true }),
+}));
 
 vi.mock("@/services/oauth-config", () => ({
 	useOAuthConfigs: () => ({
@@ -58,6 +63,7 @@ vi.mock("@/services/oauth-config", () => ({
 		isLoading: false,
 		refetch,
 	}),
+	useUpdateSessionLifetime: () => ({ mutateAsync: updateLoginPreference, isPending: false }),
 	useUpdateOAuthLoginPreference: () => ({
 		mutateAsync: updateLoginPreference,
 		isPending: false,
@@ -78,6 +84,29 @@ describe("OAuth settings", () => {
 			provider.configured = index === 0;
 			provider.trust_email_for_linking = false;
 		});
+	});
+
+	it("saves a valid session lifetime without SSO and preserves other settings", async () => {
+		configData.providers.forEach((provider) => {
+			provider.configured = false;
+		});
+		const { user } = renderWithProviders(<OAuth />);
+		const input = screen.getByLabelText("Maximum Session Lifetime (Days)");
+		await user.clear(input);
+		await user.type(input, "0");
+		expect(
+			screen.getByRole("button", { name: "Save Session Lifetime" }),
+		).toBeDisabled();
+		await user.clear(input);
+		await user.type(input, "14");
+		await user.click(
+			screen.getByRole("button", { name: "Save Session Lifetime" }),
+		);
+		await waitFor(() =>
+			expect(updateLoginPreference).toHaveBeenCalledWith({
+				body: { maximum_session_days: 14 },
+			}),
+		);
 	});
 
 	it.each([
@@ -233,6 +262,7 @@ describe("OAuth settings", () => {
 					auto_redirect_to_sso: true,
 					default_sso_provider: "microsoft",
 					password_login_enabled: true,
+					maximum_session_days: 30,
 					passkey_login_enabled: true,
 				},
 			});
@@ -260,6 +290,7 @@ describe("Login policy card", () => {
 					auto_redirect_to_sso: false,
 					default_sso_provider: null,
 					password_login_enabled: false,
+					maximum_session_days: 30,
 					passkey_login_enabled: false,
 				},
 			});

@@ -35,7 +35,9 @@ async def test_auth_code_grant_issues_a_shared_human_session():
     challenge = base64.urlsafe_b64encode(
         hashlib.sha256(verifier.encode()).digest()
     ).rstrip(b"=").decode()
+    source = uuid4()
     code_data = {
+        "session_id": str(source),
         "user_id": str(user.id),
         "email": "guest@portal.example",
         "name": "Guest",
@@ -69,7 +71,7 @@ async def test_auth_code_grant_issues_a_shared_human_session():
         response = await BifrostAuthProvider(base_url="http://test")._token(request)
 
     assert response.status_code == 200
-    issue.assert_awaited_once_with(user.id)
+    issue.assert_awaited_once_with(user.id, derived_from_session_id=source)
 
 
 @pytest.mark.asyncio

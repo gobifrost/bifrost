@@ -11969,7 +11969,7 @@
     "cli": 217,
     "manifest": 16,
     "mcp": 111,
-    "rest": 820,
+    "rest": 821,
     "sdk": 22
   },
   "schema_version": 1,
@@ -16642,6 +16642,13 @@
         "method": "PUT",
         "operation_id": "",
         "path": "/api/settings/oauth/google",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "PATCH",
+        "operation_id": "",
+        "path": "/api/settings/oauth/login-preference",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

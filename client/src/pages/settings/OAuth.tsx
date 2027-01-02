@@ -19,8 +19,17 @@ import {
  * Platform admin only.
  */
 
+import { useAuth } from "@/contexts/AuthContext";
 import { useState } from "react";
 import { Input } from "@/components/ui/input";
+import {
+	Card,
+	CardHeader,
+	CardTitle,
+	CardDescription,
+	CardContent,
+} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -34,6 +43,7 @@ import { Loader2, ExternalLink } from "lucide-react";
 import {
 	useOAuthConfigs,
 	useUpdateOAuthLoginPreference,
+	useUpdateSessionLifetime,
 	useUpdateMicrosoftConfig,
 	useUpdateGoogleConfig,
 	useUpdateOIDCConfig,
@@ -91,14 +101,21 @@ function scopesPayload(value: string): string[] | null {
 }
 
 export function OAuth() {
-	const policyPending =
+	const { isPlatformAdmin } = useAuth();
+	const updateLifetime = useUpdateSessionLifetime();
+	const savingPolicy =
 		useIsMutating({
 			mutationKey: ["put", "/api/settings/oauth/login-preference"],
 		}) > 0;
+	const policyPending = savingPolicy || updateLifetime.isPending;
 	// Form state for each provider
 	const [microsoftForm, setMicrosoftForm] = useState(MICROSOFT_DEFAULTS);
 	const [googleForm, setGoogleForm] = useState(GOOGLE_DEFAULTS);
 	const [oidcForm, setOidcForm] = useState(OIDC_DEFAULTS);
+	const [sessionDaysDraft, setSessionDaysDraft] = useState<string | null>(
+		null,
+	);
+	const [sessionDaysFailed, setSessionDaysFailed] = useState(false);
 	const [loginPreferenceDraft, setLoginPreferenceDraft] =
 		useState<LoginPreferenceValue | null>(null);
 
@@ -189,6 +206,30 @@ export function OAuth() {
 		}
 	};
 
+	const sessionDays =
+		sessionDaysDraft ??
+		String(configData.login_preference.maximum_session_days ?? 30);
+	const validSessionDays =
+		/^[1-9]\d*$/.test(sessionDays) && Number(sessionDays) <= 3650;
+	const saveSessionDays = async () => {
+		if (
+			!validSessionDays ||
+			policyPending ||
+			updateLoginPreference.isPending
+		)
+			return;
+		try {
+			const body = { maximum_session_days: Number(sessionDays) };
+			await updateLifetime.mutateAsync({ body });
+			await refetch();
+			setSessionDaysDraft(null);
+			setSessionDaysFailed(false);
+			toast.success("Session lifetime updated");
+		} catch {
+			setSessionDaysFailed(true);
+		}
+	};
+
 	const removeProvider = async (provider: OAuthProvider) => {
 		await deleteConfig.mutateAsync({ params: { path: { provider } } });
 		await refetch();
@@ -203,6 +244,64 @@ export function OAuth() {
 	return (
 		<div className="space-y-6">
 			{readError}
+			{isPlatformAdmin && configData.login_preference.maximum_session_days != null && (
+				<Card>
+					<CardHeader>
+						<CardTitle>Session Lifetime</CardTitle>
+						<CardDescription>
+							Changes apply at the next sign-in. Existing sessions
+							keep their current deadline. Sessions active at
+							upgrade have up to 30 days from the upgrade.
+						</CardDescription>
+					</CardHeader>
+					<CardContent className="space-y-4">
+						<div className="space-y-2">
+							<Label htmlFor="maximum-session-days">
+								Maximum Session Lifetime (Days)
+							</Label>
+							<Input
+								id="maximum-session-days"
+								type="number"
+								min="1"
+								max="3650"
+								step="1"
+								value={sessionDays}
+								onChange={(event) =>
+									setSessionDaysDraft(event.target.value)
+								}
+							/>
+							{!validSessionDays && (
+								<p
+									role="alert"
+									className="text-sm text-destructive"
+								>
+									Enter a whole number from 1 to 3,650.
+								</p>
+							)}
+						</div>
+						{sessionDaysFailed && (
+							<p
+								role="alert"
+								className="text-sm text-destructive"
+							>
+								Could not save session lifetime. Try again.
+							</p>
+						)}
+						<Button
+							disabled={
+								!validSessionDays ||
+								policyPending ||
+								updateLoginPreference.isPending
+							}
+							onClick={() => {
+								void saveSessionDays();
+							}}
+						>
+							Save Session Lifetime
+						</Button>
+					</CardContent>
+				</Card>
+			)}
 			<PreferredSignIn
 				configuredProviders={configuredProviders}
 				autoRedirectToSso={autoRedirectToSso}

@@ -114,7 +114,9 @@ def create_access_token(
 
 def create_refresh_token(
     data: dict[str, Any],
-    expires_delta: timedelta | None = None
+    expires_delta: timedelta | None = None,
+    *,
+    session_deadline: datetime | None = None,
 ) -> tuple[str, str]:
     """
     Create a JWT refresh token with JTI for revocation support.
@@ -144,6 +146,8 @@ def create_refresh_token(
             days=settings.refresh_token_expire_days
         )
 
+    if session_deadline is not None:
+        expire = min(expire, session_deadline)
     to_encode.update({
         "exp": expire,
         "type": "refresh",

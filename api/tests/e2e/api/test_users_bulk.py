@@ -11,7 +11,7 @@ import uuid
 
 import pytest
 
-from src.core.constants import SYSTEM_USER_ID
+from src.core.constants import PROVIDER_ORG_ID, SYSTEM_USER_ID
 
 
 def _create_user(e2e_client, platform_admin, org_id: str, email_prefix: str) -> str:
@@ -84,7 +84,7 @@ class TestBulkMoveOrg:
             json={
                 "email": f"superadmin-{uuid.uuid4().hex[:8]}@bulk.gobifrost.dev",
                 "name": "Bulk Test Super",
-                "organization_id": None,
+                "organization_id": str(PROVIDER_ORG_ID),
                 "is_superuser": True,
             },
         )
