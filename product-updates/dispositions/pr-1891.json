@@ -1,0 +1,12 @@
+{
+  "key": "pr:1891",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Restores expected authorization behavior.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1891"
+    ]
+  }
+}

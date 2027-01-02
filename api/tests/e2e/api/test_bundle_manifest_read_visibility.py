@@ -62,6 +62,7 @@ class TestBundleManifestNonBypassNeverBuilds:
         )
         assert resp.status_code == 201, resp.text
         app = resp.json()
+        app["reader_role_id"] = role["id"]
         yield app
         e2e_client.delete(f"/api/applications/{app['id']}", headers=platform_admin.headers)
         e2e_client.delete(f"/api/roles/{role['id']}", headers=platform_admin.headers)
@@ -114,3 +115,39 @@ class TestBundleManifestNonBypassNeverBuilds:
         )
         assert resp.status_code == 200, resp.text
         assert resp.json()["entry"] == "STALE_SENTINEL.js"
+
+    async def test_bundle_modes_require_the_matching_read_authority(
+        self, e2e_client, private_client, org1_user, org1, inline_app, async_session_factory
+    ):
+        import json
+
+        from src.core.security import create_embed_access_token
+        from src.services.app_storage import AppStorageService
+
+        app_id = inline_app["id"]
+        storage = AppStorageService()
+        manifest = json.dumps({"schema_version": 1, "entry": "entry.js"}).encode()
+        await storage.write_preview_file(app_id, "manifest.json", manifest)
+        await storage.write_preview_file(app_id, "entry.js", b"preview")
+        async with storage._get_store() as store:
+            await store.write(storage._key(app_id, "live", "manifest.json"), manifest)
+            await store.write(storage._key(app_id, "live", "entry.js"), b"live")
+        token = create_embed_access_token(
+            embed_kind="app", grant="hmac", resource_id=app_id, org_id=org1["id"]
+        )
+        embed_headers = {"Authorization": f"Bearer {token}"}
+        paths = [f"/api/applications/{app_id}/bundle-manifest", f"/api/applications/{app_id}/bundle-asset/entry.js"]
+
+        for path in paths:
+            assert e2e_client.get(path, headers=org1_user.headers).status_code == 200
+            assert e2e_client.get(path, headers=embed_headers).status_code == 403
+            assert e2e_client.get(path, headers=embed_headers, params={"mode": "live"}).status_code == 403
+        assert e2e_client.get(paths[1], headers=org1_user.headers).headers["cache-control"] == "private, no-store"
+
+        await _set_role_permissions(async_session_factory, inline_app["reader_role_id"], frozenset({"apps.readbasic"}))
+        refreshed = private_client.post("/auth/refresh", json={"refresh_token": org1_user.refresh_token})
+        assert refreshed.status_code == 200, refreshed.text
+        org1_user.set_tokens(refreshed.json()["access_token"], refreshed.json()["refresh_token"])
+        for path in paths:
+            assert e2e_client.get(path, headers=org1_user.headers, params={"mode": "draft"}).status_code == 403
+            assert e2e_client.get(path, headers=org1_user.headers, params={"mode": "live"}).status_code == 200
