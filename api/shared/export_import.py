@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload, with_loader_criteria
+from sqlalchemy.orm import defer, selectinload, with_loader_criteria
 
 from shared.policies.probe import make_seed_admin_bypass
 from shared.claims.preresolve import preresolve_for_policies
@@ -367,9 +367,15 @@ async def _build_integrations_export(
                 oauth_flow_type=op.oauth_flow_type,
                 client_id=op.client_id,
                 encrypted_client_secret=encrypted_secret_b64,
+                token_endpoint_auth_method=op.token_endpoint_auth_method,
+                certificate=op.certificate,
+                signing_algorithm=op.signing_algorithm,
+                key_id=op.key_id,
+                assertion_audience=op.assertion_audience,
                 authorization_url=op.authorization_url,
                 token_url=op.token_url,
                 token_url_defaults=op.token_url_defaults or {},
+                audience=op.audience,
                 redirect_uri=op.redirect_uri,
                 scopes=op.scopes or [],
                 organization_id=str(op.organization_id) if op.organization_id else None,
@@ -735,7 +741,7 @@ async def import_integrations(
                     .options(
                         selectinload(Integration.config_schema),
                         selectinload(Integration.mappings),
-                        selectinload(Integration.oauth_provider).defer(OAuthProvider.encrypted_client_secret),
+                        selectinload(Integration.oauth_provider).load_only(OAuthProvider.id),
                     )
                     .where(identity, Integration.is_deleted.is_(False))
                 )
@@ -1071,10 +1077,26 @@ async def _import_oauth_provider(
         f"{integration.name}/oauth/{oauth_item.provider_name}",
     )
 
-    if integration.oauth_provider is not None:
-        require_permission(caller, "integrations.readwrite", integration.oauth_provider.organization_id)
-        require_permission(caller, "secrets.read", integration.oauth_provider.organization_id)
+    # The editor or renewal sweep may have committed while we imported mappings.
+    # Check the current registration under the same row lock used by both.
+    op = await db.scalar(
+        select(OAuthProvider)
+        .where(OAuthProvider.integration_id == integration.id)
+        .options(defer(OAuthProvider.encrypted_client_secret))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if op is not None:
+        require_permission(caller, "integrations.readwrite", op.organization_id)
+        require_permission(caller, "secrets.read", op.organization_id)
     require_permission(caller, "secrets.read", org_id)
+    if op is not None and op.certificate_rotation is not None:
+        # A legacy export may omit the auth method. Only an explicit editor
+        # change can switch away from a locally verified Entra registration.
+        result.warnings.append(
+            f"{integration.name}: kept the managed Entra certificate. Use the connection editor to change it."
+        )
+        return
     # Decode encrypted secret
     encrypted_secret_bytes = base64.b64decode(oauth_item.encrypted_client_secret) if oauth_item.encrypted_client_secret else b""
 
@@ -1097,17 +1119,27 @@ async def _import_oauth_provider(
         except Exception as exc:
             raise ValueError("Could not re-encrypt the imported OAuth client secret") from exc
 
-    if integration.oauth_provider:
-        # Update existing
-        op = integration.oauth_provider
+    if op is not None:
         op.provider_name = oauth_item.provider_name
         op.display_name = oauth_item.display_name
         op.oauth_flow_type = oauth_item.oauth_flow_type
         op.client_id = oauth_item.client_id
         op.encrypted_client_secret = encrypted_secret_bytes
+        op.token_endpoint_auth_method = oauth_item.token_endpoint_auth_method
+        # An omitted key must not erase an existing instance-local credential.
+        # New connections still require key setup after import.
+        if oauth_item.token_endpoint_auth_method != "private_key_jwt":
+            op.encrypted_private_key = None
+            op.certificate_rotation = None
+        if not op.encrypted_private_key:
+            op.certificate = oauth_item.certificate
+        op.signing_algorithm = oauth_item.signing_algorithm
+        op.key_id = oauth_item.key_id
+        op.assertion_audience = oauth_item.assertion_audience
         op.authorization_url = oauth_item.authorization_url
         op.token_url = oauth_item.token_url
         op.token_url_defaults = oauth_item.token_url_defaults
+        op.audience = oauth_item.audience
         op.redirect_uri = oauth_item.redirect_uri
         op.scopes = oauth_item.scopes
     else:
@@ -1118,9 +1150,16 @@ async def _import_oauth_provider(
             oauth_flow_type=oauth_item.oauth_flow_type,
             client_id=oauth_item.client_id,
             encrypted_client_secret=encrypted_secret_bytes,
+            token_endpoint_auth_method=oauth_item.token_endpoint_auth_method,
+            encrypted_private_key=None,
+            certificate=oauth_item.certificate,
+            signing_algorithm=oauth_item.signing_algorithm,
+            key_id=oauth_item.key_id,
+            assertion_audience=oauth_item.assertion_audience,
             authorization_url=oauth_item.authorization_url,
             token_url=oauth_item.token_url,
             token_url_defaults=oauth_item.token_url_defaults,
+            audience=oauth_item.audience,
             redirect_uri=oauth_item.redirect_uri,
             scopes=oauth_item.scopes,
             organization_id=org_id,

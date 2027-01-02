@@ -1,3 +1,5 @@
+import { CertificateExpiry } from "../oauth/CertificateExpiry";
+import type { components } from "@/lib/v1";
 import type { ComponentType } from "react";
 import {
 	AlertTriangle,
@@ -19,7 +21,7 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "@/components/ui/popover";
-import { getStatusLabel } from "@/lib/client-types";
+import { expiresSoon, getStatusLabel, isExpired } from "@/lib/client-types";
 
 // Format datetime with relative time for dates within 7 days
 const formatDateTime = (dateStr?: string | null) => {
@@ -78,7 +80,14 @@ const formatDateTime = (dateStr?: string | null) => {
 	});
 };
 
-interface OAuthConfig {
+interface OAuthConfig extends Partial<
+	Pick<
+		components["schemas"]["OAuthConfigSummary"],
+		| "certificate_renewal"
+		| "certificate_expires_at"
+		| "uses_private_key_jwt"
+	>
+> {
 	status: string;
 	client_id?: string;
 	expires_at?: string | null;
@@ -113,11 +122,13 @@ export interface IntegrationOverviewProps {
 	onOpenDefaultsDialog: () => void;
 	onOAuthConnect: () => void;
 	onOAuthRefresh: () => void;
+	onOpenOAuthStatus?: () => void;
 	onEditOAuthConfig: () => void;
 	onDeleteOAuthConfig: () => void;
 	onCreateOAuthConfig: () => void;
 	isAuthorizePending: boolean;
 	isRefreshPending: boolean;
+	canRefreshDefault: boolean;
 	canManageDefinitions: boolean;
 	/** This provider is reserved for users' personal OAuth connections. */
 	isBifrostClientIdentity?: boolean;
@@ -154,6 +165,18 @@ function oauthStatus({
 		return { label: "SDK Managed", tone: "outline" };
 	}
 	if (isOAuthExpired) {
+		if (
+			isOAuthConnected &&
+			oauthConfig?.uses_private_key_jwt &&
+			(!oauthConfig.certificate_expires_at ||
+				!isExpired(oauthConfig.certificate_expires_at))
+		) {
+			return {
+				label: "Expired",
+				tone: "warning",
+				detail: "Bifrost requests a fresh access token the next time a workflow uses this connection.",
+			};
+		}
 		return {
 			label: "Expired",
 			tone: "destructive",
@@ -161,7 +184,12 @@ function oauthStatus({
 		};
 	}
 	if (isOAuthConnected) {
-		if (isOAuthExpiringSoon) {
+		// A short-lived app token can be inside the warning window from the
+		// moment it is issued. Its expiry is shown alongside Connected.
+		if (
+			isOAuthExpiringSoon &&
+			oauthConfig?.oauth_flow_type !== "client_credentials"
+		) {
 			return {
 				label: "Expires Soon",
 				tone: "warning",
@@ -219,6 +247,7 @@ function flowLabel(flow?: string) {
 
 /** Connect, reconnect, get a token, or retry: the one action that fixes the default connection. */
 function OAuthPrimaryAction({
+	canRefreshDefault,
 	integration,
 	oauthConfig,
 	isOAuthConnected,
@@ -258,6 +287,13 @@ function OAuthPrimaryAction({
 		);
 	}
 	if (isOAuthConnected) return null;
+	if (!canRefreshDefault) {
+		return (
+			<p className="text-sm text-muted-foreground">
+				Manual token requests require the Secrets Reader role.
+			</p>
+		);
+	}
 	return (
 		<Button
 			size="sm"
@@ -284,11 +320,7 @@ function OAuthPrimaryAction({
  * chips. Each opens a popover with details and the actions that change it.
  */
 export function IntegrationStatusChips(props: IntegrationOverviewProps) {
-	const {
-		integration,
-		canManageDefinitions,
-		onOpenDefaultsDialog,
-	} = props;
+	const { integration, canManageDefinitions, onOpenDefaultsDialog } = props;
 	const schema = integration.config_schema ?? [];
 	const requiredConfiguration = schema.filter((field) => field.required);
 	const hasCompleteConfiguration = requiredConfiguration.every((field) => {
@@ -320,7 +352,9 @@ export function IntegrationStatusChips(props: IntegrationOverviewProps) {
 					</PopoverTrigger>
 					<PopoverContent align="start" className="w-80 space-y-3">
 						<div>
-							<h2 className="text-sm font-medium">Default Configuration</h2>
+							<h2 className="text-sm font-medium">
+								Default Configuration
+							</h2>
 							<p className="text-xs text-muted-foreground">
 								{hasCompleteConfiguration
 									? "Required default values are configured for this instance. Test the connection to verify the credentials."
@@ -353,6 +387,26 @@ export function IntegrationStatusChips(props: IntegrationOverviewProps) {
 	);
 }
 
+function certificateRenewalLabel(renewal: OAuthConfig["certificate_renewal"]) {
+	if (!renewal) return "Manual Certificate Renewal";
+	switch (renewal.status) {
+		case "registering":
+			return "Registering Replacement Certificate";
+		case "verifying":
+			return "Verifying Replacement Certificate";
+		case "failed":
+			return "Certificate Renewal Failed";
+		case "scheduled":
+			return renewal.renew_at
+				? "Automatic Renewal · " +
+						new Date(renewal.renew_at).toLocaleDateString(
+							undefined,
+							{ dateStyle: "medium" },
+						)
+				: "Automatic Renewal";
+	}
+}
+
 function DefaultsStatusChip(props: IntegrationOverviewProps) {
 	const {
 		integration,
@@ -374,37 +428,65 @@ function DefaultsStatusChip(props: IntegrationOverviewProps) {
 		return value !== null && value !== undefined;
 	}).length;
 	const entityLabel = integration.entity_id_name || "Entity ID";
+	const renewal = oauthConfig?.certificate_renewal;
+	const certificateExpiry = oauthConfig?.certificate_expires_at;
+	const renewalFailure = renewal?.status === "failed";
+	const warning = renewalFailure
+		? "Renewal Failed"
+		: certificateExpiry && isExpired(certificateExpiry)
+			? "Certificate Expired"
+			: certificateExpiry &&
+				  !renewal &&
+				  expiresSoon(certificateExpiry, 30 * 24 * 60)
+				? "Certificate Expires Soon"
+				: null;
 	const connectedFor =
 		isOAuthConnected && oauthConfig?.expires_at && status.tone === "success"
 			? ` · expires ${formatDateTime(oauthConfig.expires_at)}`
 			: "";
 	return (
 		<>
-			<Popover>
+			<Popover
+				onOpenChange={(open) => {
+					if (open && renewal) props.onOpenOAuthStatus?.();
+				}}
+			>
 				<PopoverTrigger asChild>
 					<Button
 						variant="outline"
 						size="sm"
 						className="min-h-11 sm:min-h-8"
-						aria-label={`${props.isBifrostClientIdentity ? "OAuth" : "Default OAuth"}: ${status.label}`}
+						aria-label={`${props.isBifrostClientIdentity ? "OAuth" : "Default OAuth"}: ${status.label}${warning ? ", " + warning : ""}`}
 					>
 						<StatusIcon
 							className={`size-4 ${TONE_TEXT[status.tone]}`}
 						/>
 						<span>
 							OAuth: {status.label}
-							<span className="text-muted-foreground">
-								{connectedFor}
-							</span>
+							{warning ? (
+								<span className="text-warning">
+									{" "}
+									· {warning}
+								</span>
+							) : (
+								<span className="text-muted-foreground">
+									{connectedFor}
+								</span>
+							)}
 						</span>
 						<ChevronDown className="size-3 opacity-60" />
 					</Button>
 				</PopoverTrigger>
-				<PopoverContent align="start" className="w-80 space-y-3">
+				<PopoverContent
+					align="start"
+					className="w-[min(24rem,calc(100vw-2rem))] gap-3"
+				>
 					<div className="flex items-start justify-between gap-2">
 						<div>
 							<h2 className="text-sm font-medium">
-								{props.isBifrostClientIdentity ? "Personal OAuth" : "Default OAuth"}
+								{props.isBifrostClientIdentity
+									? "Personal OAuth"
+									: "Default OAuth"}
 							</h2>
 							<p className="text-xs text-muted-foreground">
 								{props.isBifrostClientIdentity
@@ -418,25 +500,88 @@ function DefaultsStatusChip(props: IntegrationOverviewProps) {
 						<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
 							<dt className="text-muted-foreground">Flow</dt>
 							<dd>{flowLabel(oauthConfig.oauth_flow_type)}</dd>
-							{oauthConfig.oauth_flow_type !== "workload_identity" &&
-								oauthConfig.expires_at && (
+							{oauthConfig.uses_private_key_jwt && (
 								<>
 									<dt className="text-muted-foreground">
-										{status.label === "Expired"
-											? "Expired"
-											: "Expires"}
+										Authentication
 									</dt>
 									<dd>
-										{formatDateTime(oauthConfig.expires_at)}
+										{renewal
+											? "Microsoft Entra Certificate"
+											: "Private Key JWT"}
 									</dd>
 								</>
 							)}
+							{oauthConfig.oauth_flow_type !==
+								"workload_identity" &&
+								oauthConfig.expires_at && (
+									<>
+										<dt className="text-muted-foreground">
+											{status.label === "Expired"
+												? "Token Expired"
+												: "Token Expires"}
+										</dt>
+										<dd>
+											{formatDateTime(
+												oauthConfig.expires_at,
+											)}
+										</dd>
+									</>
+								)}
 						</dl>
 					) : (
 						<p className="text-sm text-muted-foreground">
 							Add OAuth settings when this integration needs
 							default authentication.
 						</p>
+					)}
+					{(certificateExpiry || renewal) && (
+						<div className="space-y-1.5 border-t border-border/60 pt-3">
+							<div className="flex items-start gap-2 text-sm font-medium">
+								{renewalFailure ? (
+									<AlertTriangle
+										className="mt-0.5 size-4 shrink-0 text-destructive"
+										aria-hidden="true"
+									/>
+								) : (
+									<RotateCw
+										className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+										aria-hidden="true"
+									/>
+								)}
+								<span
+									className={
+										renewalFailure
+											? "text-destructive"
+											: undefined
+									}
+								>
+									{certificateRenewalLabel(renewal)}
+								</span>
+							</div>
+							{renewal?.last_renewed_at && (
+								<p className="text-sm text-muted-foreground">
+									Last renewed{" "}
+									{new Date(
+										renewal.last_renewed_at,
+									).toLocaleDateString(undefined, {
+										dateStyle: "medium",
+									})}
+									.
+								</p>
+							)}
+							{renewal?.error && (
+								<p className="text-sm text-destructive">
+									{renewal.error}
+								</p>
+							)}
+							{certificateExpiry && (
+								<CertificateExpiry
+									expiresAt={certificateExpiry}
+									automatic={Boolean(renewal)}
+								/>
+							)}
+						</div>
 					)}
 					{status.detail && (
 						<p className={`text-sm ${TONE_TEXT[status.tone]}`}>
@@ -457,8 +602,10 @@ function DefaultsStatusChip(props: IntegrationOverviewProps) {
 							) : (
 								<>
 									<OAuthPrimaryAction {...props} />
-									{oauthConfig?.oauth_flow_type !== "workload_identity" &&
+									{oauthConfig?.oauth_flow_type !==
+										"workload_identity" &&
 										isOAuthConnected &&
+										props.canRefreshDefault &&
 										!props.isBifrostClientIdentity &&
 										oauthConfig?.expires_at && (
 											<Button
@@ -592,6 +739,29 @@ function DefaultsStatusChip(props: IntegrationOverviewProps) {
 export function IntegrationOAuthAlert(props: IntegrationOverviewProps) {
 	if (props.integration.authentication_method === "config") return null;
 	const status = oauthStatus(props);
+	const renewal = props.oauthConfig?.certificate_renewal;
+	if (renewal?.status === "failed") {
+		return (
+			<Alert variant="destructive">
+				<AlertTriangle aria-hidden="true" />
+				<AlertTitle>Certificate Renewal Failed</AlertTitle>
+				<AlertDescription>
+					<div className="flex flex-wrap items-center justify-between gap-3">
+						<span>{renewal.error}</span>
+						{props.canManageDefinitions && (
+							<Button
+								size="sm"
+								variant="outline"
+								onClick={props.onEditOAuthConfig}
+							>
+								Edit Connection
+							</Button>
+						)}
+					</div>
+				</AlertDescription>
+			</Alert>
+		);
+	}
 	if (status.tone !== "destructive") return null;
 	return (
 		<Alert variant="destructive">

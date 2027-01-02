@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from uuid import uuid4
 
+import jwt
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -69,6 +70,27 @@ class VideoHandler(scheduler_fixture_server.FixtureHandler):
 class OAuthAssertionFixtureHandler(scheduler_fixture_server.FixtureHandler):
     def do_POST(self) -> None:  # noqa: N802
         values = parse_qs(self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode())
+        if self.path == "/private-key/token":
+            try:
+                client_id = values["client_id"][0]
+                claims = jwt.decode(
+                    values["client_assertion"][0], self.oauth_public_keys[client_id],
+                    algorithms=["RS256", "PS256"], issuer=client_id, subject=client_id,
+                    audience="https://fixture-oauth.example.test/private-key/token",
+                    options={"require": ["exp", "iat", "jti", "sub"]},
+                )
+                if (
+                    values.get("grant_type") != ["client_credentials"]
+                    or values.get("client_assertion_type") != ["urn:ietf:params:oauth:client-assertion-type:jwt-bearer"]
+                    or "client_secret" in values
+                    or claims["exp"] - claims["iat"] > 60
+                ):
+                    raise ValueError
+            except (KeyError, ValueError, jwt.PyJWTError):
+                self._json(401, {"error": "invalid_client"})
+                return
+            self._json(200, {"access_token": uuid4().hex, "expires_in": 300})
+            return
         if self.path == "/personal/token":
             # The test issuer returns the S256 challenge as its one-time test code.
             verifier = values.get("code_verifier", [""])[0]

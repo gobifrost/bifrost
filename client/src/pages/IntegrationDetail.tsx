@@ -954,6 +954,7 @@ export function IntegrationDetail() {
 
 	const overviewProps: IntegrationOverviewProps = {
 		integration,
+		canRefreshDefault: authorization.canAt("secrets.read", GLOBAL_TARGET),
 		oauthConfig,
 		isOAuthConnected,
 		isOAuthExpired,
@@ -962,6 +963,7 @@ export function IntegrationDetail() {
 		onOpenDefaultsDialog: handleOpenDefaultsDialog,
 		onOAuthConnect: handleIntegrationOAuthConnect,
 		onOAuthRefresh: handleIntegrationOAuthRefresh,
+		onOpenOAuthStatus: () => { void refetchIntegration(); },
 		onEditOAuthConfig: () => setEditingOAuthConfig(true),
 		onDeleteOAuthConfig: () => setDeleteOAuthDialogOpen(true),
 		onCreateOAuthConfig: () => setOAuthConfigDialogOpen(true),

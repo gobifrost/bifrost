@@ -301,7 +301,9 @@ class OAuthProviderRepository(OrgScopedRepository[OAuthProvider]):
             token_endpoint_auth_method=(
                 (provider.provider_metadata or {}).get("token_endpoint_auth_method")
                 or ("client_secret_post" if provider.encrypted_client_secret else "none")
-            ) if provider.oauth_flow_type == "authorization_code" else None,
+            ) if provider.oauth_flow_type == "authorization_code" else (
+                provider.token_endpoint_auth_method if provider.oauth_flow_type == "client_credentials" else None
+            ),
             connection_name=provider.provider_name,
             name=provider.display_name,
             provider=provider.provider_name,
@@ -314,6 +316,12 @@ class OAuthProviderRepository(OrgScopedRepository[OAuthProvider]):
             audience=provider.audience,
             tenant_id=(provider.provider_metadata or {}).get("tenant_id"),
             assertion_source_id=(provider.provider_metadata or {}).get("assertion_source_id"),
+            certificate=provider.certificate,
+            signing_algorithm=provider.signing_algorithm,
+            key_id=provider.key_id,
+            assertion_audience=provider.assertion_audience,
+            entra_object_id=(provider.certificate_rotation or {}).get("object_id"),
+            has_private_key=bool(provider.encrypted_private_key),
             status=status,
             status_message=provider.status_message,
             integration_id=(

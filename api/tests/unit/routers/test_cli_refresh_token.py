@@ -80,6 +80,7 @@ class TestRefreshTokenClientCredentials:
         mock_provider.integration_id = None
         mock_provider.organization_id = None
         mock_provider.audience = None
+        mock_provider.token_endpoint_auth_method = "client_secret_post"
 
         # Mock DB execute:
         #   1. provider lookup
@@ -156,6 +157,7 @@ class TestRefreshTokenClientCredentials:
         mock_provider.integration_id = None
         mock_provider.organization_id = None
         mock_provider.audience = None
+        mock_provider.token_endpoint_auth_method = "client_secret_post"
 
         # Existing token
         mock_existing_token = MagicMock(mcp_workload_owner_id=None, mcp_destination=None)
@@ -227,6 +229,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_provider.integration_id = None
         mock_provider.organization_id = None
         mock_provider.audience = None
+        mock_provider.token_endpoint_auth_method = "client_secret_post"
 
         # Mock stored token with refresh_token
         mock_stored_token = MagicMock(mcp_workload_owner_id=None, mcp_destination=None)
@@ -308,6 +311,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_provider.integration_id = None
         mock_provider.organization_id = None
         mock_provider.audience = None
+        mock_provider.token_endpoint_auth_method = "client_secret_post"
         # Simulate the stuck state: user clicked Reconnect then abandoned the browser flow.
         mock_provider.status = "waiting_callback"
         mock_provider.status_message = "Waiting for user to complete authorization"
@@ -382,6 +386,7 @@ class TestRefreshTokenAuthorizationCode:
         mock_provider.integration_id = None
         mock_provider.organization_id = None
         mock_provider.audience = None
+        mock_provider.token_endpoint_auth_method = "client_secret_post"
 
         # Token with no refresh_token
         mock_stored_token = MagicMock(mcp_workload_owner_id=None, mcp_destination=None)
@@ -472,6 +477,7 @@ class TestRefreshTokenErrorHandling:
         mock_provider.integration_id = None
         mock_provider.organization_id = None
         mock_provider.audience = None
+        mock_provider.token_endpoint_auth_method = "client_secret_post"
 
         provider_result = _make_result(mock_provider)
         mock_db.execute = AsyncMock(return_value=provider_result)

@@ -3,9 +3,9 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { components } from "@/lib/v1";
 
-export type TokenMethod = NonNullable<
+export type TokenMethod = Exclude<NonNullable<
 	components["schemas"]["CreateOAuthConnectionRequest"]["token_endpoint_auth_method"]
->;
+>, "private_key_jwt">;
 
 export function TokenEndpointAuth({
 	method,

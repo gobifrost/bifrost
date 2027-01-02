@@ -3,12 +3,15 @@ import { renderWithProviders, screen } from "@/test-utils";
 import { copyToClipboard } from "@/lib/clipboard";
 import { toast } from "sonner";
 
+import { CreateOAuthConnectionDialog } from "./CreateOAuthConnectionDialog";
 import { OAuthProviderEditor } from "./OAuthProviderEditor";
 
-const { mockGetAssertionSources, mockDiscoverPersonalClient } = vi.hoisted(() => ({
-	mockGetAssertionSources: vi.fn(),
-	mockDiscoverPersonalClient: vi.fn(),
-}));
+const { mockGetAssertionSources, mockDiscoverPersonalClient } = vi.hoisted(
+	() => ({
+		mockGetAssertionSources: vi.fn(),
+		mockDiscoverPersonalClient: vi.fn(),
+	}),
+);
 
 vi.mock("@/lib/api-client", () => ({
 	apiClient: {
@@ -55,9 +58,7 @@ describe("OAuthProviderEditor", () => {
 			</>,
 		);
 
-		expect(
-			screen.getByText(/your redirect uri/i),
-		).toBeInTheDocument();
+		expect(screen.getByText(/your redirect uri/i)).toBeInTheDocument();
 		const copyButton = screen.getByRole("button", {
 			name: "Copy redirect URI",
 		});
@@ -92,7 +93,9 @@ describe("OAuthProviderEditor", () => {
 			"Could not copy redirect URI",
 		);
 		expect(
-			await screen.findByText("Could not copy the redirect URI. Copy it manually."),
+			await screen.findByText(
+				"Could not copy the redirect URI. Copy it manually.",
+			),
 		).toBeInTheDocument();
 	});
 
@@ -108,7 +111,9 @@ describe("OAuthProviderEditor", () => {
 			</>,
 		);
 
-		await user.click(screen.getByRole("button", { name: "Copy redirect URI" }));
+		await user.click(
+			screen.getByRole("button", { name: "Copy redirect URI" }),
+		);
 		await screen.findByRole("button", { name: "Redirect URI copied" });
 
 		rerender(
@@ -126,7 +131,9 @@ describe("OAuthProviderEditor", () => {
 			screen.getByRole("button", { name: "Copy redirect URI" }),
 		).toBeInTheDocument();
 		expect(
-			screen.queryByText("Could not copy the redirect URI. Copy it manually."),
+			screen.queryByText(
+				"Could not copy the redirect URI. Copy it manually.",
+			),
 		).not.toBeInTheDocument();
 	});
 
@@ -148,8 +155,14 @@ describe("OAuthProviderEditor", () => {
 
 		await user.type(screen.getByLabelText(/client id/i), "client-123");
 		await user.type(screen.getByLabelText(/client secret/i), "secret-123");
-		await user.type(screen.getByLabelText(/token url/i), "https://token.example.com");
-		await user.type(screen.getByLabelText(/audience/i), "https://api.example.com");
+		await user.type(
+			screen.getByLabelText(/token url/i),
+			"https://token.example.com",
+		);
+		await user.type(
+			screen.getByLabelText(/audience/i),
+			"https://api.example.com",
+		);
 		await user.type(screen.getByLabelText(/scopes/i), "read write");
 		await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -200,7 +213,9 @@ describe("OAuthProviderEditor", () => {
 			"https://issuer.example.com",
 		);
 		await user.click(
-			screen.getByRole("button", { name: "Discover Bifrost Client Identity" }),
+			screen.getByRole("button", {
+				name: "Discover Bifrost Client Identity",
+			}),
 		);
 
 		expect(mockDiscoverPersonalClient).toHaveBeenCalledWith(
@@ -213,16 +228,22 @@ describe("OAuthProviderEditor", () => {
 		expect(
 			await screen.findByText("Bifrost Client Identity is ready."),
 		).toBeInTheDocument();
-		expect(screen.queryByLabelText("Client Secret")).not.toBeInTheDocument();
+		expect(
+			screen.queryByLabelText("Client Secret"),
+		).not.toBeInTheDocument();
 		const authorization = screen.getByLabelText(/authorization url/i);
 		const token = screen.getByLabelText(/token url/i);
-		expect(authorization).toHaveValue("https://issuer.example.com/authorize");
+		expect(authorization).toHaveValue(
+			"https://issuer.example.com/authorize",
+		);
 		expect(token).toHaveValue("https://issuer.example.com/token");
 		await user.clear(authorization);
 		await user.paste("https://issuer.example.com/{entity_id}/authorize");
 		await user.clear(token);
 		await user.paste("https://issuer.example.com/{entity_id}/token");
-		expect(screen.getByLabelText("OAuth Resource URL (Optional)")).toBeInTheDocument();
+		expect(
+			screen.getByLabelText("OAuth Resource URL (Optional)"),
+		).toBeInTheDocument();
 		await user.type(
 			screen.getByLabelText("OAuth Resource URL (Optional)"),
 			"https://api.example.com",
@@ -237,7 +258,8 @@ describe("OAuthProviderEditor", () => {
 			expect.objectContaining({
 				client_id: personalClientId,
 				client_secret: "",
-				authorization_url: "https://issuer.example.com/{entity_id}/authorize",
+				authorization_url:
+					"https://issuer.example.com/{entity_id}/authorize",
 				token_url: "https://issuer.example.com/{entity_id}/token",
 				audience: "https://api.example.com",
 				scopes: "openid profile",
@@ -277,7 +299,9 @@ describe("OAuthProviderEditor", () => {
 		const issuer = screen.getByLabelText("Issuer URL");
 		await user.type(issuer, "https://issuer.example.com");
 		await user.click(
-			screen.getByRole("button", { name: "Discover Bifrost Client Identity" }),
+			screen.getByRole("button", {
+				name: "Discover Bifrost Client Identity",
+			}),
 		);
 		await screen.findByText("Bifrost Client Identity is ready.");
 
@@ -320,7 +344,9 @@ describe("OAuthProviderEditor", () => {
 			"https://issuer.example.com",
 		);
 		await user.click(
-			screen.getByRole("button", { name: "Discover Bifrost Client Identity" }),
+			screen.getByRole("button", {
+				name: "Discover Bifrost Client Identity",
+			}),
 		);
 		await screen.findByText("Bifrost Client Identity is ready.");
 
@@ -337,16 +363,15 @@ describe("OAuthProviderEditor", () => {
 				isEditMode
 				initialValues={{
 					client_id: personalClientId,
-					authorization_url: "https://issuer.example.com/{tenant}/authorize",
+					authorization_url:
+						"https://issuer.example.com/{tenant}/authorize",
 					token_url: "https://issuer.example.com/{tenant}/token",
 				}}
 				onSubmit={vi.fn()}
 			/>,
 		);
 
-		expect(
-			screen.getByText(personalRedirectUri),
-		).toBeInTheDocument();
+		expect(screen.getByText(personalRedirectUri)).toBeInTheDocument();
 		expect(
 			screen.getByText("Bifrost Client Identity is ready."),
 		).toBeInTheDocument();
@@ -370,9 +395,13 @@ describe("OAuthProviderEditor", () => {
 		);
 
 		expect(screen.getByText(personalRedirectUri)).toBeInTheDocument();
-		expect(screen.getByText("https://bifrost.example/oauth/shared")).toBeInTheDocument();
 		expect(
-			screen.queryByRole("switch", { name: "Use Bifrost Client Identity" }),
+			screen.getByText("https://bifrost.example/oauth/shared"),
+		).toBeInTheDocument();
+		expect(
+			screen.queryByRole("switch", {
+				name: "Use Bifrost Client Identity",
+			}),
 		).not.toBeInTheDocument();
 	});
 
@@ -403,9 +432,7 @@ describe("OAuthProviderEditor", () => {
 			</>,
 		);
 
-		await screen.findByText(
-			"Use a client secret unless your deployment administrator registered a workload identity source.",
-		);
+		await screen.findByRole("combobox", { name: "Client Authentication" });
 		await user.click(screen.getByLabelText("Client Authentication"));
 		await user.click(screen.getByRole("option", { name: "Workload JWT" }));
 		await user.click(screen.getByLabelText("Identity Source"));
@@ -422,16 +449,16 @@ describe("OAuthProviderEditor", () => {
 		expect(screen.getByLabelText("Scope")).toHaveValue(
 			"https://graph.example.test/.default",
 		);
-		expect(screen.getByLabelText("Client ID")).toHaveAttribute(
-			"readonly",
-		);
+		expect(screen.getByLabelText("Client ID")).toHaveAttribute("readonly");
 		expect(
 			screen.getByText(
 				"Bifrost verifies this deployment-managed identity before saving the connection.",
 			),
 		).toBeInTheDocument();
 
-		await user.click(screen.getByRole("button", { name: "Verify and Save" }));
+		await user.click(
+			screen.getByRole("button", { name: "Verify and Save" }),
+		);
 		expect(onSubmit).toHaveBeenCalledWith(
 			expect.objectContaining({
 				assertion_source_id: "entra-attendance",
@@ -468,7 +495,9 @@ describe("OAuthProviderEditor", () => {
 	});
 
 	it("keeps Client Secret available when the identity source lookup fails", async () => {
-		mockGetAssertionSources.mockRejectedValue(new Error("deployment unavailable"));
+		mockGetAssertionSources.mockRejectedValue(
+			new Error("deployment unavailable"),
+		);
 		renderWithProviders(
 			<OAuthProviderEditor
 				flowType="client_credentials"
@@ -494,14 +523,24 @@ describe("OAuthProviderEditor", () => {
 			/>,
 		);
 
-		await user.click(screen.getByRole("combobox", { name: /OAuth Flow Type/ }));
+		await user.click(
+			screen.getByRole("combobox", { name: /OAuth Flow Type/ }),
+		);
 		expect(
-			screen.getByRole("option", { name: "SDK-Managed Workload Identity" }),
+			screen.getByRole("option", {
+				name: "SDK-Managed Workload Identity",
+			}),
 		).toBeInTheDocument();
-		await user.click(screen.getByRole("option", { name: "SDK-Managed Workload Identity" }));
+		await user.click(
+			screen.getByRole("option", {
+				name: "SDK-Managed Workload Identity",
+			}),
+		);
 
 		expect(screen.getByLabelText("Tenant ID")).toBeInTheDocument();
-		expect(screen.queryByLabelText(/client secret/i)).not.toBeInTheDocument();
+		expect(
+			screen.queryByLabelText(/client secret/i),
+		).not.toBeInTheDocument();
 		expect(screen.queryByLabelText(/token url/i)).not.toBeInTheDocument();
 		expect(
 			screen.getByRole("button", {
@@ -519,9 +558,13 @@ describe("OAuthProviderEditor", () => {
 				onSubmit={vi.fn()}
 			/>,
 		);
-		await user.click(screen.getByRole("combobox", { name: /OAuth Flow Type/ }));
 		await user.click(
-			screen.getByRole("option", { name: "SDK-Managed Workload Identity" }),
+			screen.getByRole("combobox", { name: /OAuth Flow Type/ }),
+		);
+		await user.click(
+			screen.getByRole("option", {
+				name: "SDK-Managed Workload Identity",
+			}),
 		);
 		expect(
 			screen.getByText(
@@ -531,18 +574,254 @@ describe("OAuthProviderEditor", () => {
 	});
 	it("ignores a clipboard operation completing after unmount", async () => {
 		let finish!: (value: boolean) => void;
-		vi.mocked(copyToClipboard).mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
-		const { user, unmount } = renderWithProviders(<OAuthProviderEditor flowType="authorization_code" redirectUri="https://example.test/callback" onSubmit={vi.fn()} />);
-		await user.click(screen.getByRole("button", {name:"Copy redirect URI"}));
+		vi.mocked(copyToClipboard).mockImplementationOnce(
+			() =>
+				new Promise<boolean>((resolve) => {
+					finish = resolve;
+				}),
+		);
+		const { user, unmount } = renderWithProviders(
+			<OAuthProviderEditor
+				flowType="authorization_code"
+				redirectUri="https://example.test/callback"
+				onSubmit={vi.fn()}
+			/>,
+		);
+		await user.click(
+			screen.getByRole("button", { name: "Copy redirect URI" }),
+		);
 		unmount();
 		finish(true);
 		await Promise.resolve();
 		expect(toast.success).not.toHaveBeenCalled();
 	});
 
-});
+	it("selects private key authentication and submits a PEM with provider options", async () => {
+		const onSubmit = vi.fn();
+		const { user } = renderWithProviders(
+			<>
+				<OAuthProviderEditor
+					flowType="client_credentials"
+					onSubmit={onSubmit}
+					formId="jwt-form"
+					initialValues={{
+						client_id: "service-client",
+						token_url: "https://issuer.example/token",
+						client_secret: "old-secret",
+					}}
+				/>
+				<button type="submit" form="jwt-form">
+					Save
+				</button>
+			</>,
+		);
+		await user.click(
+			screen.getByRole("combobox", { name: "Client Authentication" }),
+		);
+		await user.click(
+			screen.getByRole("option", {
+				name: "Private Key JWT (Certificate or Key Pair)",
+			}),
+		);
+		expect(
+			screen.queryByLabelText(/client secret/i),
+		).not.toBeInTheDocument();
+		const pem =
+			"-----BEGIN PRIVATE KEY-----\nexample\n-----END PRIVATE KEY-----";
+		await user.upload(
+			screen.getByLabelText("Private Key *"),
+			new File([pem], "signer.pem"),
+		);
+		await screen.findByText("signer.pem");
+		await user.click(screen.getByText("Advanced"));
+		await user.type(screen.getByLabelText("Key ID"), "registered-key");
+		await user.type(
+			screen.getByLabelText("Assertion Audience"),
+			"https://issuer.example/",
+		);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(onSubmit).toHaveBeenCalledWith(
+			expect.objectContaining({
+				token_endpoint_auth_method: "private_key_jwt",
+				client_secret: "",
+				private_key: pem,
+				key_id: "registered-key",
+				assertion_audience: "https://issuer.example/",
+			}),
+		);
+	});
 
+	it("generates an Entra certificate without sending a private key to the browser", async () => {
+		const onSubmit = vi.fn();
+		mockDiscoverPersonalClient.mockResolvedValue({
+			data: { draft_id: "draft", certificate: "public" },
+		});
+		const { user } = renderWithProviders(
+			<>
+				<OAuthProviderEditor
+					integrationId="integration-1"
+					flowType="client_credentials"
+					formId="entra"
+					onSubmit={onSubmit}
+				/>
+				<button type="submit" form="entra">
+					Save
+				</button>
+			</>,
+		);
+		await user.click(
+			screen.getByRole("combobox", { name: "Client Authentication" }),
+		);
+		await user.click(
+			screen.getByRole("option", { name: "Microsoft Entra Certificate" }),
+		);
+		expect(screen.queryByLabelText("Key ID")).not.toBeInTheDocument();
+		await user.type(
+			screen.getByLabelText(/Client ID/),
+			"11111111-1111-4111-8111-111111111111",
+		);
+		await user.type(
+			screen.getByLabelText(/Directory/),
+			"22222222-2222-4222-8222-222222222222",
+		);
+		expect(
+			screen.queryByLabelText(/Application Object ID/),
+		).not.toBeInTheDocument();
+		await user.click(
+			screen.getByRole("button", { name: "Generate Certificate" }),
+		);
+		expect(
+			await screen.findByRole("link", { name: "Download Certificate" }),
+		).toHaveAttribute("download", "bifrost.cer");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(onSubmit).toHaveBeenCalledWith(
+			expect.objectContaining({
+				private_key: "",
+				certificate_draft_id: "draft",
+				entra_object_id: "auto",
+				signing_algorithm: "PS256",
+				token_url:
+					"https://login.microsoftonline.com/22222222-2222-4222-8222-222222222222/oauth2/v2.0/token",
+				scopes: "https://graph.microsoft.com/.default",
+			}),
+		);
+	});
+
+	it("requires a private key for a new JWT connection", async () => {
+		const onSubmit = vi.fn();
+		const { user } = renderWithProviders(
+			<>
+				<OAuthProviderEditor
+					flowType="client_credentials"
+					onSubmit={onSubmit}
+					formId="jwt-form"
+					initialValues={{
+						token_endpoint_auth_method: "private_key_jwt",
+						client_id: "service",
+						token_url: "https://issuer.example/token",
+					}}
+				/>
+				<button type="submit" form="jwt-form">
+					Save
+				</button>
+			</>,
+		);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			"Upload a private key",
+		);
+		expect(onSubmit).not.toHaveBeenCalled();
+	});
+
+	it("preserves an existing server-held key without loading it into the editor", async () => {
+		const onSubmit = vi.fn();
+		const { user } = renderWithProviders(
+			<>
+				<OAuthProviderEditor
+					flowType="client_credentials"
+					isEditMode
+					onSubmit={onSubmit}
+					formId="jwt-form"
+					initialValues={{
+						token_endpoint_auth_method: "private_key_jwt",
+						has_private_key: true,
+						client_id: "service",
+						token_url: "https://issuer.example/token",
+					}}
+				/>
+				<button type="submit" form="jwt-form">
+					Save
+				</button>
+			</>,
+		);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(onSubmit).toHaveBeenCalledWith(
+			expect.objectContaining({ private_key: "", has_private_key: true }),
+		);
+	});
+});
 
 vi.mock("@/services/authorization", () => ({
 	useAuthorization: () => ({ canAt: () => false }),
 }));
+
+const update = vi.hoisted(() => vi.fn());
+const existing = {
+	client_id: "11111111-1111-4111-8111-111111111111",
+	oauth_flow_type: "client_credentials",
+	token_url: "https://example.test/token",
+};
+vi.mock("@/hooks/useOAuth", () => ({
+	useCreateOAuthConnection: () => ({}),
+	useUpdateOAuthConnection: () => ({ mutateAsync: update }),
+	useOAuthConnection: () => ({ data: existing }),
+}));
+
+it("retains the certificate and asks for an object ID only after lookup fails", async () => {
+	const close = vi.fn();
+	update
+		.mockRejectedValueOnce({ detail: { code: "entra_object_id_required" } })
+		.mockResolvedValueOnce({});
+	mockDiscoverPersonalClient.mockResolvedValue({
+		data: { draft_id: "saved-draft", certificate: "public" },
+	});
+	mockGetAssertionSources.mockResolvedValue({ data: [] });
+	const { user } = renderWithProviders(
+		<CreateOAuthConnectionDialog
+			open
+			onOpenChange={close}
+			editConnectionName="Inventory"
+			integrationId="integration-1"
+		/>,
+	);
+	await user.click(
+		screen.getByRole("combobox", { name: "Client Authentication" }),
+	);
+	await user.click(
+		screen.getByRole("option", { name: "Microsoft Entra Certificate" }),
+	);
+	await user.type(
+		screen.getByLabelText(/Directory/),
+		"22222222-2222-4222-8222-222222222222",
+	);
+	await user.click(
+		screen.getByRole("button", { name: "Generate Certificate" }),
+	);
+	await screen.findByRole("link", { name: "Download Certificate" });
+	expect(
+		screen.queryByLabelText(/Application Object ID/),
+	).not.toBeInTheDocument();
+	const verify = screen.getByRole("button", { name: "Verify and Save" });
+	await user.click(verify);
+	const id = await screen.findByLabelText(/Application Object ID/);
+	expect(update.mock.calls[0][0].body.entra_object_id).toBe("auto");
+	expect(close).not.toHaveBeenCalled();
+	const manual = "33333333-3333-4333-8333-333333333333";
+	await user.type(id, manual);
+	await user.click(verify);
+	expect(update.mock.calls[1][0].body).toMatchObject({
+		entra_object_id: manual,
+		certificate_draft_id: "saved-draft",
+	});
+	expect(close).toHaveBeenCalledWith(false);
+});

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Mapping
 from uuid import UUID
 
 import yaml
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 if TYPE_CHECKING:
@@ -2243,12 +2243,21 @@ class ManifestResolver:
         # Sync OAuth provider (structure only — client_secret never imported)
         if minteg.oauth_provider:
             op_data = minteg.oauth_provider
+            uses_key = op_data.token_endpoint_auth_method == "private_key_jwt"
             op_stmt = insert(OAuthProvider).values(
                 provider_name=op_data.provider_name,
                 display_name=op_data.display_name,
                 oauth_flow_type=op_data.oauth_flow_type,
                 client_id=op_data.client_id,
                 encrypted_client_secret=b"",  # placeholder — needs manual setup
+                # Private-key PEM is intentionally never present in manifests.
+                # A private_key_jwt connection needs key setup after import.
+                token_endpoint_auth_method=op_data.token_endpoint_auth_method,
+                encrypted_private_key=None,
+                certificate=op_data.certificate,
+                signing_algorithm=op_data.signing_algorithm,
+                key_id=op_data.key_id,
+                assertion_audience=op_data.assertion_audience,
                 authorization_url=op_data.authorization_url,
                 token_url=op_data.token_url,
                 token_url_defaults=op_data.token_url_defaults or {},
@@ -2261,9 +2270,28 @@ class ManifestResolver:
                 integration_id=integ_id,
             ).on_conflict_do_update(
                 constraint="uq_oauth_providers_integration_id",
+                # A managed registration is verified locally and rotates outside
+                # Git. Older manifests default to a client secret and must not
+                # replace this registration or discard its active or staged key.
+                where=OAuthProvider.certificate_rotation.is_(None),
                 set_={
                     "display_name": op_data.display_name,
                     "oauth_flow_type": op_data.oauth_flow_type,
+                    "token_endpoint_auth_method": op_data.token_endpoint_auth_method,
+                    # Manifests never carry credentials. Preserve the retained
+                    # private key when private_key_jwt remains selected, but
+                    # clear obsolete credentials on an auth-method switch.
+                    "encrypted_client_secret": b"" if uses_key else OAuthProvider.encrypted_client_secret,
+                    "encrypted_private_key": OAuthProvider.encrypted_private_key if uses_key else None,
+                    "certificate_rotation": None,
+                    "certificate": (
+                        case((OAuthProvider.encrypted_private_key.isnot(None), OAuthProvider.certificate),
+                             else_=op_data.certificate)
+                        if uses_key else None
+                    ),
+                    "signing_algorithm": op_data.signing_algorithm,
+                    "key_id": op_data.key_id,
+                    "assertion_audience": op_data.assertion_audience,
                     **(
                         {"client_id": op_data.client_id}
                         if (

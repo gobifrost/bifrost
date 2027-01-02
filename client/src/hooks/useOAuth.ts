@@ -3,6 +3,7 @@
  * Uses openapi-react-query pattern with $api for type-safe queries and mutations
  */
 
+import { isObjectIdRequired } from "@/components/oauth/entraLookup";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { $api, apiClient } from "@/lib/api-client";
@@ -52,6 +53,7 @@ export function useCreateOAuthConnection() {
 			toast.success("OAuth connection configured successfully");
 		},
 		onError: (error) => {
+			if (isObjectIdRequired(error)) return;
 			const message =
 				typeof error === "object" && error !== null && "detail" in error
 					? String(error.detail)
@@ -104,6 +106,7 @@ export function useUpdateOAuthConnection() {
 			);
 		},
 		onError: (error) => {
+			if (isObjectIdRequired(error)) return;
 			const message =
 				typeof error === "object" && error !== null && "detail" in error
 					? String(error.detail)

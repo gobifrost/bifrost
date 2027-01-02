@@ -280,6 +280,72 @@ async def test_integration_archive_roundtrips_named_instance_and_shared_schema(d
         await db_session.commit()
 
 
+async def test_workspace_import_rechecks_renewal_enabled_after_loading_the_connection(db_session, authority):
+    from sqlalchemy import update
+
+    from src.models.contracts.export_import import ImportResult, OAuthProviderExportItem
+    from src.models.orm.oauth import OAuthProvider
+
+    caller, _home, _foreign = await authority("integrations.readwrite", "secrets.read")
+    name = f"Inventory {uuid4().hex}"
+    provider = OAuthProvider(
+        provider_name=name, client_id="original", encrypted_client_secret=b"",
+        oauth_flow_type="client_credentials", token_endpoint_auth_method="private_key_jwt",
+        encrypted_private_key=b"original-key",
+    )
+    integration = Integration(name=name, authentication_method="oauth", oauth_provider=provider)
+    db_session.add(integration)
+    await db_session.flush()
+
+    # Reproduce a completed editor update without refreshing the ORM object
+    # that the import loaded before processing mappings and configuration.
+    rotation = {"object_id": str(uuid4())}
+    await db_session.execute(
+        update(OAuthProvider).where(OAuthProvider.id == provider.id)
+        .values(client_id="verified", encrypted_private_key=b"verified-key", certificate_rotation=rotation)
+        .execution_options(synchronize_session=False)
+    )
+    assert provider.certificate_rotation is None
+    item = OAuthProviderExportItem(provider_name=name, client_id="legacy", encrypted_client_secret="")
+    result = ImportResult(entity_type="integrations")
+    await service._import_oauth_provider(db_session, caller, integration, item, None, result)
+    await db_session.flush()
+    await db_session.refresh(provider)
+    assert provider.client_id == "verified"
+    assert provider.encrypted_private_key == b"verified-key"
+    assert provider.token_endpoint_auth_method == "private_key_jwt"
+    assert provider.certificate_rotation == rotation
+
+
+async def test_workspace_import_updates_unmanaged_oauth_settings_and_retains_key_pair(db_session, authority):
+    from src.models.contracts.export_import import ImportResult, OAuthProviderExportItem
+    from src.models.orm.oauth import OAuthProvider
+
+    caller, _home, _foreign = await authority("integrations.readwrite", "secrets.read")
+    name = f"Catalog {uuid4().hex}"
+    provider = OAuthProvider(
+        provider_name=name, client_id="service", encrypted_client_secret=b"",
+        oauth_flow_type="client_credentials", token_endpoint_auth_method="private_key_jwt",
+        encrypted_private_key=b"local-key", certificate="local-certificate",
+    )
+    integration = Integration(name=name, authentication_method="oauth", oauth_provider=provider)
+    db_session.add(integration)
+    await db_session.flush()
+    item = OAuthProviderExportItem(
+        provider_name=name, client_id="service", encrypted_client_secret="",
+        oauth_flow_type="client_credentials", token_endpoint_auth_method="private_key_jwt",
+        certificate="exported-certificate", key_id="new-key-id",
+    )
+    result = ImportResult(entity_type="integrations")
+    await service._import_oauth_provider(db_session, caller, integration, item, None, result)
+    await db_session.flush()
+    await db_session.refresh(provider)
+    assert provider.key_id == "new-key-id"
+    assert provider.encrypted_private_key == b"local-key"
+    assert provider.certificate == "local-certificate"
+    assert not result.warnings
+
+
 async def test_named_instance_archive_import_uses_parent_secret_classification(db_session, authority):
     """A child cannot import encrypted secret text as an ordinary string."""
     from src.models.contracts.export_import import ImportResult

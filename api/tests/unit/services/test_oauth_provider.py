@@ -774,6 +774,8 @@ async def test_background_refresh_never_publishes_raw_exception_text(caplog):
     endpoint = "https://provider.invalid/private-tenant/token"
     context = {
         "provider_id": "provider",
+        "oauth_flow_type": "client_credentials",
+        "token_endpoint_auth_method": "client_secret_post",
         "encrypted_client_secret": None,
         "token_url": endpoint,
         "token_url_defaults": {},

@@ -1,3 +1,5 @@
+import { getErrorMessage } from "@/lib/api-error";
+import { isObjectIdRequired } from "./entraLookup";
 import { useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -57,16 +59,20 @@ export function CreateOAuthConnectionDialog({
 		isLoading: connectionLoading,
 		error: connectionError,
 		refetch: refetchConnection,
-	} = useOAuthConnection(editConnectionName || "") as {
+	} = useOAuthConnection(open ? editConnectionName || "" : "") as {
 		data?: OAuthConnectionDetail | undefined;
 		isLoading: boolean;
 		error: unknown;
 		refetch: () => Promise<unknown>;
 	};
+	const [generating, setGenerating] = useState(false);
+	const [manualRegistration, setManualRegistration] = useState<string>();
 	const [submitError, setSubmitError] = useState<string | null>(null);
 	const [usesAssertionAuthentication, setUsesAssertionAuthentication] =
 		useState(false);
 
+	if (!open && manualRegistration) setManualRegistration(undefined);
+	if (!open && submitError) setSubmitError(null);
 	const initialValues = useMemo<
 		Partial<OAuthProviderData> | undefined
 	>(() => {
@@ -79,18 +85,28 @@ export function CreateOAuthConnectionDialog({
 					? "client_credentials"
 					: existingConnection.oauth_flow_type === "workload_identity"
 						? "workload_identity"
-					: "authorization_code";
+						: "authorization_code";
 			return {
 				oauth_flow_type: flow,
 				client_id: existingConnection.client_id,
-				token_endpoint_auth_method: existingConnection.token_endpoint_auth_method ?? undefined,
+				token_endpoint_auth_method:
+					existingConnection.token_endpoint_auth_method ?? undefined,
 				client_secret: "", // Don't populate for security
+				private_key: "",
+				has_private_key: existingConnection.has_private_key,
+				entra_object_id: existingConnection.entra_object_id,
+				certificate: existingConnection.certificate ?? "",
+				signing_algorithm:
+					existingConnection.signing_algorithm ?? "RS256",
+				key_id: existingConnection.key_id ?? "",
+				assertion_audience: existingConnection.assertion_audience ?? "",
 				authorization_url: existingConnection.authorization_url ?? "",
 				token_url: existingConnection.token_url,
 				scopes: existingConnection.scopes || "",
 				audience: existingConnection.audience || "",
 				tenant_id: existingConnection.tenant_id || "",
-				assertion_source_id: existingConnection.assertion_source_id ?? null,
+				assertion_source_id:
+					existingConnection.assertion_source_id ?? null,
 			};
 		}
 		return undefined;
@@ -98,14 +114,10 @@ export function CreateOAuthConnectionDialog({
 
 	const redirectUri = `${window.location.origin}/oauth/callback/${integrationId}`;
 
-	const getErrorMessage = (error: unknown, fallback: string) =>
-		typeof error === "object" && error !== null && "detail" in error
-			? String((error as { detail: unknown }).detail)
-			: error instanceof Error
-				? error.message
-				: fallback;
-
-	const normalizeScopesForUpdate = (scopes: string, usesAssertion: boolean) => {
+	const normalizeScopesForUpdate = (
+		scopes: string,
+		usesAssertion: boolean,
+	) => {
 		const normalized = scopes
 			.split(usesAssertion ? / +/ : /[,\s]+/)
 			.map((scope) => scope.trim())
@@ -115,19 +127,40 @@ export function CreateOAuthConnectionDialog({
 
 	const handleSubmit = async (data: OAuthProviderData) => {
 		setSubmitError(null);
+		const credentials = {
+			token_endpoint_auth_method: data.token_endpoint_auth_method,
+			...(data.token_endpoint_auth_method === "private_key_jwt"
+				? {
+						signing_algorithm: data.signing_algorithm,
+						private_key: data.private_key || null,
+						certificate_draft_id: data.certificate_draft_id ?? null,
+						entra_object_id: data.entra_object_id || null,
+						certificate: data.certificate || null,
+						key_id: data.key_id || null,
+						assertion_audience: data.assertion_audience || null,
+					}
+				: {}),
+		};
 		try {
 			if (isEditMode) {
 				const assertionSourceChanged =
 					data.assertion_source_id !==
 					(existingConnection?.assertion_source_id ?? null);
 				const updateData: UpdateOAuthConnectionRequest = {
-					...(data.token_endpoint_auth_method && { token_endpoint_auth_method: data.token_endpoint_auth_method }),
+					...credentials,
 					oauth_flow_type: data.oauth_flow_type,
 					client_id: data.client_id,
 					client_secret: data.client_secret || null,
 					authorization_url: data.authorization_url || null,
 					token_url: data.token_url || null,
-					scopes: normalizeScopesForUpdate(data.scopes, Boolean(data.assertion_source_id)),
+					scopes:
+						normalizeScopesForUpdate(
+							data.scopes,
+							Boolean(data.assertion_source_id),
+						) ??
+						(data.token_endpoint_auth_method === "private_key_jwt"
+							? []
+							: null),
 					audience: data.audience || null,
 					...(data.oauth_flow_type === "workload_identity"
 						? { tenant_id: data.tenant_id || null }
@@ -143,7 +176,8 @@ export function CreateOAuthConnectionDialog({
 				});
 			} else {
 				const createData: CreateOAuthConnectionRequest = {
-					...(data.token_endpoint_auth_method && { token_endpoint_auth_method: data.token_endpoint_auth_method }),
+					signing_algorithm: data.signing_algorithm,
+					...credentials,
 					description: "",
 					oauth_flow_type: data.oauth_flow_type,
 					client_id: data.client_id,
@@ -152,7 +186,7 @@ export function CreateOAuthConnectionDialog({
 					token_url: data.token_url || null,
 					scopes: data.scopes,
 					integration_id: integrationId,
-					audience: data.audience ?? "",
+					audience: data.audience || null,
 					...(data.oauth_flow_type === "workload_identity"
 						? { tenant_id: data.tenant_id || null }
 						: {}),
@@ -166,6 +200,10 @@ export function CreateOAuthConnectionDialog({
 
 			onOpenChange(false);
 		} catch (error) {
+			if (data.entra_object_id === "auto" && isObjectIdRequired(error)) {
+				setManualRegistration(data.client_id + "|" + data.token_url);
+				return;
+			}
 			setSubmitError(
 				getErrorMessage(
 					error,
@@ -190,7 +228,7 @@ export function CreateOAuthConnectionDialog({
 			}}
 		>
 			<DialogContent
-				className={`flex max-h-[calc(100dvh-1rem)] flex-col ${notes ? "w-[min(70rem,calc(100vw-1rem))]" : "w-[min(56rem,calc(100vw-1rem))]"} max-w-none overflow-hidden rounded-[var(--bf-radius-surface)] p-0`}
+				className={`flex max-h-[calc(100dvh-1rem)] flex-col gap-0 ${notes ? "w-[min(70rem,calc(100vw-1rem))]" : "w-[min(56rem,calc(100vw-1rem))]"} max-w-none overflow-hidden p-0`}
 				showCloseButton={!isPending}
 				onEscapeKeyDown={(event) => {
 					if (isPending) event.preventDefault();
@@ -200,13 +238,13 @@ export function CreateOAuthConnectionDialog({
 				}}
 			>
 				<div className="shrink-0 border-b border-border/70 px-4 py-4 sm:px-6">
-					<DialogHeader className="space-y-2">
-						<DialogTitle className="pr-10 text-base font-semibold [overflow-wrap:anywhere] sm:text-lg">
+					<DialogHeader className="gap-1 pr-10">
+						<DialogTitle>
 							{isEditMode
 								? "Edit OAuth Connection"
 								: "Configure OAuth for Integration"}
 						</DialogTitle>
-						<DialogDescription className="text-sm leading-6 text-muted-foreground">
+						<DialogDescription>
 							{isEditMode
 								? instanceContext
 									? `Update OAuth 2.0 connection details for ${instanceContext}.`
@@ -215,10 +253,10 @@ export function CreateOAuthConnectionDialog({
 						</DialogDescription>
 					</DialogHeader>
 				</div>
-				<div className="min-h-0 flex-1 overflow-y-auto">
+				<div className="min-h-0 overflow-y-auto">
 					{isLoadingExisting ? (
 						<div className="px-4 py-6 sm:px-6">
-							<div className="flex items-center gap-3 rounded-[var(--bf-radius-surface)] border border-border bg-muted/20 px-4 py-3 text-sm text-muted-foreground">
+							<div className="flex items-center gap-3 rounded-lg border border-border bg-muted/20 px-4 py-3 text-sm text-muted-foreground">
 								<Loader2
 									aria-hidden="true"
 									className="size-4 animate-spin motion-reduce:animate-none"
@@ -255,21 +293,23 @@ export function CreateOAuthConnectionDialog({
 					) : (
 						<div className="px-4 py-4 sm:px-6">
 							<IntegrationSetupNotesContext notes={notes}>
-							<OAuthProviderEditor
-								flowType="authorization_code"
-								initialValues={initialValues}
-								onSubmit={handleSubmit}
-								redirectUri={redirectUri}
-								isEditMode={isEditMode}
-								allowWorkloadIdentity
-								personalOAuthEnabled={personalOAuthEnabled}
-								integrationId={integrationId}
-								onAssertionAuthenticationChange={
-									setUsesAssertionAuthentication
-								}
-								formId={FORM_ID}
-								disabled={isPending}
-							/>
+								<OAuthProviderEditor
+									flowType="authorization_code"
+									initialValues={initialValues}
+									onSubmit={handleSubmit}
+									manualRegistration={manualRegistration}
+									onGeneratingChange={setGenerating}
+									redirectUri={redirectUri}
+									isEditMode={isEditMode}
+									allowWorkloadIdentity
+									personalOAuthEnabled={personalOAuthEnabled}
+									integrationId={integrationId}
+									onAssertionAuthenticationChange={
+										setUsesAssertionAuthentication
+									}
+									formId={FORM_ID}
+									disabled={isPending}
+								/>
 							</IntegrationSetupNotesContext>
 						</div>
 					)}
@@ -302,7 +342,7 @@ export function CreateOAuthConnectionDialog({
 							<Button
 								type="submit"
 								form={FORM_ID}
-								disabled={isPending}
+								disabled={isPending || generating}
 								className="min-h-11 w-full sm:w-auto"
 							>
 								{usesAssertionAuthentication
@@ -310,12 +350,12 @@ export function CreateOAuthConnectionDialog({
 										? "Verifying..."
 										: "Verify and Save"
 									: isEditMode
-									? updateMutation.isPending
-										? "Updating..."
-										: "Update Connection"
-									: createMutation.isPending
-										? "Creating..."
-										: "Create Connection"}
+										? updateMutation.isPending
+											? "Updating..."
+											: "Update Connection"
+										: createMutation.isPending
+											? "Creating..."
+											: "Create Connection"}
 							</Button>
 						</div>
 					</DialogFooter>

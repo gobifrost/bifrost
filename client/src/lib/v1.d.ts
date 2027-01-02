@@ -4891,6 +4891,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/oauth/certificate-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate Certificate */
+        post: operations["generate_certificate_api_oauth_certificate_drafts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/oauth/assertion-sources": {
         parameters: {
             query?: never;
@@ -16867,6 +16884,16 @@ export interface components {
                 [key: string]: components["schemas"]["KnowledgeImageInput"];
             } | null;
         };
+        /** CertificateDraft */
+        CertificateDraft: {
+            /**
+             * Draft Id
+             * Format: uuid
+             */
+            draft_id: string;
+            /** Certificate */
+            certificate: string;
+        };
         /**
          * ChatArtifactPublic
          * @description A durable Chat file with enough context for the user's artifact library.
@@ -17856,8 +17883,6 @@ export interface components {
              * @enum {string}
              */
             oauth_flow_type: "authorization_code" | "client_credentials" | "refresh_token" | "workload_identity";
-            /** Token Endpoint Auth Method */
-            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post") | null;
             /**
              * Client Id
              * @description OAuth client ID (not sensitive)
@@ -17866,9 +17891,38 @@ export interface components {
             client_id: string;
             /**
              * Client Secret
-             * @description OAuth client secret (optional for PKCE flow, required for client_credentials, will be stored securely in Key Vault)
+             * @description OAuth client secret (optional for PKCE; required for client_credentials with client_secret_post; encrypted at rest)
              */
             client_secret?: string | null;
+            /** Token Endpoint Auth Method */
+            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post" | "private_key_jwt") | null;
+            /** Certificate Draft Id */
+            certificate_draft_id?: string | null;
+            /** Entra Object Id */
+            entra_object_id?: string | "auto" | null;
+            /**
+             * Private Key
+             * @description Unencrypted RSA private-key PEM for private_key_jwt; never returned
+             */
+            private_key?: string | null;
+            /**
+             * Certificate
+             * @description Optional public certificate PEM matching private_key
+             */
+            certificate?: string | null;
+            /**
+             * Signing Algorithm
+             * @default RS256
+             * @enum {string}
+             */
+            signing_algorithm: "RS256" | "PS256";
+            /** Key Id */
+            key_id?: string | null;
+            /**
+             * Assertion Audience
+             * @description JWT assertion audience; defaults to the resolved token URL
+             */
+            assertion_audience?: string | null;
             /**
              * Authorization Url
              * @description OAuth authorization endpoint URL (required for authorization_code, not used for client_credentials)
@@ -26370,6 +26424,23 @@ export interface components {
             captured_entity_id_from?: string | null;
         };
         /**
+         * OAuthCertificateRenewal
+         * @description Public renewal state. Candidate keys and registration IDs never enter the summary.
+         */
+        OAuthCertificateRenewal: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "scheduled" | "registering" | "verifying" | "failed";
+            /** Renew At */
+            renew_at?: string | null;
+            /** Last Renewed At */
+            last_renewed_at?: string | null;
+            /** Error */
+            error?: string | null;
+        };
+        /**
          * OAuthConfigListResponse
          * @description Response model for listing all OAuth provider configurations.
          */
@@ -26508,6 +26579,14 @@ export interface components {
              * @description Last token refresh time
              */
             last_refresh_at?: string | null;
+            certificate_renewal?: components["schemas"]["OAuthCertificateRenewal"] | null;
+            /** Certificate Expires At */
+            certificate_expires_at?: string | null;
+            /**
+             * Uses Private Key Jwt
+             * @default false
+             */
+            uses_private_key_jwt: boolean;
             /**
              * Has Refresh Token
              * @description Whether a refresh token is available
@@ -26598,8 +26677,6 @@ export interface components {
              * @enum {string}
              */
             oauth_flow_type: "authorization_code" | "client_credentials" | "refresh_token" | "workload_identity";
-            /** Token Endpoint Auth Method */
-            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post") | null;
             /**
              * Client Id
              * @description OAuth client ID (safe to expose)
@@ -26626,6 +26703,27 @@ export interface components {
             tenant_id?: string | null;
             /** Assertion Source Id */
             assertion_source_id?: string | null;
+            /** Token Endpoint Auth Method */
+            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post" | "private_key_jwt") | null;
+            /** Certificate */
+            certificate?: string | null;
+            /**
+             * Signing Algorithm
+             * @default RS256
+             * @enum {string}
+             */
+            signing_algorithm: "RS256" | "PS256";
+            /** Key Id */
+            key_id?: string | null;
+            /** Assertion Audience */
+            assertion_audience?: string | null;
+            /** Entra Object Id */
+            entra_object_id?: string | null;
+            /**
+             * Has Private Key
+             * @default false
+             */
+            has_private_key: boolean;
             /**
              * Status
              * @enum {string}
@@ -33692,12 +33790,26 @@ export interface components {
              * @description OAuth 2.0 flow type
              */
             oauth_flow_type?: ("authorization_code" | "client_credentials" | "refresh_token" | "workload_identity") | null;
-            /** Token Endpoint Auth Method */
-            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post") | null;
             /** Client Id */
             client_id?: string | null;
             /** Client Secret */
             client_secret?: string | null;
+            /** Token Endpoint Auth Method */
+            token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post" | "private_key_jwt") | null;
+            /** Certificate Draft Id */
+            certificate_draft_id?: string | null;
+            /** Entra Object Id */
+            entra_object_id?: string | "auto" | null;
+            /** Private Key */
+            private_key?: string | null;
+            /** Certificate */
+            certificate?: string | null;
+            /** Signing Algorithm */
+            signing_algorithm?: ("RS256" | "PS256") | null;
+            /** Key Id */
+            key_id?: string | null;
+            /** Assertion Audience */
+            assertion_audience?: string | null;
             /** Authorization Url */
             authorization_url?: string | null;
             /** Token Url */
@@ -44907,6 +45019,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_certificate_api_oauth_certificate_drafts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificateDraft"];
                 };
             };
         };

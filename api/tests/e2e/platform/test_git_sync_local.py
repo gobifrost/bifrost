@@ -32,6 +32,87 @@ from src.models.orm.workflows import Workflow
 from bifrost.manifest import read_manifest_from_dir
 
 
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_private_key_jwt_manifest_import_round_trip(db_session: AsyncSession):
+    """The real manifest resolver restores public auth settings and retains a local key.
+
+    No sync/build/worker jobs are needed: this proves the resolver-to-Postgres
+    contract directly, with transaction rollback supplied by db_session.
+    """
+    from bifrost.manifest import ManifestIntegration, ManifestOAuthProvider
+    from src.models.orm.oauth import OAuthProvider
+    from src.services.manifest_import import ManifestResolver
+
+    integration_id = uuid4()
+    manifest = ManifestIntegration(
+        id=str(integration_id),
+        name=f"jwt-manifest-{integration_id}",
+        oauth_provider=ManifestOAuthProvider(
+            provider_name=f"jwt-provider-{integration_id}",
+            oauth_flow_type="client_credentials",
+            client_id="service-client",
+            token_endpoint_auth_method="private_key_jwt",
+            signing_algorithm="PS256",
+            key_id="original-key",
+            assertion_audience="https://issuer.example/",
+            token_url="https://issuer.example/token",
+        ),
+    )
+    resolver = ManifestResolver(db_session)
+    await resolver._resolve_integration(manifest.name, manifest)
+    provider = (await db_session.execute(select(OAuthProvider).where(
+        OAuthProvider.integration_id == integration_id
+    ))).scalar_one()
+    assert provider.token_endpoint_auth_method == "private_key_jwt"
+    assert provider.signing_algorithm == "PS256"
+    assert provider.assertion_audience == "https://issuer.example/"
+    assert provider.encrypted_private_key is None
+
+    retained_key = b"opaque-encrypted-key-fixture"
+    provider.encrypted_private_key = retained_key
+    provider.certificate = "paired with local private key"
+    await db_session.flush()
+    assert manifest.oauth_provider is not None
+    manifest.oauth_provider.key_id = "replacement-key-id"
+    await resolver._resolve_integration(manifest.name, manifest)
+    await db_session.refresh(provider)
+    assert provider.key_id == "replacement-key-id"
+    assert provider.encrypted_private_key == retained_key
+    assert provider.certificate == "paired with local private key"
+    provider.certificate_rotation = {
+        "object_id": str(uuid4()), "pending": {"encrypted": "opaque-candidate"},
+    }
+    await db_session.flush()
+    manifest.oauth_provider.client_id = "stale-registration"
+    manifest.oauth_provider.token_url = "https://other.example/token"
+    manifest.oauth_provider.signing_algorithm = "RS256"
+    manifest.oauth_provider.certificate = "previous public certificate"
+    await resolver._resolve_integration(manifest.name, manifest)
+    await db_session.refresh(provider)
+    assert provider.client_id == "service-client"
+    assert provider.token_url == "https://issuer.example/token"
+    assert provider.signing_algorithm == "PS256"
+    assert provider.certificate == "paired with local private key"
+    assert provider.certificate_rotation["pending"]["encrypted"] == "opaque-candidate"
+    serialized = ManifestOAuthProvider.from_row(provider).model_dump_json()
+    assert "certificate_rotation" not in serialized and "opaque-candidate" not in serialized
+    assert "encrypted_private_key" not in serialized
+    assert retained_key.decode() not in serialized
+
+    # A pre-certificate manifest has no auth method and defaults to client_secret_post.
+    manifest.oauth_provider = ManifestOAuthProvider(
+        provider_name=provider.provider_name, oauth_flow_type="client_credentials",
+        client_id="legacy-client", token_url="https://legacy.example/token",
+    )
+    await resolver._resolve_integration(manifest.name, manifest)
+    await db_session.refresh(provider)
+    assert provider.token_endpoint_auth_method == "private_key_jwt"
+    assert provider.client_id == "service-client"
+    assert provider.encrypted_private_key == retained_key
+    assert provider.certificate_rotation["pending"]["encrypted"] == "opaque-candidate"
+
+
 # =============================================================================
 # Sample Content
 # =============================================================================

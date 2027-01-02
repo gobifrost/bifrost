@@ -2180,6 +2180,7 @@ _REDIS_AUTHORITY_READS: dict[str, tuple[int, str]] = {
     "src.services.notification_service.NotificationService.dismiss_notification": (1, "cutover"),
     "src.services.notification_service.NotificationService.get_notification": (1, "cutover"),
     "src.services.notification_service.NotificationService.get_user_notifications": (3, "cutover"),
+    "src.services.oauth_certificates.resolve_draft": (1, "cutover"),  # User-bound encrypted signing key for OAuth client authentication.
     "src.services.passkey_service.PasskeyService.verify_authentication": (1, "cutover"),
     "src.services.passkey_service.PasskeyService.verify_registration": (1, "cutover"),
     "src.services.passkey_service.PasskeyService.verify_setup_registration": (1, "cutover"),

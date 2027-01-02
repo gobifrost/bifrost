@@ -11969,7 +11969,7 @@
     "cli": 217,
     "manifest": 16,
     "mcp": 111,
-    "rest": 819,
+    "rest": 820,
     "sdk": 22
   },
   "schema_version": 1,
@@ -15732,6 +15732,13 @@
         "method": "POST",
         "operation_id": "",
         "path": "/api/oauth/callback/{connection_name}",
+        "reason": "REST operation has not entered the canonical operation catalog yet.",
+        "status": "missing_surface"
+      },
+      {
+        "method": "POST",
+        "operation_id": "",
+        "path": "/api/oauth/certificate-drafts",
         "reason": "REST operation has not entered the canonical operation catalog yet.",
         "status": "missing_surface"
       },

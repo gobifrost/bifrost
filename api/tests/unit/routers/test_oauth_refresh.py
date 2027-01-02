@@ -105,6 +105,7 @@ class TestOAuthRefreshClientCredentials:
             "https://graph.microsoft.com/Directory.ReadWrite.All",
         ]
         provider.audience = None
+        provider.token_endpoint_auth_method = "client_secret_post"
         provider.status = "completed"
         provider.status_message = None
 

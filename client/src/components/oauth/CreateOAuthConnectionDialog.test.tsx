@@ -8,7 +8,8 @@ const mockUseOAuthConnection = vi.fn();
 vi.mock("@/hooks/useOAuth", () => ({
 	useCreateOAuthConnection: () => mockUseCreateOAuthConnection(),
 	useUpdateOAuthConnection: () => mockUseUpdateOAuthConnection(),
-	useOAuthConnection: () => mockUseOAuthConnection(),
+	useOAuthConnection: (connectionName: string) =>
+		mockUseOAuthConnection(connectionName),
 }));
 
 vi.mock("@/components/oauth/OAuthProviderEditor", () => ({
@@ -108,13 +109,17 @@ describe("CreateOAuthConnectionDialog", () => {
 		);
 
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
-		expect(screen.getByText("Configure OAuth for Integration")).toBeInTheDocument();
+		expect(
+			screen.getByText("Configure OAuth for Integration"),
+		).toBeInTheDocument();
 		expect(screen.getByTestId("oauth-provider-editor")).toHaveAttribute(
 			"data-formid",
 			"oauth-connection-form",
 		);
 		expect(
-			screen.getByTestId("oauth-provider-editor").getAttribute("data-redirecturi"),
+			screen
+				.getByTestId("oauth-provider-editor")
+				.getAttribute("data-redirecturi"),
 		).toContain("/oauth/callback/integration-1");
 
 		await user.click(screen.getByRole("button", { name: "Submit" }));
@@ -167,7 +172,9 @@ describe("CreateOAuthConnectionDialog", () => {
 
 	it("seeds edit mode from the existing connection and submits updates", async () => {
 		const onOpenChange = vi.fn();
-		const updateMutation = vi.fn().mockResolvedValue({ integration_id: "int-1" });
+		const updateMutation = vi
+			.fn()
+			.mockResolvedValue({ integration_id: "int-1" });
 		mockUseOAuthConnection.mockReturnValue({
 			data: {
 				oauth_flow_type: "client_credentials",
@@ -201,7 +208,9 @@ describe("CreateOAuthConnectionDialog", () => {
 			"false",
 		);
 		expect(
-			screen.getByTestId("oauth-provider-editor").getAttribute("data-initial"),
+			screen
+				.getByTestId("oauth-provider-editor")
+				.getAttribute("data-initial"),
 		).toContain('"oauth_flow_type":"client_credentials"');
 
 		await user.click(screen.getByRole("button", { name: "Submit" }));
@@ -222,7 +231,9 @@ describe("CreateOAuthConnectionDialog", () => {
 	});
 
 	it("keeps commas within registered OAuth scopes when saving Workload JWT", async () => {
-		const updateMutation = vi.fn().mockResolvedValue({ integration_id: "int-1" });
+		const updateMutation = vi
+			.fn()
+			.mockResolvedValue({ integration_id: "int-1" });
 		mockUseOAuthConnection.mockReturnValue({
 			data: {
 				oauth_flow_type: "client_credentials",
@@ -248,16 +259,22 @@ describe("CreateOAuthConnectionDialog", () => {
 			/>,
 		);
 
-		await user.click(screen.getByRole("button", { name: "Save Current Identity" }));
+		await user.click(
+			screen.getByRole("button", { name: "Save Current Identity" }),
+		);
 
 		expect(updateMutation).toHaveBeenCalledWith({
 			params: { path: { connection_name: "connection-1" } },
-			body: expect.objectContaining({ scopes: ["reports.read,all", "reports.write"] }),
+			body: expect.objectContaining({
+				scopes: ["reports.read,all", "reports.write"],
+			}),
 		});
 	});
 
 	it("explicitly clears an existing assertion source when switching to Client Secret", async () => {
-		const updateMutation = vi.fn().mockResolvedValue({ integration_id: "int-1" });
+		const updateMutation = vi
+			.fn()
+			.mockResolvedValue({ integration_id: "int-1" });
 		mockUseOAuthConnection.mockReturnValue({
 			data: {
 				oauth_flow_type: "client_credentials",
@@ -366,7 +383,9 @@ describe("CreateOAuthConnectionDialog", () => {
 		await user.click(screen.getByRole("button", { name: "Submit" }));
 
 		expect(onOpenChange).not.toHaveBeenCalledWith(false);
-		expect(await screen.findByRole("alert")).toHaveTextContent("create failed");
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"create failed",
+		);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
@@ -397,5 +416,50 @@ describe("CreateOAuthConnectionDialog", () => {
 			fireEvent.keyDown(document, { key: "Escape" });
 		}
 		expect(onOpenChange).not.toHaveBeenCalledWith(false);
+	});
+
+	it("shows actionable validation messages from the server", async () => {
+		mockUseCreateOAuthConnection.mockReturnValue({
+			mutateAsync: vi.fn().mockRejectedValue({
+				error: "validation_error",
+				message:
+					"The certificate does not match the private key. Choose a matching pair.",
+			}),
+			isPending: false,
+		});
+		const { user } = renderWithProviders(
+			<CreateOAuthConnectionDialog
+				open
+				onOpenChange={vi.fn()}
+				integrationId="integration-1"
+			/>,
+		);
+		await user.click(screen.getByRole("button", { name: "Submit" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"The certificate does not match the private key. Choose a matching pair.",
+		);
+	});
+
+	it("fetches edit details only after the dialog opens", () => {
+		const { rerender } = renderWithProviders(
+			<CreateOAuthConnectionDialog
+				open={false}
+				onOpenChange={vi.fn()}
+				integrationId="integration-1"
+				editConnectionName="integration-1"
+			/>,
+		);
+		expect(mockUseOAuthConnection).toHaveBeenLastCalledWith("");
+		rerender(
+			<CreateOAuthConnectionDialog
+				open
+				onOpenChange={vi.fn()}
+				integrationId="integration-1"
+				editConnectionName="integration-1"
+			/>,
+		);
+		expect(mockUseOAuthConnection).toHaveBeenLastCalledWith(
+			"integration-1",
+		);
 	});
 });

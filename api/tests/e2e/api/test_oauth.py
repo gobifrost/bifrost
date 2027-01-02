@@ -4,10 +4,25 @@ E2E tests for OAuth connection management.
 Tests CRUD operations for OAuth connections.
 """
 
+import httpx
 import pytest
 import pytest_asyncio
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
+
+
+def _register_public_key(client_id, public_key):
+    pem = public_key.public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    ).decode()
+    response = httpx.post(
+        "http://scheduler-fixtures:8080/oauth/public-keys",
+        json={"client_id": client_id, "public_key": pem},
+    )
+    response.raise_for_status()
 
 
 @pytest.mark.e2e
@@ -191,6 +206,104 @@ class TestOAuthConnectionCRUD:
             f"/api/oauth/connections/{connection['connection_name']}",
             headers=platform_admin.headers,
         )
+
+    def test_generated_certificate_keeps_key_server_side(self, e2e_client, platform_admin, test_integration):
+        draft = e2e_client.post("/api/oauth/certificate-drafts", headers=platform_admin.headers)
+        assert draft.status_code == 200, draft.text
+        assert set(draft.json()) == {"draft_id", "certificate"}
+        assert "PRIVATE KEY" not in draft.text
+        certificate = x509.load_pem_x509_certificate(draft.json()["certificate"].encode())
+        _register_public_key("inventory", certificate.public_key())
+        created = e2e_client.post("/api/oauth/connections", headers=platform_admin.headers, json={
+            "integration_id": test_integration["id"], "client_id": "inventory",
+            "oauth_flow_type": "client_credentials", "token_endpoint_auth_method": "private_key_jwt",
+            "certificate_draft_id": draft.json()["draft_id"], "certificate": draft.json()["certificate"],
+            "token_url": "https://fixture-oauth.example.test/private-key/token",
+            "audience": "",
+        })
+        assert created.status_code == 201, created.text
+        assert created.json()["has_private_key"] is True
+        assert created.json()["status"] == "completed"
+        assert "access_token" not in created.json()
+        assert "PRIVATE KEY" not in created.text
+        unchanged = e2e_client.put(
+            f"/api/oauth/connections/{test_integration['name']}", headers=platform_admin.headers,
+            json={"audience": None, "private_key": None, "certificate": draft.json()["certificate"], "scopes": []},
+        )
+        assert unchanged.status_code == 200, unchanged.text
+        assert unchanged.json()["status"] == "completed"
+        assert unchanged.json()["expires_at"] == created.json()["expires_at"]
+        assert unchanged.json()["last_refresh_at"] == created.json()["last_refresh_at"]
+        e2e_client.delete(f"/api/oauth/connections/{test_integration['name']}", headers=platform_admin.headers)
+
+    def test_create_and_edit_private_key_jwt_connection(
+        self, e2e_client, platform_admin, test_integration
+    ):
+        """Private-key client auth is write-only and can switch back safely."""
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        _register_public_key("private-jwt-client", key.public_key())
+        private_key = key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ).decode()
+        connection_name = test_integration["name"]
+        created = e2e_client.post(
+            "/api/oauth/connections",
+            headers=platform_admin.headers,
+            json={
+                "integration_id": test_integration["id"],
+                "oauth_flow_type": "client_credentials",
+                "client_id": "private-jwt-client",
+                "private_key": private_key,
+                "token_endpoint_auth_method": "private_key_jwt",
+                "signing_algorithm": "RS256",
+                "key_id": "initial-kid",
+                "token_url": "https://fixture-oauth.example.test/private-key/token",
+            },
+        )
+        assert created.status_code == 201, created.text
+        detail = created.json()
+        assert detail["token_endpoint_auth_method"] == "private_key_jwt"
+        assert detail["has_private_key"] is True
+        assert detail["status"] == "completed"
+        assert "private_key" not in detail
+        assert private_key not in created.text
+
+        # A rejected replacement must leave the existing token and credential usable.
+        replacement = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+        ).decode()
+        rejected = e2e_client.put(
+            f"/api/oauth/connections/{connection_name}", headers=platform_admin.headers,
+            json={"private_key": replacement},
+        )
+        assert rejected.status_code == 422
+        assert "PRIVATE KEY" not in rejected.text
+        retained = e2e_client.get(f"/api/oauth/connections/{connection_name}", headers=platform_admin.headers)
+        assert retained.json()["status"] == "completed"
+
+        edited = e2e_client.put(
+            f"/api/oauth/connections/{connection_name}",
+            headers=platform_admin.headers,
+            json={"certificate": None, "key_id": "rotated-kid", "signing_algorithm": "PS256"},
+        )
+        assert edited.status_code == 200, edited.text
+        assert edited.json()["key_id"] == "rotated-kid"
+        assert edited.json()["signing_algorithm"] == "PS256"
+        assert edited.json()["has_private_key"] is True
+
+        switched = e2e_client.put(
+            f"/api/oauth/connections/{connection_name}",
+            headers=platform_admin.headers,
+            json={
+                "token_endpoint_auth_method": "client_secret_post",
+                "client_secret": "replacement-secret",
+            },
+        )
+        assert switched.status_code == 200, switched.text
+        assert switched.json()["token_endpoint_auth_method"] == "client_secret_post"
+        assert switched.json()["has_private_key"] is False
 
     def test_list_oauth_connections(self, e2e_client, platform_admin, oauth_connection, test_integration):
         """Platform admin can list OAuth connections via integrations API.
@@ -379,6 +492,10 @@ class TestOAuthAccess:
             f"/api/integrations/{integration['id']}",
             headers=platform_admin.headers,
         )
+
+    def test_certificate_generation_requires_global_integration_write(self, e2e_client, org1_user):
+        response = e2e_client.post("/api/oauth/certificate-drafts", headers=org1_user.headers)
+        assert response.status_code == 403
 
     def test_org_user_cannot_manage_oauth(self, e2e_client, org1_user, test_integration):
         """Org user cannot create OAuth connections (requires superuser)."""

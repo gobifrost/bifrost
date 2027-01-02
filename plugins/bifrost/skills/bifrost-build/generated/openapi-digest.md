@@ -459,6 +459,7 @@
 | GET | `/api/notifications/{notification_id}` |
 | GET | `/api/oauth/assertion-sources` |
 | POST | `/api/oauth/callback/{connection_name}` |
+| POST | `/api/oauth/certificate-drafts` |
 | POST | `/api/oauth/connections` |
 | DELETE | `/api/oauth/connections/{connection_name}` |
 | GET | `/api/oauth/connections/{connection_name}` |

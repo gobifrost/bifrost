@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -360,18 +361,29 @@ async def build_oauth_data(
             is returned. Engine/sentinel/normal callers leave this False.
     """
 
-    # Decrypt client secret (needed for both stored tokens and auto-refresh).
+    # Decrypt client secret only when it is the configured client-auth method.
     # An external never receives it (global third-party credential — OPEN-E).
     # Secrets this call decrypts, noted once per call for the run's access checks.
     secrets_read: list[str] = []
     from src.core.security import SECRET_PLACEHOLDER
+    token_endpoint_auth_method = getattr(provider, "token_endpoint_auth_method", None)
+    if token_endpoint_auth_method not in {"client_secret_post", "private_key_jwt"}:
+        raise IntegrationServiceError(
+            500, "OAuth provider has an unsupported token endpoint auth method"
+        )
 
     client_secret = (
         SECRET_PLACEHOLDER
-        if provider.encrypted_client_secret and not external and not can_read_secrets
+        if (
+            token_endpoint_auth_method == "client_secret_post"
+            and provider.encrypted_client_secret and not external and not can_read_secrets
+        )
         else None
     )
-    if provider.encrypted_client_secret and not external and can_read_secrets:
+    if (
+        token_endpoint_auth_method == "client_secret_post"
+        and provider.encrypted_client_secret and not external and can_read_secrets
+    ):
         secrets_read.append("client_secret")
         try:
             raw = provider.encrypted_client_secret
@@ -395,15 +407,27 @@ async def build_oauth_data(
         if token is not None and token.encrypted_access_token and not can_read_secrets
         else None
     )
+    has_refresh_token = (
+        token_endpoint_auth_method != "private_key_jwt"
+        and token is not None and token.encrypted_refresh_token
+    )
     refresh_token = (
         SECRET_PLACEHOLDER
-        if token is not None and token.encrypted_refresh_token and not can_read_secrets
+        if has_refresh_token and not can_read_secrets
         else None
     )
     expires_at = None
 
-    # Check if we should auto-fetch a fresh token
-    if should_auto_refresh_token(provider, entity_id, oauth_scope):
+    # Some providers issue tokens shorter than the interval between scheduled
+    # sweeps. Use the same request-scoped exchange as for a scope override.
+    expired_app_token = (
+        token_endpoint_auth_method == "private_key_jwt"
+        and provider.oauth_flow_type == "client_credentials"
+        and can_read_secrets and not external
+        and token is not None and token.expires_at is not None
+        and token.expires_at <= datetime.now(UTC)
+    )
+    if expired_app_token or should_auto_refresh_token(provider, entity_id, oauth_scope):
         if not can_read_secrets:
             if oauth_scope:
                 raise IntegrationServiceError(
@@ -414,7 +438,10 @@ async def build_oauth_data(
                 "client_id": provider.client_id,
                 "client_secret": (
                     SECRET_PLACEHOLDER
-                    if provider.encrypted_client_secret and not external
+                    if (
+                        token_endpoint_auth_method == "client_secret_post"
+                        and provider.encrypted_client_secret and not external
+                    )
                     else None
                 ),
                 "authorization_url": provider.authorization_url,
@@ -426,7 +453,12 @@ async def build_oauth_data(
             }
         logger.info("Auto-refreshing integration token")
 
-        if client_secret and resolved_token_url:
+        can_authenticate = (
+            client_secret
+            if token_endpoint_auth_method == "client_secret_post"
+            else bool(provider.encrypted_private_key and not external)
+        )
+        if can_authenticate and resolved_token_url:
             from src.services.oauth_provider import OAuthProviderClient
 
             oauth_client = OAuthProviderClient()
@@ -437,12 +469,38 @@ async def build_oauth_data(
                 else (" ".join(provider.scopes) if provider.scopes else "")
             )
 
+            factory = None
+            if token_endpoint_auth_method == "private_key_jwt":
+                raw_key = provider.encrypted_private_key
+                try:
+                    private_key = await asyncio.to_thread(
+                        decrypt_secret,
+                        raw_key.decode() if isinstance(raw_key, bytes) else raw_key,
+                    )
+                    secrets_read.append("private_key")
+                    from src.services.oauth_provider import client_assertion_factory
+
+                    factory = client_assertion_factory(
+                        client_id=provider.client_id, audience=provider.assertion_audience or resolved_token_url,
+                        private_key=private_key, algorithm=provider.signing_algorithm,
+                        key_id=provider.key_id, certificate=provider.certificate,
+                    )
+                except Exception:
+                    logger.warning("Cannot build private_key_jwt integration assertion")
+                    raise IntegrationServiceError(
+                        502, "Unable to build private_key_jwt client assertion"
+                    ) from None
+            request_kwargs: dict[str, Any] = {
+                "token_url": resolved_token_url,
+                "client_id": provider.client_id,
+                "client_secret": client_secret,
+                "scopes": scopes,
+                "audience": provider.audience,
+            }
+            if factory:
+                request_kwargs["client_assertion_factory"] = factory
             success, result = await oauth_client.get_client_credentials_token(
-                token_url=resolved_token_url,
-                client_id=provider.client_id,
-                client_secret=client_secret,
-                scopes=scopes,
-                audience=provider.audience,
+                **request_kwargs,
             )
 
             if success:
@@ -462,7 +520,7 @@ async def build_oauth_data(
                 logger.error(f"Auto-refresh token failed: {log_safe(error_msg)}")
         else:
             logger.warning(
-                "Cannot auto-refresh: missing client_secret or resolved_token_url"
+                "Cannot auto-refresh: missing client credentials or token endpoint"
             )
     elif token:
         # Use stored token (existing behavior)
@@ -476,7 +534,7 @@ async def build_oauth_data(
             except Exception:
                 logger.warning("Failed to decrypt access_token")
 
-        if token.encrypted_refresh_token and can_read_secrets:
+        if has_refresh_token and can_read_secrets:
             secrets_read.append("refresh_token")
             try:
                 raw = token.encrypted_refresh_token

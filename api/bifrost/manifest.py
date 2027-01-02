@@ -692,12 +692,17 @@ class ManifestOAuthProvider(EntityCodec, BaseModel):
     """OAuth provider structure within an integration.
 
     client_id uses "__NEEDS_SETUP__" sentinel for new instances.
-    client_secret is never serialized.
+    client_secret and private_key are never serialized.
     """
     provider_name: str = Field(description="Provider identifier", **classify(FieldClass.CONTENT, match_key=True))
     display_name: str | None = Field(default=None, description="UI display name", **classify(FieldClass.CONTENT))
     oauth_flow_type: str = Field(default="authorization_code", description="OAuth flow type", **classify(FieldClass.CONTENT))
     client_id: str = Field(default="__NEEDS_SETUP__", description="OAuth client ID (set via UI)", **classify(FieldClass.REFERENCE))
+    token_endpoint_auth_method: Literal["client_secret_post", "private_key_jwt"] = Field(default="client_secret_post", description="OAuth token endpoint authentication", **classify(FieldClass.CONTENT))
+    certificate: str | None = Field(default=None, description="Public client certificate PEM", **classify(FieldClass.CONTENT))
+    signing_algorithm: Literal["RS256", "PS256"] = Field(default="RS256", description="JWT client assertion signing algorithm", **classify(FieldClass.CONTENT))
+    key_id: str | None = Field(default=None, description="JWT client assertion key ID", **classify(FieldClass.CONTENT))
+    assertion_audience: str | None = Field(default=None, description="JWT client assertion audience override", **classify(FieldClass.CONTENT))
     authorization_url: str | None = Field(default=None, description="OAuth authorization endpoint", **classify(FieldClass.CONTENT))
     token_url: str | None = Field(default=None, description="OAuth token endpoint", **classify(FieldClass.CONTENT))
     token_url_defaults: dict | None = Field(default=None, description="Default params for token request", **classify(FieldClass.CONTENT))
@@ -709,7 +714,7 @@ class ManifestOAuthProvider(EntityCodec, BaseModel):
     def from_row(cls, op) -> "ManifestOAuthProvider":
         """Mirror serialize_integration oauth_provider in manifest_generator.py.
 
-        client_secret is NEVER serialized (security).
+        client_secret and private_key are NEVER serialized (security).
         """
         return cls(
             provider_name=op.provider_name,
@@ -720,6 +725,11 @@ class ManifestOAuthProvider(EntityCodec, BaseModel):
                 if op.oauth_flow_type == "workload_identity"
                 else op.client_id or "__NEEDS_SETUP__"
             ),
+            token_endpoint_auth_method=op.token_endpoint_auth_method,
+            certificate=op.certificate,
+            signing_algorithm=op.signing_algorithm,
+            key_id=op.key_id,
+            assertion_audience=op.assertion_audience,
             authorization_url=op.authorization_url,
             token_url=op.token_url,
             token_url_defaults=op.token_url_defaults or None,

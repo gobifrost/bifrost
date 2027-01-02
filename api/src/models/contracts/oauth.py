@@ -18,6 +18,11 @@ OAuthFlowType = Literal[
     "workload_identity",
 ]
 OAuthStatus = Literal["not_connected", "waiting_callback", "testing", "connected", "completed", "failed"]
+OAuthTokenEndpointAuthMethod = Literal["none", "client_secret_basic", "client_secret_post", "private_key_jwt"]
+OAuthSigningAlgorithm = Literal["RS256", "PS256"]
+
+_PRIVATE_KEY_MAX_LENGTH = 64 * 1024
+_CERTIFICATE_MAX_LENGTH = 64 * 1024
 
 
 # ==================== OAUTH CONNECTION MODELS ====================
@@ -29,6 +34,11 @@ class OAuthAssertionSourcePublic(BaseModel):
     client_id: str
     token_endpoint: str
     scope: str
+
+
+class CertificateDraft(BaseModel):
+    draft_id: UUID
+    certificate: str
 
 
 class CreateOAuthConnectionRequest(BaseModel):
@@ -49,14 +59,35 @@ class CreateOAuthConnectionRequest(BaseModel):
         ...,
         description="OAuth 2.0 flow type"
     )
-    token_endpoint_auth_method: Literal["none", "client_secret_basic", "client_secret_post"] | None = None
     client_id: str = Field(
         default="",
         description="OAuth client ID (not sensitive)"
     )
     client_secret: str | None = Field(
         None,
-        description="OAuth client secret (optional for PKCE flow, required for client_credentials, will be stored securely in Key Vault)"
+        description="OAuth client secret (optional for PKCE; required for client_credentials with client_secret_post; encrypted at rest)"
+    )
+    token_endpoint_auth_method: OAuthTokenEndpointAuthMethod | None = None
+    certificate_draft_id: UUID | None = None
+    entra_object_id: UUID | Literal["auto"] | None = None
+    private_key: str | None = Field(
+        default=None,
+        max_length=_PRIVATE_KEY_MAX_LENGTH,
+        repr=False,
+        json_schema_extra={"writeOnly": True},
+        description="Unencrypted RSA private-key PEM for private_key_jwt; never returned",
+    )
+    certificate: str | None = Field(
+        default=None,
+        max_length=_CERTIFICATE_MAX_LENGTH,
+        description="Optional public certificate PEM matching private_key",
+    )
+    signing_algorithm: OAuthSigningAlgorithm = Field(default="RS256")
+    key_id: str | None = Field(default=None, max_length=255)
+    assertion_audience: str | None = Field(
+        default=None,
+        max_length=500,
+        description="JWT assertion audience; defaults to the resolved token URL",
     )
     authorization_url: str | None = Field(
         None,
@@ -98,15 +129,22 @@ class CreateOAuthConnectionRequest(BaseModel):
     def convert_empty_strings(cls, data):
         """Convert empty strings to None for optional fields before validation"""
         if isinstance(data, dict):
-            if data.get('client_secret') == '':
-                data['client_secret'] = None
-            if data.get('authorization_url') == '':
-                data['authorization_url'] = None
+            for field in (
+                "client_secret", "authorization_url", "private_key", "certificate",
+                "key_id", "assertion_audience", "audience",
+            ):
+                if data.get(field) == '':
+                    data[field] = None
         return data
 
     @model_validator(mode='after')
     def validate_flow_requirements(self) -> 'CreateOAuthConnectionRequest':
         """Validate field requirements based on OAuth flow type"""
+        if self.token_endpoint_auth_method == "private_key_jwt":
+            if self.client_secret or self.assertion_source_id:
+                raise ValueError("Choose one client authentication method")
+        elif self.private_key or self.certificate:
+            raise ValueError("Key material requires private_key_jwt")
         if self.assertion_source_id is not None:
             if self.oauth_flow_type != "client_credentials" or self.client_secret:
                 raise ValueError("A Workload JWT source requires Client Credentials without a client secret")
@@ -116,9 +154,19 @@ class CreateOAuthConnectionRequest(BaseModel):
                 raise ValueError("client_id is required for OAuth flows")
             if not self.token_url:
                 raise ValueError("token_url is required for OAuth flows")
+        if self.token_endpoint_auth_method == "private_key_jwt" and self.oauth_flow_type != "client_credentials":
+            raise ValueError("private_key_jwt is supported only for client_credentials flow")
         if self.oauth_flow_type == 'client_credentials':
-            # Client credentials: requires client_secret, doesn't need authorization_url
-            if not self.client_secret:
+            if self.token_endpoint_auth_method == "private_key_jwt":
+                if self.certificate_draft_id:
+                    return self
+                if not self.private_key:
+                    raise ValueError("private_key is required for private_key_jwt")
+                from src.services.oauth_provider import validate_private_key_jwt_configuration
+                validate_private_key_jwt_configuration(
+                    self.private_key, self.certificate, self.signing_algorithm,
+                )
+            elif not self.client_secret:
                 raise ValueError("client_secret is required for client_credentials flow")
             # Authorization URL is not used in client_credentials flow
             # We'll just ignore it if provided, or use a placeholder if needed
@@ -144,9 +192,16 @@ class UpdateOAuthConnectionRequest(BaseModel):
     """
     name: str | None = Field(default=None, max_length=255, description="Display name")
     oauth_flow_type: OAuthFlowType | None = Field(default=None, description="OAuth 2.0 flow type")
-    token_endpoint_auth_method: Literal["none", "client_secret_basic", "client_secret_post"] | None = None
     client_id: str | None = Field(default=None)
     client_secret: str | None = Field(default=None, min_length=1)
+    token_endpoint_auth_method: OAuthTokenEndpointAuthMethod | None = Field(default=None)
+    certificate_draft_id: UUID | None = None
+    entra_object_id: UUID | Literal["auto"] | None = None
+    private_key: str | None = Field(default=None, max_length=_PRIVATE_KEY_MAX_LENGTH, repr=False)
+    certificate: str | None = Field(default=None, max_length=_CERTIFICATE_MAX_LENGTH)
+    signing_algorithm: OAuthSigningAlgorithm | None = Field(default=None)
+    key_id: str | None = Field(default=None, max_length=255)
+    assertion_audience: str | None = Field(default=None, max_length=500)
     authorization_url: str | None = Field(default=None, pattern=r"^https://")
     token_url: str | None = Field(default=None, pattern=r"^https://")
     token_url_defaults: dict[str, str] | None = Field(
@@ -176,6 +231,18 @@ class UpdateOAuthConnectionRequest(BaseModel):
             # First replace commas with spaces, then split
             return [s.strip() for s in v.replace(',', ' ').split() if s.strip()]
         return v
+
+    @model_validator(mode="before")
+    @classmethod
+    def convert_optional_empty_strings(cls, data):
+        if isinstance(data, dict):
+            for field in (
+                "client_secret", "private_key", "certificate", "key_id",
+                "assertion_audience", "authorization_url", "token_url", "audience",
+            ):
+                if data.get(field) == "":
+                    data[field] = None
+        return data
 
 
 class OAuthConnectionSummary(BaseModel):
@@ -222,7 +289,6 @@ class OAuthConnectionDetail(BaseModel):
     provider: str | None = Field(default=None, description="Provider identifier")
     description: str | None = None
     oauth_flow_type: OAuthFlowType
-    token_endpoint_auth_method: Literal["none", "client_secret_basic", "client_secret_post"] | None = None
     client_id: str = Field(
         ...,
         description="OAuth client ID (safe to expose)"
@@ -243,6 +309,13 @@ class OAuthConnectionDetail(BaseModel):
     )
 
     assertion_source_id: str | None = None
+    token_endpoint_auth_method: OAuthTokenEndpointAuthMethod | None = None
+    certificate: str | None = None
+    signing_algorithm: OAuthSigningAlgorithm = "RS256"
+    key_id: str | None = None
+    assertion_audience: str | None = None
+    entra_object_id: UUID | None = None
+    has_private_key: bool = False
 
     # Status information
     status: OAuthStatus

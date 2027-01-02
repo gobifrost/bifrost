@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.log_safety import log_safe, log_safe_exception
 from src.models import User, UserOAuthAccount
 from src.services.oauth_config_service import OAuthConfigService
-from src.services.oauth_client_assertion import encode_ec_client_assertion
+from src.services.oauth_client_assertion import encode_client_assertion
 from src.services.oauth_provider import append_query_params
 from src.services.oidc_rp import (
     GOOGLE_CLAIMS_OPTIONS,
@@ -711,7 +711,7 @@ def _token_request_auth(
         alg = config.get("private_key_alg") or "RS256"
         if alg.startswith("ES"):
             # Authlib 1.9.5's client-assertion signer is RSA-only.
-            assertion = encode_ec_client_assertion(
+            assertion = encode_client_assertion(
                 client_id=client_id,
                 token_endpoint=token_url,
                 private_key=private_key,

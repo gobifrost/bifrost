@@ -28,6 +28,7 @@ def _make_provider(
     provider.oauth_flow_type = "client_credentials"
     provider.client_id = "client-id"
     provider.encrypted_client_secret = b"encrypted-secret"
+    provider.token_endpoint_auth_method = "client_secret_post"
     provider.token_url = "https://login.example.com/{entity_id}/token"
     provider.token_url_defaults = token_url_defaults
     provider.scopes = ["read"]

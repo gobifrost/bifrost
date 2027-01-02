@@ -3421,3 +3421,37 @@ def test_integration_manifest_preserves_fixed_default_identity(parent, key):
 
     with pytest.raises(ValidationError, match="default instance key"):
         ManifestIntegration(id=str(uuid4()), parent_integration_id=parent, instance_key=key)
+
+
+def test_private_key_jwt_manifest_round_trips_public_options_without_key():
+    from types import SimpleNamespace
+
+    from bifrost.manifest import ManifestOAuthProvider
+
+    row = SimpleNamespace(
+        provider_name="example",
+        display_name="Example",
+        oauth_flow_type="client_credentials",
+        client_id="client-id",
+        token_endpoint_auth_method="private_key_jwt",
+        certificate="-----BEGIN CERTIFICATE-----\npublic\n-----END CERTIFICATE-----",
+        signing_algorithm="PS256",
+        key_id="key-1",
+        assertion_audience="https://issuer.example.test/token",
+        authorization_url=None,
+        token_url="https://issuer.example.test/token",
+        token_url_defaults={},
+        scopes=["read"],
+        redirect_uri=None,
+        provider_metadata={},
+        encrypted_private_key=b"PRIVATE_KEY_MUST_NOT_LEAK",
+    )
+    manifest = ManifestOAuthProvider.from_row(row)
+    serialized = manifest.model_dump_json()
+    restored = ManifestOAuthProvider.model_validate_json(serialized)
+
+    assert restored.token_endpoint_auth_method == "private_key_jwt"
+    assert restored.signing_algorithm == "PS256"
+    assert restored.assertion_audience == "https://issuer.example.test/token"
+    assert "encrypted_private_key" not in serialized
+    assert "PRIVATE_KEY_MUST_NOT_LEAK" not in serialized

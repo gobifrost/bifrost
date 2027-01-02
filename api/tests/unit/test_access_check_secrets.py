@@ -83,6 +83,7 @@ async def test_an_integration_call_is_noted_once_with_the_secrets_it_read(collec
         token_url_defaults=None,
         scopes=[],
         oauth_flow_type="authorization_code",
+        token_endpoint_auth_method="client_secret_post",
     )
     token = SimpleNamespace(
         encrypted_access_token=encrypt_secret("PLAIN-ACCESS"),
