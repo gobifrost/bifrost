@@ -78,6 +78,10 @@ _FIND_HOURS = text("""
     LIMIT :limit
 """)
 
+# Read the hour by time before filtering on the workflow. Stating the length
+# predicate beside the scan lets the planner pick ix_audit_logs_workflow_timeline,
+# which leads with the workflow and so is read from end to end for one hour.
+# OFFSET 0 keeps the two apart.
 _BUILD_HOUR = text("""
     INSERT INTO audit_access_rollups (hour_start, workflow_id, actions, execution_ids)
     SELECT CAST(:hour_start AS timestamptz), details->>'workflow_id',
@@ -86,11 +90,15 @@ _BUILD_HOUR = text("""
                details['inputs']['missing'], details['inputs']['missing'] IS NULL
            )),
            coalesce(array_agg(DISTINCT execution_id) FILTER (WHERE execution_id IS NOT NULL), '{}')
-    FROM audit_logs
-    WHERE action = 'access.check'
-      AND length(details->>'workflow_id') = 36
-      AND created_at >= CAST(:hour_start AS timestamptz)
-      AND created_at < CAST(:hour_start AS timestamptz) + interval '1 hour'
+    FROM (
+        SELECT resource_type, execution_id, details
+        FROM audit_logs
+        WHERE action = 'access.check'
+          AND created_at >= CAST(:hour_start AS timestamptz)
+          AND created_at < CAST(:hour_start AS timestamptz) + interval '1 hour'
+        OFFSET 0
+    ) hour
+    WHERE length(details->>'workflow_id') = 36
     GROUP BY details->>'workflow_id'
 """)
 

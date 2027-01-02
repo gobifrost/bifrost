@@ -4,10 +4,10 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 
 from src.models.orm.audit import AuditLog
-from src.services.audit_access_rollups import build_hour, missing_hours, prune_expired_hours
+from src.services.audit_access_rollups import _BUILD_HOUR, build_hour, missing_hours, prune_expired_hours
 from src.services.recommended_access import CheckedAction, _recorded_actions
 
 
@@ -166,3 +166,20 @@ async def test_the_builder_waits_for_an_uncommitted_delete(async_session_factory
             await builder.rollback()
             await writer.execute(delete(AuditLog).where(AuditLog.id == record.id))
             await writer.commit()
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_building_an_hour_scans_the_log_by_time_not_by_workflow(db_session):
+    # The index by workflow holds no range for one hour, so every hour built
+    # through it reads entries for the whole retention period.
+    await db_session.execute(text("SET LOCAL enable_seqscan = off"))
+    await db_session.execute(text("SET LOCAL enable_bitmapscan = off"))
+    plan = "\n".join(
+        await db_session.scalars(
+            text(f"EXPLAIN {_BUILD_HOUR.text}"), {"hour_start": datetime(2025, 8, 13, 8, tzinfo=UTC)}
+        )
+    )
+    await db_session.rollback()
+    assert "ix_audit_logs_workflow_timeline" not in plan
+    assert "created_at >=" in plan

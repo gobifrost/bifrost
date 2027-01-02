@@ -1,0 +1,12 @@
+{
+  "key": "pr:1898",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Performance fix; the summaries are the same.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1898"
+    ]
+  }
+}
