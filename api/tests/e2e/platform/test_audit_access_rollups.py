@@ -183,3 +183,63 @@ async def test_building_an_hour_scans_the_log_by_time_not_by_workflow(db_session
     await db_session.rollback()
     assert "ix_audit_logs_workflow_timeline" not in plan
     assert "created_at >=" in plan
+
+
+@pytest.mark.e2e
+@pytest.mark.asyncio
+async def test_permission_evidence_survives_rebuild_and_outcome_changes(db_session):
+    from shared.workflow_conversion_access import recorded_permission_requirements
+    from src.models.orm.audit import AuditAccessRollup, AuditAccessRollupHour
+    from src.services.audit_access_rollups import recorded_permission_evidence
+
+    workflow_id = uuid4()
+    hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+    later_hour = hour + timedelta(hours=1)
+
+    def event(when, permission):
+        return AuditLog(
+            action="access.check",
+            created_at=when,
+            details={
+                "workflow_id": str(workflow_id),
+                "enforced": True,
+                "inputs": {"permission": permission},
+                "trace": {"steps": [
+                    {"key": "permission", "status": "passed", "facts": {}},
+                    {
+                        "key": "privileged_target", "status": "passed",
+                        "facts": {"permission": "privilegedaccess.readwrite"},
+                    },
+                ]},
+            },
+        )
+
+    expired = event(hour, "users.impersonate")
+    retained = event(later_hour, "executions.read.all")
+    db_session.add_all([expired, retained])
+    await db_session.flush()
+    assert await build_hour(db_session, hour)
+    db_session.add(AuditAccessRollupHour(hour_start=later_hour))
+    await db_session.flush()
+    db_session.add(AuditAccessRollup(
+        hour_start=later_hour,
+        workflow_id=str(workflow_id),
+        actions=[],
+        execution_ids=[],
+    ))
+    await db_session.flush()
+
+    cutoff = hour + timedelta(minutes=1)
+    expected = {"executions.read.all", "privilegedaccess.readwrite"}
+    assert await missing_hours(db_session, hour, later_hour, limit=1) == [later_hour]
+    assert set(await recorded_permission_evidence(db_session, workflow_id, cutoff)) == expected
+
+    assert await build_hour(db_session, later_hour)
+    assert set(await recorded_permission_evidence(db_session, workflow_id, cutoff)) == expected
+    assert await recorded_permission_requirements(db_session, workflow_id, window_days=30) == [
+        "executions.read.all", "privilegedaccess.readwrite", "users.impersonate",
+    ]
+
+    retained.outcome = "failure"
+    await db_session.flush()
+    assert await recorded_permission_evidence(db_session, workflow_id, cutoff) == []

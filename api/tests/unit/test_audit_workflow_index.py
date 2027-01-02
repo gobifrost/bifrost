@@ -74,29 +74,9 @@ def test_the_event_log_and_aggregate_drill_down_use_the_index_predicate() -> Non
     assert "(audit_logs.details ->> 'workflow_id') IS NULL" in drill_down(None)
 
 
-async def test_access_check_readers_use_the_index_predicate() -> None:
-    from shared.workflow_conversion_access import recorded_permission_requirements
-    from src.services.audit_access_rollups import _RECORDED_ACCESS
+def test_access_check_readers_use_the_index_predicate() -> None:
+    from src.services.audit_access_rollups import _RECORDED_ACCESS, _RECORDED_PERMISSION_EVIDENCE
 
-    assert "AND length(details->>'workflow_id') = 36" in _RECORDED_ACCESS.text
-
-    class Rows:
-        def __aiter__(self):
-            return self
-
-        async def __anext__(self):
-            raise StopAsyncIteration
-
-        async def close(self) -> None:
-            pass
-
-    class Session:
-        statement = None
-
-        async def stream_scalars(self, statement, **_):
-            Session.statement = statement
-            return Rows()
-
-    assert await recorded_permission_requirements(Session(), uuid4(), window_days=30) == []  # type: ignore[arg-type]
-    conversion = _sql(Session.statement)
-    assert NAMED in conversion and CANONICAL in conversion
+    for statement in (_RECORDED_ACCESS, _RECORDED_PERMISSION_EVIDENCE):
+        assert "details->>'workflow_id' = :workflow_id" in statement.text
+        assert "AND length(details->>'workflow_id') = 36" in statement.text

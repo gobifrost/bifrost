@@ -1,0 +1,12 @@
+{
+  "key": "pr:1901",
+  "classification": "omit",
+  "entry_ids": [],
+  "reason": "Routine performance fix for existing workflow permission analysis.",
+  "review": {
+    "status": "approved",
+    "evidence": [
+      "https://github.com/gobifrost/bifrost/pull/1901"
+    ]
+  }
+}
