@@ -39,12 +39,10 @@ import { useWorkloadIdentityChanges } from "@/hooks/useWorkloadIdentityChanges";
 import { copyToClipboard } from "@/lib/clipboard";
 import { TokenEndpointAuth, type TokenMethod } from "./TokenEndpointAuth";
 import { apiClient } from "@/lib/api-client";
-import { AsnParser, AsnSerializer } from "@peculiar/asn1-schema";
-import { Certificate } from "@peculiar/asn1-x509";
-import { CertificateExpiry } from "./CertificateExpiry";
+import { OAuthFieldLabel } from "./OAuthFieldLabel";
 import { toast } from "sonner";
 import type { components } from "@/lib/v1";
-import { PemFileInput } from "./PemFileInput";
+import { OAuthCertificateFields } from "./OAuthCertificateFields";
 
 type ConnectionRequest = components["schemas"]["CreateOAuthConnectionRequest"];
 
@@ -98,6 +96,7 @@ export interface OAuthProviderEditorProps {
 	/** Required to discover the Bifrost client identity for this integration. */
 	integrationId?: string;
 	manualRegistration?: string | undefined;
+	onGeneratingChange?: (generating: boolean) => void;
 	/** Lets a parent name the verification action while assertion auth is selected. */
 	onAssertionAuthenticationChange?: (selected: boolean) => void;
 }
@@ -150,6 +149,7 @@ export function OAuthProviderEditor({
 	personalOAuthEnabled = false,
 	integrationId,
 	manualRegistration,
+	onGeneratingChange,
 	onAssertionAuthenticationChange,
 }: OAuthProviderEditorProps) {
 	const computedInitial = useMemo<OAuthProviderData>(
@@ -187,7 +187,6 @@ export function OAuthProviderEditor({
 	const [isDiscoveringBifrostIdentity, setIsDiscoveringBifrostIdentity] =
 		useState(false);
 	const [generating, setGenerating] = useState(false);
-	const [uploadExisting, setUploadExisting] = useState(false);
 	const initialAuthentication = computedInitial.entra_object_id
 		? "entra"
 		: computedInitial.assertion_source_id
@@ -195,6 +194,11 @@ export function OAuthProviderEditor({
 			: computedInitial.token_endpoint_auth_method === "private_key_jwt"
 				? "private_key_jwt"
 				: "client_secret";
+	const canKeepSecret =
+		isEditMode &&
+		initialAuthentication === "client_secret" &&
+		computedInitial.oauth_flow_type !== "workload_identity" &&
+		computedInitial.token_endpoint_auth_method !== "none";
 	const [clientAuthentication, setClientAuthentication] = useState<
 		"client_secret" | "workload_jwt" | "private_key_jwt" | "entra"
 	>(initialAuthentication);
@@ -287,12 +291,20 @@ export function OAuthProviderEditor({
 		onAssertionAuthenticationChange?.(
 			data.oauth_flow_type === "client_credentials" &&
 				(clientAuthentication === "entra" ||
+					(clientAuthentication === "private_key_jwt" &&
+						Boolean(
+							data.private_key || data.certificate_draft_id,
+						) &&
+						!data.token_url.includes("{")) ||
 					(clientAuthentication === "workload_jwt" &&
 						Boolean(data.assertion_source_id))),
 		);
 	}, [
 		clientAuthentication,
 		data.assertion_source_id,
+		data.private_key,
+		data.certificate_draft_id,
+		data.token_url,
 		data.oauth_flow_type,
 		onAssertionAuthenticationChange,
 	]);
@@ -378,7 +390,9 @@ export function OAuthProviderEditor({
 					issue ||
 						(isEntra
 							? "Generate a certificate or upload an existing key and certificate."
-							: "Upload a private key before saving this connection."),
+							: integrationId
+								? "Generate a certificate or upload a private key before saving."
+								: "Upload a private key before saving this connection."),
 				);
 				return;
 			}
@@ -484,6 +498,52 @@ export function OAuthProviderEditor({
 	const isEntra =
 		data.oauth_flow_type === "client_credentials" &&
 		clientAuthentication === "entra";
+	const changeAuthentication = (
+		authentication: typeof clientAuthentication,
+	) => {
+		setClientAuthentication(authentication);
+		setFileIssues({});
+		setSubmitError(null);
+		setIdentitySourceError(null);
+		let settings: Partial<OAuthProviderData> = {};
+		if (authentication === "entra") {
+			settings = {
+				signing_algorithm: "PS256",
+				key_id: "",
+				assertion_audience: "",
+				audience: "",
+				token_url: computedInitial.entra_object_id
+					? computedInitial.token_url
+					: "",
+				scopes: computedInitial.entra_object_id
+					? computedInitial.scopes
+					: "https://graph.microsoft.com/.default",
+				entra_object_id: computedInitial.entra_object_id ?? null,
+			};
+		} else if (isEntra) {
+			settings = {
+				token_url: computedInitial.token_url,
+				scopes: computedInitial.scopes,
+				signing_algorithm: computedInitial.signing_algorithm,
+				audience: computedInitial.audience,
+				key_id: computedInitial.key_id,
+				assertion_audience: computedInitial.assertion_audience,
+			};
+		}
+		setData({
+			...data,
+			certificate_draft_id: null,
+			certificate: computedInitial.certificate,
+			entra_object_id: null,
+			assertion_source_id:
+				authentication === "workload_jwt"
+					? data.assertion_source_id
+					: null,
+			client_secret: "",
+			private_key: "",
+			...settings,
+		});
+	};
 	const savedObjectId =
 		computedInitial.client_id === data.client_id &&
 		computedInitial.token_url === data.token_url
@@ -493,65 +553,9 @@ export function OAuthProviderEditor({
 		isEntra &&
 		!savedObjectId &&
 		manualRegistration === data.client_id + "|" + data.token_url;
-	const showGenerator = !!integrationId && !uploadExisting;
-	const downloadPublicKey = async (format: "pem" | "jwks") => {
-		try {
-			const der = Uint8Array.from(
-				atob(data.certificate.replace(/-----[^-]+-----|\s/g, "")),
-				(c) => c.charCodeAt(0),
-			);
-			const spki = AsnSerializer.serialize(
-				AsnParser.parse(der, Certificate).tbsCertificate
-					.subjectPublicKeyInfo,
-			);
-			const link = document.createElement("a");
-			if (format === "pem") {
-				const body = btoa(String.fromCharCode(...new Uint8Array(spki)))
-					.match(/.{1,64}/g)
-					?.join("\n");
-				link.href =
-					"data:application/x-pem-file," +
-					encodeURIComponent(
-						"-----BEGIN PUBLIC KEY-----\n" +
-							body +
-							"\n-----END PUBLIC KEY-----\n",
-					);
-				link.download = "bifrost-public.pem";
-			} else {
-				const key = await crypto.subtle.importKey(
-					"spki",
-					spki,
-					{ name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-					true,
-					["verify"],
-				);
-				const { kty, n, e } = await crypto.subtle.exportKey("jwk", key);
-				const jwks = {
-					keys: [
-						{
-							kty,
-							n,
-							e,
-							use: "sig",
-							alg: data.signing_algorithm,
-							kid: data.key_id || undefined,
-						},
-					],
-				};
-				link.href =
-					"data:application/json," +
-					encodeURIComponent(JSON.stringify(jwks, null, 2));
-				link.download = "bifrost-jwks.json";
-			}
-			link.click();
-		} catch {
-			setSubmitError(
-				"Could not export the public key. Check the certificate and use a secure browser connection.",
-			);
-		}
-	};
 	const generateCertificate = async () => {
 		setGenerating(true);
+		onGeneratingChange?.(true);
 		setSubmitError(null);
 		try {
 			const { data: draft, error } = await apiClient.POST(
@@ -569,17 +573,50 @@ export function OAuthProviderEditor({
 			setSubmitError("Could not generate a certificate. Try again.");
 		} finally {
 			setGenerating(false);
+			onGeneratingChange?.(false);
 		}
 	};
 	const isPrivateKeyJwt =
 		data.oauth_flow_type === "client_credentials" &&
 		(clientAuthentication === "private_key_jwt" || isEntra);
 
+	const tokenUrlField = showEndpoints && (
+		<div className="space-y-2">
+			<OAuthFieldLabel
+				htmlFor="token_url"
+				help="The HTTPS token endpoint published by your provider. Bifrost sends token requests here."
+			>
+				{isAssertionAuthentication ? "Token Endpoint" : "Token URL *"}
+			</OAuthFieldLabel>
+			<Input
+				id="token_url"
+				value={data.token_url}
+				onChange={(e) =>
+					setData({
+						...data,
+						token_url: e.target.value,
+					})
+				}
+				placeholder="https://provider.com/oauth/token"
+				pattern="https://.*"
+				required
+
+				readOnly={isAssertionAuthentication}
+				disabled={disabled}
+			/>
+			{usesBifrostClientIdentity && (
+				<p className="text-xs leading-5 text-muted-foreground">
+					To use each organization’s mapping, replace the tenant in
+					both URLs with <code>{"{entity_id}"}</code>.
+				</p>
+			)}
+		</div>
+	);
 	return (
 		<form
 			id={formId}
 			onSubmit={handleSubmit}
-			className="space-y-5"
+			className="space-y-4"
 			data-testid="oauth-provider-editor"
 		>
 			{registeredUris.length > 0 && isAuthCode && (
@@ -643,68 +680,185 @@ export function OAuthProviderEditor({
 				</Alert>
 			)}
 
-			{flowTypeSwitchable && (
-				<div className="space-y-2">
-					<Label htmlFor="oauth_flow_type">OAuth Flow Type *</Label>
-					<Select
-						value={data.oauth_flow_type}
-						onValueChange={(value) => {
-							const oauthFlowType = value as OAuthFlowType;
-							setData({
-								...data,
-								oauth_flow_type: oauthFlowType,
-								private_key: "",
-								token_endpoint_auth_method:
-									"client_secret_post",
-								assertion_source_id:
-									oauthFlowType === "client_credentials"
-										? data.assertion_source_id
-										: null,
-							});
-							if (oauthFlowType !== "client_credentials") {
-								setClientAuthentication("client_secret");
-								setFileIssues({});
-								setSubmitError(null);
-								setIdentitySourceError(null);
-							}
-							if (oauthFlowType !== "authorization_code") {
-								clearDiscoveredClient();
-								setUsesBifrostClientIdentity(false);
-								setBifrostDiscoveryError(null);
-							}
-						}}
-						disabled={disabled}
-					>
-						<SelectTrigger
-							id="oauth_flow_type"
-							className="h-11 w-full rounded-[var(--bf-radius-control)]"
-						>
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							<SelectItem value="authorization_code">
-								Authorization Code (Interactive)
-							</SelectItem>
-							<SelectItem value="client_credentials">
-								Client Credentials (Service-to-Service)
-							</SelectItem>
-							{allowWorkloadIdentity && (
-								<SelectItem value="workload_identity">
-									SDK-Managed Workload Identity
-								</SelectItem>
+			{(flowTypeSwitchable ||
+				data.oauth_flow_type === "client_credentials") && (
+				<div
+					className={
+						flowTypeSwitchable &&
+						data.oauth_flow_type === "client_credentials"
+							? "grid gap-4 md:grid-cols-2"
+							: undefined
+					}
+				>
+					{flowTypeSwitchable && (
+						<div className="space-y-2">
+							<OAuthFieldLabel
+								htmlFor="oauth_flow_type"
+								help="Use Client Credentials for an app acting on its own. Authorization Code lets a user grant access. Workload Identity uses the runtime’s provider SDK."
+							>
+								OAuth Flow Type *
+							</OAuthFieldLabel>
+							<Select
+								value={data.oauth_flow_type}
+								onValueChange={(value) => {
+									const oauthFlowType =
+										value as OAuthFlowType;
+									setData({
+										...data,
+										oauth_flow_type: oauthFlowType,
+										certificate_draft_id: null,
+										certificate:
+											computedInitial.certificate,
+										entra_object_id: null,
+										...(isEntra
+											? {
+													token_url:
+														computedInitial.entra_object_id
+															? ""
+															: computedInitial.token_url,
+													scopes: computedInitial.entra_object_id
+														? ""
+														: computedInitial.scopes,
+												}
+											: {}),
+										private_key: "",
+										token_endpoint_auth_method:
+											"client_secret_post",
+										assertion_source_id:
+											oauthFlowType ===
+											"client_credentials"
+												? data.assertion_source_id
+												: null,
+									});
+									if (
+										oauthFlowType !== "client_credentials"
+									) {
+										setClientAuthentication(
+											"client_secret",
+										);
+										setFileIssues({});
+										setSubmitError(null);
+										setIdentitySourceError(null);
+									}
+									if (
+										oauthFlowType !== "authorization_code"
+									) {
+										clearDiscoveredClient();
+										setUsesBifrostClientIdentity(false);
+										setBifrostDiscoveryError(null);
+									}
+								}}
+								disabled={disabled || generating}
+							>
+								<SelectTrigger
+									id="oauth_flow_type"
+									className="w-full"
+								>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									<SelectItem value="authorization_code">
+										Authorization Code (Interactive)
+									</SelectItem>
+									<SelectItem value="client_credentials">
+										Client Credentials (Service-to-Service)
+									</SelectItem>
+									{allowWorkloadIdentity && (
+										<SelectItem value="workload_identity">
+											SDK-Managed Workload Identity
+										</SelectItem>
+									)}
+								</SelectContent>
+							</Select>
+							{data.oauth_flow_type !== "client_credentials" && (
+								<p className="text-xs leading-5 text-muted-foreground">
+									{isWorkloadIdentity
+										? "The workflow provider SDK uses the Bifrost host runtime identity."
+										: "Requires user authorization. Use for delegated permissions."}
+								</p>
 							)}
-						</SelectContent>
-					</Select>
-					<p className="text-xs leading-5 text-muted-foreground">
-						{isWorkloadIdentity
-							? "The workflow provider SDK uses the Bifrost host runtime identity."
-							: isAuthCode
-								? "Requires user authorization. Use for delegated permissions."
-								: "No user authorization required. Use for application permissions."}
-					</p>
+						</div>
+					)}
+					{data.oauth_flow_type === "client_credentials" && (
+						<div className="space-y-2">
+							<OAuthFieldLabel
+								htmlFor="client_authentication"
+								help="Use Client Secret for a shared secret, Microsoft Entra Certificate for automatic renewal in Azure, Private Key JWT for other signing keys, or Workload JWT for an identity managed by this deployment."
+							>
+								Client Authentication
+							</OAuthFieldLabel>
+							<Select
+								value={clientAuthentication}
+								onValueChange={(value) =>
+									changeAuthentication(
+										value as typeof clientAuthentication,
+									)
+								}
+								disabled={disabled || generating}
+							>
+								<SelectTrigger
+									id="client_authentication"
+									className="w-full"
+								>
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent position="popper" align="start">
+									<SelectItem value="client_secret">
+										Client Secret
+									</SelectItem>
+									{integrationId && (
+										<SelectItem value="entra">
+											Microsoft Entra Certificate
+										</SelectItem>
+									)}
+									<SelectItem value="private_key_jwt">
+										Private Key JWT (Certificate or Key
+										Pair)
+									</SelectItem>
+									<SelectItem
+										value="workload_jwt"
+										disabled={
+											!canSelectAssertionAuthentication
+										}
+									>
+										Workload JWT
+									</SelectItem>
+								</SelectContent>
+							</Select>
+							{isAssertionAuthentication && (
+								<p className="text-xs leading-5 text-muted-foreground">
+									Bifrost verifies this deployment-managed
+									identity before saving the connection.
+								</p>
+							)}
+							{!canSelectAssertionAuthentication &&
+								!isPrivateKeyJwt &&
+								(assertionSourcesQuery.isLoading ? (
+									<p className="text-sm text-muted-foreground">
+										Loading identity sources…
+									</p>
+								) : assertionSourcesQuery.isError ? (
+									<Alert variant="destructive">
+										<AlertDescription>
+											Could not load identity sources.
+											Client Secret remains available; try
+											again before switching
+											authentication methods.
+										</AlertDescription>
+									</Alert>
+								) : (
+									<p className="text-xs leading-5 text-muted-foreground">
+										No workload identities are available for
+										this connection.
+									</p>
+								))}
+							{!isAssertionAuthentication &&
+								!isPrivateKeyJwt &&
+								quickAddWorkloadIdentity}
+						</div>
+					)}
 				</div>
 			)}
-
 			{isWorkloadIdentity && (
 				<Alert className="border-[var(--bf-info)]/20 bg-[var(--bf-info-soft)]/60 text-foreground">
 					<Info className="h-4 w-4 text-[var(--bf-info)]" />
@@ -820,122 +974,6 @@ export function OAuthProviderEditor({
 				</div>
 			)}
 
-			{data.oauth_flow_type === "client_credentials" && (
-				<div className="space-y-2">
-					<Label htmlFor="client_authentication">
-						Client Authentication
-					</Label>
-					<Select
-						value={clientAuthentication}
-						onValueChange={(value) => {
-							const authentication =
-								value as typeof clientAuthentication;
-							setClientAuthentication(authentication);
-							setUploadExisting(false);
-							setFileIssues({});
-							setSubmitError(null);
-							setIdentitySourceError(null);
-							setData({
-								...data,
-								...(authentication === "entra"
-									? {
-											signing_algorithm: "PS256" as const,
-											key_id: "",
-											assertion_audience: "",
-											audience: "",
-											token_url:
-												computedInitial.entra_object_id
-													? computedInitial.token_url
-													: "",
-											scopes: computedInitial.entra_object_id
-												? computedInitial.scopes
-												: "https://graph.microsoft.com/.default",
-										}
-									: clientAuthentication === "entra"
-										? {
-												token_url:
-													computedInitial.token_url,
-												scopes: computedInitial.scopes,
-												signing_algorithm:
-													computedInitial.signing_algorithm,
-											}
-										: {}),
-								certificate_draft_id: null,
-								certificate: computedInitial.certificate,
-								entra_object_id:
-									authentication === "entra"
-										? (computedInitial.entra_object_id ??
-											"")
-										: null,
-								assertion_source_id:
-									authentication !== "workload_jwt"
-										? null
-										: data.assertion_source_id,
-								client_secret: "",
-								private_key: "",
-							});
-						}}
-						disabled={disabled || generating}
-					>
-						<SelectTrigger
-							id="client_authentication"
-							className="h-11 w-full rounded-[var(--bf-radius-control)]"
-						>
-							<SelectValue />
-						</SelectTrigger>
-						<SelectContent>
-							<SelectItem value="client_secret">
-								Client Secret
-							</SelectItem>
-							{integrationId && (
-								<SelectItem value="entra">
-									Microsoft Entra Certificate
-								</SelectItem>
-							)}
-							<SelectItem value="private_key_jwt">
-								Private Key JWT (Certificate or Key Pair)
-							</SelectItem>
-							<SelectItem
-								value="workload_jwt"
-								disabled={!canSelectAssertionAuthentication}
-							>
-								Workload JWT
-							</SelectItem>
-						</SelectContent>
-					</Select>
-					<p className="text-xs leading-5 text-muted-foreground">
-						{isAssertionAuthentication
-							? "Bifrost verifies this deployment-managed identity before saving the connection."
-							: isPrivateKeyJwt
-								? "Bifrost signs each request and renews access tokens. Workflows receive only the access token."
-								: "Use the client secret registered with your provider."}
-					</p>
-					{!canSelectAssertionAuthentication &&
-						!isPrivateKeyJwt &&
-						(assertionSourcesQuery.isLoading ? (
-							<p className="text-sm text-muted-foreground">
-								Loading identity sources…
-							</p>
-						) : assertionSourcesQuery.isError ? (
-							<Alert variant="destructive">
-								<AlertDescription>
-									Could not load identity sources. Client
-									Secret remains available; try again before
-									switching authentication methods.
-								</AlertDescription>
-							</Alert>
-						) : (
-							<p className="text-xs leading-5 text-muted-foreground">
-								No workload identities are available for this
-								connection.
-							</p>
-						))}
-					{!isAssertionAuthentication &&
-						!isPrivateKeyJwt &&
-						quickAddWorkloadIdentity}
-				</div>
-			)}
-
 			{isAssertionAuthentication && (
 				<div className="space-y-2">
 					<Label htmlFor="assertion_source_id">Identity Source</Label>
@@ -960,7 +998,7 @@ export function OAuthProviderEditor({
 					>
 						<SelectTrigger
 							id="assertion_source_id"
-							className="h-11 w-full rounded-[var(--bf-radius-control)]"
+							className="w-full"
 						>
 							<SelectValue placeholder="Select an identity source" />
 						</SelectTrigger>
@@ -1013,43 +1051,59 @@ export function OAuthProviderEditor({
 			{!usesBifrostClientIdentity && (
 				<div className="grid gap-4 md:grid-cols-2">
 					<div className="space-y-2">
-						<Label htmlFor="client_id">
-							Client ID{" "}
+						<OAuthFieldLabel
+							htmlFor="client_id"
+							help={
+								isEntra
+									? "In Microsoft Entra, open App registrations, select your app, and copy Application (client) ID from Overview."
+									: "The application identifier issued when you registered this client with your provider."
+							}
+						>
 							{isWorkloadIdentity
-								? "(optional)"
+								? "Client ID (optional)"
 								: isAssertionAuthentication
-									? ""
-									: "*"}
-						</Label>
+									? "Client ID"
+									: "Client ID *"}
+						</OAuthFieldLabel>
 						<Input
 							id="client_id"
 							value={data.client_id}
 							onChange={(e) =>
 								setData({
 									...data,
-									client_id: e.target.value,
+									client_id: isEntra
+										? e.target.value.trim()
+										: e.target.value,
 									entra_object_id: null,
 								})
 							}
-							placeholder="abc123..."
+							placeholder={
+								isEntra
+									? "Application (client) ID"
+									: "Registered client ID"
+							}
 							required={!isWorkloadIdentity}
-							className="h-11 font-mono text-xs"
+
 							readOnly={isAssertionAuthentication}
 							disabled={disabled}
 						/>
 					</div>
 
+					{isPrivateKeyJwt && !isEntra && tokenUrlField}
 					{isEntra && (
 						<div className="space-y-2">
-							<Label htmlFor="directory">
+							<OAuthFieldLabel
+								htmlFor="directory"
+								help="On the app registration’s Overview page, copy Directory (tenant) ID. Bifrost uses it to build the token URL for your tenant."
+							>
 								Directory (Tenant) ID *
-							</Label>
+							</OAuthFieldLabel>
 							<Input
 								required
 								id="directory"
-								className="h-11"
+
 								disabled={disabled}
-								placeholder="Tenant ID from Overview"
+								placeholder="Directory (tenant) ID"
 								value={data.token_url.split("/")[3] ?? ""}
 								onChange={(e) =>
 									setData({
@@ -1102,9 +1156,14 @@ export function OAuthProviderEditor({
 						(data.oauth_flow_type !== "authorization_code" ||
 							data.token_endpoint_auth_method !== "none") && (
 							<div className="space-y-2">
-								<Label htmlFor="client_secret">
-									Client Secret {!isEditMode && "*"}
-								</Label>
+								<OAuthFieldLabel
+									htmlFor="client_secret"
+									help="Use the secret value issued by your provider. The secret ID cannot be used to sign in."
+								>
+									{canKeepSecret
+										? "Client Secret"
+										: "Client Secret *"}
+								</OAuthFieldLabel>
 								<Input
 									id="client_secret"
 									type="password"
@@ -1116,22 +1175,20 @@ export function OAuthProviderEditor({
 										})
 									}
 									placeholder={
-										isEditMode
+										canKeepSecret
 											? "Leave empty to keep existing..."
 											: "Enter the client secret"
 									}
-									required={!isEditMode}
+									required={!canKeepSecret}
 									disabled={disabled}
 									className="h-11"
 								/>
-								<p className="text-xs leading-5 text-muted-foreground">
-									{isEditMode
-										? "Leave empty to keep the existing secret, or enter a new one to update"
-										: data.oauth_flow_type ===
-											  "client_credentials"
-											? "Required: Client credentials flow requires a client secret"
-											: "For an app without a secret, select Public Client (PKCE)."}
-								</p>
+								{isAuthCode && !canKeepSecret && (
+									<p className="text-xs leading-5 text-muted-foreground">
+										For an app without a secret, select
+										Public Client (PKCE).
+									</p>
+								)}
 							</div>
 						)}
 				</div>
@@ -1147,361 +1204,19 @@ export function OAuthProviderEditor({
 							setData({ ...data, tenant_id: e.target.value })
 						}
 						placeholder="tenant-id"
-						className="h-11 font-mono text-xs"
+
 						disabled={disabled}
 					/>
 				</div>
 			)}
-			{isPrivateKeyJwt && (
-				<div className="space-y-4">
-					{needsObjectId && (
-						<>
-							<div className="space-y-2">
-								<Label htmlFor="app-object">
-									Application Object ID *
-								</Label>
-								<Input
-									id="app-object"
-									autoFocus
-									required
-									disabled={disabled}
-									value={data.entra_object_id ?? ""}
-									onChange={(e) =>
-										setData({
-											...data,
-											entra_object_id:
-												e.target.value.trim(),
-										})
-									}
-									placeholder="Object ID from App registrations → Overview"
-									className="h-11"
-								/>
-								<p className="text-xs text-muted-foreground">
-									Bifrost could not look up the application.
-									Copy its Object ID from App registrations →
-									Overview to enable renewal.
-								</p>
-							</div>
-						</>
-					)}
-					{isEntra && (
-						<p className="text-sm text-muted-foreground">
-							Bifrost automatically renews the certificate 30 days
-							before expiry.
-						</p>
-					)}
-					{integrationId && (
-						<>
-							<div className="rounded-lg border p-4 space-y-3">
-								<div className="flex items-center justify-between gap-2">
-									<span className="text-sm font-medium">
-										Certificate
-									</span>
-									<Button
-										type="button"
-										size="sm"
-										variant="link"
-										disabled={disabled || generating}
-										onClick={() => {
-											setUploadExisting(!uploadExisting);
-											setFileIssues({});
-											setSubmitError(null);
-											setData({
-												...data,
-												private_key: "",
-												certificate_draft_id: null,
-												certificate:
-													computedInitial.certificate,
-											});
-										}}
-									>
-										{uploadExisting
-											? "Generate Instead"
-											: "Use Existing Certificate"}
-									</Button>
-								</div>
-								{!uploadExisting && (
-									<>
-										{data.certificate && (
-											<CertificateExpiry
-												pem={data.certificate}
-											/>
-										)}
-										<p className="text-sm text-muted-foreground">
-											{!isEntra
-												? data.certificate_draft_id
-													? "Register the public certificate or key with your provider and save within 30 minutes. Replace it manually before expiry."
-													: data.certificate
-														? "Register the public certificate or key with your provider. Certificate renewal is manual."
-														: data.has_private_key
-															? "Your private key is saved. Generate a replacement only when you’re ready to register it."
-															: "Bifrost keeps the private key encrypted. Register the public certificate or key with your provider."
-												: data.certificate_draft_id
-													? "Upload the .cer file in Entra under Certificates & secrets → Certificates, then verify within 30 minutes."
-													: data.certificate
-														? "The private key stays in Bifrost. Your current certificate remains active until a replacement is verified."
-														: "Bifrost keeps the private key encrypted. Upload only the public certificate to your Entra app."}
-										</p>
-										<div className="flex flex-wrap gap-2">
-											{data.certificate && (
-												<Button
-													type="button"
-													variant="outline"
-													asChild
-												>
-													<a
-														download={
-															isEntra
-																? "bifrost.cer"
-																: "bifrost.pem"
-														}
-														href={
-															!isEntra
-																? "data:application/x-pem-file," +
-																	encodeURIComponent(
-																		data.certificate,
-																	)
-																: "data:application/pkix-cert;base64," +
-																	data.certificate.replace(
-																		/-----[^-]+-----|\s/g,
-																		"",
-																	)
-														}
-													>
-														Download Certificate
-													</a>
-												</Button>
-											)}
-											<Button
-												type="button"
-												variant={
-													data.certificate
-														? "ghost"
-														: "outline"
-												}
-												disabled={
-													disabled || generating
-												}
-												onClick={generateCertificate}
-											>
-												{generating
-													? "Generating…"
-													: data.certificate ||
-														  data.has_private_key
-														? "Generate Replacement"
-														: "Generate Certificate"}
-											</Button>
-										</div>
-									</>
-								)}
-							</div>
-						</>
-					)}
-					{!showGenerator && (
-						<>
-							<div className="grid gap-4 md:grid-cols-2">
-								<PemFileInput
-									id="private_key"
-									label="Private Key *"
-									disabled={disabled}
-									configured={data.has_private_key}
-									onChange={(pem) => {
-										setData((current) => ({
-											...current,
-											private_key: pem,
-										}));
-										setSubmitError(null);
-									}}
-									onIssue={(issue) =>
-										setFileIssues((current) => ({
-											...current,
-											private_key: issue,
-										}))
-									}
-								/>
-								<PemFileInput
-									id="certificate"
-									label="Public Certificate"
-									disabled={disabled}
-									configured={!!data.certificate}
-									onRemove={() =>
-										setData((current) => ({
-											...current,
-											certificate: "",
-										}))
-									}
-									onChange={(pem) =>
-										setData((current) => ({
-											...current,
-											certificate: pem,
-										}))
-									}
-									onIssue={(issue) =>
-										setFileIssues((current) => ({
-											...current,
-											certificate: issue,
-										}))
-									}
-								/>
-							</div>
-							{data.certificate && (
-								<CertificateExpiry pem={data.certificate} />
-							)}
-							<p className="text-xs leading-5 text-muted-foreground">
-								{isEntra
-									? "Upload the private key and matching certificate registered in Entra."
-									: "Add the certificate for its thumbprint and expiry date, or use a key ID under Advanced."}{" "}
-								PEM files only, up to 64 KB each.
-							</p>
-						</>
-					)}
-					<details className="space-y-3">
-						<summary className="cursor-pointer text-sm font-medium">
-							Advanced
-						</summary>
-						{isEntra ? (
-							<div className="space-y-2">
-								<Label htmlFor="entra-scope">Scope</Label>
-								<Input
-									required
-									id="entra-scope"
-									value={data.scopes}
-									disabled={disabled}
-									onChange={(e) =>
-										setData({
-											...data,
-											scopes: e.target.value,
-										})
-									}
-								/>
-								<p className="text-xs text-muted-foreground">
-									Uses PS256, the certificate’s SHA-256
-									thumbprint and the tenant token URL. No key
-									ID is required.
-								</p>
-							</div>
-						) : (
-							<>
-								{data.certificate && (
-									<div className="flex gap-2 flex-wrap">
-										<Button
-											variant="outline"
-											type="button"
-											onClick={() =>
-												downloadPublicKey("pem")
-											}
-										>
-											Download Public Key
-										</Button>
-										<Button
-											variant="outline"
-											type="button"
-											onClick={() =>
-												downloadPublicKey("jwks")
-											}
-										>
-											Download JWKS
-										</Button>
-									</div>
-								)}
-								<div className="grid gap-4 md:grid-cols-2">
-									<div className="space-y-2">
-										<Label htmlFor="signing_algorithm">
-											Signing Algorithm
-										</Label>
-										<Select
-											value={data.signing_algorithm}
-											disabled={disabled}
-											onValueChange={(
-												value: OAuthProviderData["signing_algorithm"],
-											) =>
-												setData({
-													...data,
-													signing_algorithm: value,
-												})
-											}
-										>
-											<SelectTrigger
-												id="signing_algorithm"
-												className="h-11 w-full"
-											>
-												<SelectValue />
-											</SelectTrigger>
-											<SelectContent>
-												<SelectItem value="RS256">
-													RS256
-												</SelectItem>
-												<SelectItem value="PS256">
-													PS256
-												</SelectItem>
-											</SelectContent>
-										</Select>
-										<p className="text-xs leading-5 text-muted-foreground">
-											Use the algorithm registered with
-											your provider.
-										</p>
-									</div>
-									<div className="space-y-2">
-										<Label htmlFor="key_id">Key ID</Label>
-										<Input
-											id="key_id"
-											value={data.key_id}
-											disabled={disabled}
-											onChange={(event) =>
-												setData({
-													...data,
-													key_id: event.target.value,
-												})
-											}
-											placeholder="Provider's registered key ID"
-											className="h-11 font-mono text-xs"
-										/>
-										<p className="text-xs leading-5 text-muted-foreground">
-											Sent as the JWT kid header. A
-											certificate also supplies its
-											SHA-256 thumbprint.
-										</p>
-									</div>
-								</div>
-								<div className="space-y-2">
-									<Label htmlFor="assertion_audience">
-										Assertion Audience
-									</Label>
-									<Input
-										id="assertion_audience"
-										value={data.assertion_audience}
-										disabled={disabled}
-										onChange={(event) =>
-											setData({
-												...data,
-												assertion_audience:
-													event.target.value,
-											})
-										}
-										placeholder="Defaults to the resolved token URL"
-										className="h-11 font-mono text-xs"
-									/>
-									<p className="text-xs leading-5 text-muted-foreground">
-										Override only if your provider requires
-										a different assertion audience.
-									</p>
-								</div>
-							</>
-						)}
-					</details>
-				</div>
-			)}
-			{submitError && (
-				<Alert variant="destructive">
-					<AlertDescription>{submitError}</AlertDescription>
-				</Alert>
-			)}
-
 			{isAuthCode && showEndpoints && (
 				<div className="space-y-2">
-					<Label htmlFor="authorization_url">
+					<OAuthFieldLabel
+						htmlFor="authorization_url"
+						help="The HTTPS authorization endpoint where your provider asks the user to grant access."
+					>
 						Authorization URL *
-					</Label>
+					</OAuthFieldLabel>
 					<Input
 						id="authorization_url"
 						value={data.authorization_url ?? ""}
@@ -1514,54 +1229,31 @@ export function OAuthProviderEditor({
 						placeholder="https://provider.com/oauth/authorize"
 						pattern="https://.*"
 						required
-						className="h-11 font-mono text-xs"
+
 						disabled={disabled}
 					/>
 				</div>
 			)}
 
 			{!isWorkloadIdentity && !isEntra && (
-				<>
-					{showEndpoints && (
-						<div className="space-y-2">
-							<Label htmlFor="token_url">
-								{isAssertionAuthentication
-									? "Token Endpoint"
-									: "Token URL *"}
-							</Label>
-							<Input
-								id="token_url"
-								value={data.token_url}
-								onChange={(e) =>
-									setData({
-										...data,
-										token_url: e.target.value,
-									})
-								}
-								placeholder="https://provider.com/oauth/token"
-								pattern="https://.*"
-								required
-								className="h-11 font-mono text-xs"
-								readOnly={isAssertionAuthentication}
-								disabled={disabled}
-							/>
-							{usesBifrostClientIdentity && (
-								<p className="text-xs leading-5 text-muted-foreground">
-									To use each organization’s mapping, replace
-									the tenant in both URLs with{" "}
-									<code>{"{entity_id}"}</code>.
-								</p>
-							)}
-						</div>
-					)}
-
+				<div
+					className={
+						isPrivateKeyJwt
+							? "grid gap-4 md:grid-cols-2"
+							: "space-y-4"
+					}
+				>
+					{!isPrivateKeyJwt && tokenUrlField}
 					{!isAssertionAuthentication && (
 						<div className="space-y-2">
-							<Label htmlFor="audience">
+							<OAuthFieldLabel
+								htmlFor="audience"
+								help="The target API identifier sent with token requests. Leave blank unless your provider requires it."
+							>
 								{usesBifrostClientIdentity
 									? "OAuth Resource URL (Optional)"
 									: "Audience"}
-							</Label>
+							</OAuthFieldLabel>
 							<Input
 								id="audience"
 								value={data.audience ?? ""}
@@ -1572,23 +1264,30 @@ export function OAuthProviderEditor({
 									})
 								}
 								placeholder="https://api.example.com"
-								className="h-11 font-mono text-xs"
+
 								disabled={disabled}
 							/>
-							<p className="text-xs leading-5 text-muted-foreground">
-								{usesBifrostClientIdentity
-									? "Optional target API resource URL sent with token requests."
-									: "Target API identifier sent with token requests. Required by some providers."}
-							</p>
+							{!isPrivateKeyJwt && (
+								<p className="text-xs leading-5 text-muted-foreground">
+									{usesBifrostClientIdentity
+										? "Optional target API resource URL sent with token requests."
+										: "Target API identifier sent with token requests. Required by some providers."}
+								</p>
+							)}
 						</div>
 					)}
 
 					<div className="space-y-2">
-						<Label htmlFor="scopes">
+						<OAuthFieldLabel
+							htmlFor="scopes"
+							help="Permissions to request for this API. Separate values with spaces or commas. Leave blank to request the provider’s defaults."
+						>
 							{isAssertionAuthentication
 								? "Scope"
-								: "Scopes (comma or space separated)"}
-						</Label>
+								: isPrivateKeyJwt
+									? "Scopes"
+									: "Scopes (comma or space separated)"}
+						</OAuthFieldLabel>
 						<Textarea
 							id="scopes"
 							value={data.scopes}
@@ -1596,19 +1295,76 @@ export function OAuthProviderEditor({
 								setData({ ...data, scopes: e.target.value })
 							}
 							placeholder="read write"
-							rows={isAssertionAuthentication ? 1 : 2}
-							className="font-mono text-xs"
+							rows={
+								isAssertionAuthentication || isPrivateKeyJwt
+									? 1
+									: 2
+							}
+							className={isPrivateKeyJwt ? "min-h-10" : undefined}
 							readOnly={isAssertionAuthentication}
 							disabled={disabled}
 						/>
-						{!isAssertionAuthentication && (
+						{!isAssertionAuthentication && !isPrivateKeyJwt && (
 							<p className="text-xs leading-5 text-muted-foreground">
 								OAuth permissions to request. Leave empty for
 								default scopes.
 							</p>
 						)}
 					</div>
-				</>
+				</div>
+			)}
+			{isPrivateKeyJwt && (
+				<div className="space-y-4">
+					{needsObjectId && (
+						<div className="space-y-2">
+							<OAuthFieldLabel
+								htmlFor="app-object"
+								help="Use the Object ID from App registrations → Overview. The enterprise application has a different Object ID."
+							>
+								Application Object ID *
+							</OAuthFieldLabel>
+							<Input
+								id="app-object"
+								autoFocus
+								required
+								disabled={disabled}
+								value={data.entra_object_id ?? ""}
+								onChange={(e) =>
+									setData({
+										...data,
+										entra_object_id: e.target.value.trim(),
+									})
+								}
+								placeholder="Object ID from App registrations → Overview"
+								className="h-11"
+							/>
+							<p className="text-xs text-muted-foreground">
+								Bifrost could not look up the application. Copy
+								its Object ID from App registrations → Overview
+								to enable renewal.
+							</p>
+						</div>
+					)}
+
+					<OAuthCertificateFields
+						key={clientAuthentication}
+						data={data}
+						setData={setData}
+						savedCertificate={computedInitial.certificate}
+						isEntra={isEntra}
+						canGenerate={Boolean(integrationId)}
+						generating={generating}
+						disabled={disabled}
+						onGenerate={generateCertificate}
+						setFileIssues={setFileIssues}
+						setSubmitError={setSubmitError}
+					/>
+				</div>
+			)}
+			{submitError && (
+				<Alert variant="destructive">
+					<AlertDescription>{submitError}</AlertDescription>
+				</Alert>
 			)}
 		</form>
 	);

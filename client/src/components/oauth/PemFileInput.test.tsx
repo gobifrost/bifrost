@@ -6,10 +6,11 @@ describe("PemFileInput", () => {
 	it("reads a selected PEM without displaying its contents", async () => {
 		const onChange = vi.fn();
 		const pem =
-			"-----BEGIN PRIVATE KEY-----\nprivate-content\n-----END PRIVATE KEY-----";
+			"-----BEGIN PRIVATE KEY-----\nprivateContent\n-----END PRIVATE KEY-----";
 		const { user } = renderWithProviders(
 			<PemFileInput
-				id="key"
+				id="private_key"
+				help="Private key in PEM format."
 				label="Private Key"
 				onChange={onChange}
 				onIssue={vi.fn()}
@@ -21,13 +22,14 @@ describe("PemFileInput", () => {
 		);
 		await waitFor(() => expect(onChange).toHaveBeenCalledWith(pem));
 		expect(screen.getByRole("status")).toHaveTextContent("credential.pem");
-		expect(screen.queryByText(/private-content/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/privateContent/)).not.toBeInTheDocument();
 	});
 
 	it("opens the picker from the whole drop zone by click or keyboard", async () => {
 		const { user } = renderWithProviders(
 			<PemFileInput
-				id="key"
+				id="private_key"
+				help="Private key in PEM format."
 				label="Private Key"
 				onChange={vi.fn()}
 				onIssue={vi.fn()}
@@ -48,7 +50,8 @@ describe("PemFileInput", () => {
 			"-----BEGIN CERTIFICATE-----\npublic\n-----END CERTIFICATE-----";
 		renderWithProviders(
 			<PemFileInput
-				id="cert"
+				id="certificate"
+				help="Certificate in PEM format."
 				label="Public Certificate"
 				onChange={onChange}
 				onIssue={vi.fn()}
@@ -61,7 +64,7 @@ describe("PemFileInput", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Drop file here");
 		fireEvent.dragLeave(zone);
 		expect(screen.getByRole("status")).toHaveTextContent(
-			"Drop a PEM file here",
+			"Drop a certificate here",
 		);
 		fireEvent.drop(zone, {
 			dataTransfer: { files: [new File([pem], "certificate.pem")] },
@@ -74,7 +77,8 @@ describe("PemFileInput", () => {
 		const onIssue = vi.fn();
 		const { user } = renderWithProviders(
 			<PemFileInput
-				id="key"
+				id="private_key"
+				help="Private key in PEM format."
 				label="Private Key"
 				onChange={onChange}
 				onIssue={onIssue}
@@ -95,7 +99,8 @@ describe("PemFileInput", () => {
 		const onChange = vi.fn();
 		renderWithProviders(
 			<PemFileInput
-				id="key"
+				id="private_key"
+				help="Private key in PEM format."
 				label="Private Key"
 				configured
 				onChange={onChange}
@@ -112,7 +117,8 @@ describe("PemFileInput", () => {
 		const onChange = vi.fn();
 		const { user } = renderWithProviders(
 			<PemFileInput
-				id="key"
+				id="private_key"
+				help="Private key in PEM format."
 				label="Private Key"
 				onChange={onChange}
 				onIssue={vi.fn()}
@@ -123,7 +129,7 @@ describe("PemFileInput", () => {
 			new File(["sensitive-invalid-input"], "invalid.pem"),
 		);
 		expect(await screen.findByRole("alert")).toHaveTextContent(
-			"Choose a PEM file",
+			"Choose an unencrypted RSA private key",
 		);
 		expect(
 			screen.queryByText(/sensitive-invalid-input/),
@@ -131,11 +137,73 @@ describe("PemFileInput", () => {
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
+	it("rejects a private key dropped into the public certificate box", async () => {
+		const onChange = vi.fn();
+		const onIssue = vi.fn();
+		renderWithProviders(
+			<PemFileInput
+				id="certificate"
+				label="Public Certificate"
+				help="Public PEM."
+				onChange={onChange}
+				onIssue={onIssue}
+			/>,
+		);
+		fireEvent.drop(
+			screen.getByRole("button", { name: "Choose Public Certificate" }),
+			{
+				dataTransfer: {
+					files: [
+						new File(
+							[
+								"-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----",
+							],
+							"wrong.pem",
+						),
+					],
+				},
+			},
+		);
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"single public certificate",
+		);
+		expect(onIssue).toHaveBeenLastCalledWith(
+			"Choose a single public certificate in PEM or DER format.",
+		);
+		expect(onChange).not.toHaveBeenCalled();
+		expect(screen.queryByText(/secret/)).toBeNull();
+	});
+
+	it("rejects a binary file that is not a complete X.509 certificate", async () => {
+		const onChange = vi.fn();
+		const { user } = renderWithProviders(
+			<PemFileInput
+				id="certificate"
+				label="Public Certificate"
+				help="Certificate"
+				onChange={onChange}
+				onIssue={vi.fn()}
+			/>,
+		);
+		await user.upload(
+			screen.getByLabelText("Public Certificate"),
+			new File(
+				[new Uint8Array([0x30, 0x03, 0x02, 0x01, 0x00])],
+				"invalid.cer",
+			),
+		);
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"PEM or DER",
+		);
+		expect(onChange).not.toHaveBeenCalled();
+	});
+
 	it("removes a selected public certificate and clears the filename", async () => {
 		const onRemove = vi.fn();
 		const { user } = renderWithProviders(
 			<PemFileInput
-				id="cert"
+				id="certificate"
+				help="Certificate in PEM format."
 				label="Public Certificate"
 				onChange={vi.fn()}
 				onIssue={vi.fn()}
@@ -144,13 +212,20 @@ describe("PemFileInput", () => {
 		);
 		await user.upload(
 			screen.getByLabelText("Public Certificate"),
-			new File(["-----BEGIN CERTIFICATE-----\npublic"], "public.pem"),
+			new File(
+				[
+					"-----BEGIN CERTIFICATE-----\npublic\n-----END CERTIFICATE-----",
+				],
+				"public.pem",
+			),
 		);
 		await screen.findByText("public.pem");
 		await user.click(
 			screen.getByRole("button", { name: "Remove Certificate" }),
 		);
 		expect(onRemove).toHaveBeenCalledOnce();
-		expect(screen.getByRole("status")).toHaveTextContent("Drop a PEM file");
+		expect(screen.getByRole("status")).toHaveTextContent(
+			"Drop a certificate",
+		);
 	});
 });

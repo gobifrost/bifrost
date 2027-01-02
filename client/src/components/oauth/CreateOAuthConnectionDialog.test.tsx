@@ -231,7 +231,9 @@ describe("CreateOAuthConnectionDialog", () => {
 	});
 
 	it("keeps commas within registered OAuth scopes when saving Workload JWT", async () => {
-		const updateMutation = vi.fn().mockResolvedValue({ integration_id: "int-1" });
+		const updateMutation = vi
+			.fn()
+			.mockResolvedValue({ integration_id: "int-1" });
 		mockUseOAuthConnection.mockReturnValue({
 			data: {
 				oauth_flow_type: "client_credentials",
@@ -257,16 +259,22 @@ describe("CreateOAuthConnectionDialog", () => {
 			/>,
 		);
 
-		await user.click(screen.getByRole("button", { name: "Save Current Identity" }));
+		await user.click(
+			screen.getByRole("button", { name: "Save Current Identity" }),
+		);
 
 		expect(updateMutation).toHaveBeenCalledWith({
 			params: { path: { connection_name: "connection-1" } },
-			body: expect.objectContaining({ scopes: ["reports.read,all", "reports.write"] }),
+			body: expect.objectContaining({
+				scopes: ["reports.read,all", "reports.write"],
+			}),
 		});
 	});
 
 	it("explicitly clears an existing assertion source when switching to Client Secret", async () => {
-		const updateMutation = vi.fn().mockResolvedValue({ integration_id: "int-1" });
+		const updateMutation = vi
+			.fn()
+			.mockResolvedValue({ integration_id: "int-1" });
 		mockUseOAuthConnection.mockReturnValue({
 			data: {
 				oauth_flow_type: "client_credentials",
@@ -414,7 +422,8 @@ describe("CreateOAuthConnectionDialog", () => {
 		mockUseCreateOAuthConnection.mockReturnValue({
 			mutateAsync: vi.fn().mockRejectedValue({
 				error: "validation_error",
-				message: "certificate does not match private_key",
+				message:
+					"The certificate does not match the private key. Choose a matching pair.",
 			}),
 			isPending: false,
 		});
@@ -427,7 +436,7 @@ describe("CreateOAuthConnectionDialog", () => {
 		);
 		await user.click(screen.getByRole("button", { name: "Submit" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent(
-			"certificate does not match private_key",
+			"The certificate does not match the private key. Choose a matching pair.",
 		);
 	});
 

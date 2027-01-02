@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { X509Certificate } from "node:crypto";
 import { test, expect } from "./fixtures/api-fixture";
 
 test("an operator configures private key JWT and edits it without retrieving the key", async ({
@@ -32,6 +33,20 @@ test("an operator configures private key JWT and edits it without retrieving the
 	const privateKey = pair.slice(0, boundary);
 	const certificate = pair.slice(boundary);
 	try {
+		const registration = await fetch(
+			"http://scheduler-fixtures:8080/oauth/public-keys",
+			{
+				method: "POST",
+				body: JSON.stringify({
+					client_id: "inventory-service",
+					public_key: new X509Certificate(
+						certificate,
+					).publicKey.export({ type: "spki", format: "pem" }),
+				}),
+			},
+		);
+		expect(registration.status).toBe(201);
+		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.goto(`/integrations/${integration.id}`);
 		await page.getByRole("button", { name: /Default OAuth:/ }).click();
 		await page
@@ -44,13 +59,20 @@ test("an operator configures private key JWT and edits it without retrieving the
 				name: "Client Credentials (Service-to-Service)",
 			})
 			.click();
-		await dialog
-			.getByRole("combobox", { name: "Client Authentication" })
-			.click();
+		const authMethod = dialog.getByRole("combobox", {
+			name: "Client Authentication",
+		});
+		await expect(authMethod).toBeVisible();
+		await authMethod.click();
+		await expect(page.getByRole("option")).toHaveText([
+			"Client Secret",
+			"Microsoft Entra Certificate",
+			"Private Key JWT (Certificate or Key Pair)",
+			"Workload JWT",
+		]);
 		await page
 			.getByRole("option", { name: "Microsoft Entra Certificate" })
 			.click();
-		await page.setViewportSize({ width: 1440, height: 1050 });
 		await dialog
 			.getByLabel(/Client ID/)
 			.fill("11111111-1111-4111-8111-111111111111");
@@ -69,19 +91,39 @@ test("an operator configures private key JWT and edits it without retrieving the
 			dialog.getByRole("button", { name: "Verify and Save" }),
 		).toBeVisible();
 		await testInfo.attach("entra-setup", {
-			body: await dialog.screenshot(),
+			body: await dialog.screenshot({ animations: "disabled" }),
 			contentType: "image/png",
 		});
 		await dialog
-			.getByRole("combobox", { name: "Client Authentication" })
-			.click();
+			.getByRole("button", { name: "Help for Directory (Tenant) ID" })
+			.hover();
+		await expect(page.getByRole("tooltip")).toContainText("token URL");
+		await testInfo.attach("entra-help", {
+			body: await dialog.screenshot({ animations: "disabled" }),
+			contentType: "image/png",
+		});
+		await dialog.getByRole("button", { name: "Discard Draft" }).click();
+		const clip = await dialog.boundingBox();
+		await authMethod.click();
+		await expect(
+			page.getByRole("option", { name: "Workload JWT" }),
+		).toBeVisible();
+		await testInfo.attach("authentication-choices", {
+			body: await page.screenshot({
+				clip: clip!,
+				animations: "disabled",
+			}),
+			contentType: "image/png",
+		});
 		await page
 			.getByRole("option", {
 				name: "Private Key JWT (Certificate or Key Pair)",
 			})
 			.click();
-		await page.setViewportSize({ width: 1440, height: 1500 });
 		await dialog.getByLabel(/Client ID/).fill("inventory-service");
+		await dialog
+			.getByLabel("Token URL *", { exact: true })
+			.fill("https://fixture-oauth.example.test/private-key/token");
 		await dialog
 			.getByRole("button", { name: "Generate Certificate" })
 			.click();
@@ -89,10 +131,14 @@ test("an operator configures private key JWT and edits it without retrieving the
 			dialog.getByRole("link", { name: "Download Certificate" }),
 		).toHaveAttribute("download", "bifrost.pem");
 		await testInfo.attach("generic-setup", {
-			body: await dialog.screenshot(),
+			body: await dialog.screenshot({ animations: "disabled" }),
 			contentType: "image/png",
 		});
 		await dialog.getByText("Advanced", { exact: true }).click();
+		await testInfo.attach("generic-advanced", {
+			body: await dialog.screenshot({ animations: "disabled" }),
+			contentType: "image/png",
+		});
 		for (const name of ["Download Public Key", "Download JWKS"]) {
 			const download = page.waitForEvent("download");
 			await dialog.getByRole("button", { name }).click();
@@ -104,36 +150,39 @@ test("an operator configures private key JWT and edits it without retrieving the
 			);
 		}
 		await dialog.getByText("Advanced", { exact: true }).click();
+		await dialog.getByRole("button", { name: "Discard Draft" }).click();
 		await dialog
 			.getByRole("button", { name: "Use Existing Certificate" })
 			.click();
-		await dialog
-			.getByLabel("Private Key *", { exact: true })
-			.setInputFiles({
+		await dialog.getByRole("button", { name: "Choose Private Key" }).drop({
+			files: {
 				name: "service-key.pem",
 				mimeType: "application/x-pem-file",
 				buffer: Buffer.from(privateKey),
-			});
+			},
+		});
 		await expect(
 			dialog.getByText("service-key.pem", { exact: true }),
 		).toBeVisible();
 		await dialog
-			.getByLabel("Public Certificate", { exact: true })
-			.setInputFiles({
-				name: "service-certificate.pem",
-				mimeType: "application/x-pem-file",
-				buffer: Buffer.from(certificate),
+			.getByRole("button", { name: "Choose Public Certificate" })
+			.drop({
+				files: {
+					name: "service-certificate.cer",
+					mimeType: "application/pkix-cert",
+					buffer: new X509Certificate(certificate).raw,
+				},
 			});
 		await expect(dialog.getByText(/Certificate expires/)).toBeVisible();
 		await dialog
-			.getByLabel("Token URL *", { exact: true })
-			.fill("https://issuer.example/token");
+			.getByRole("heading", { name: "Configure OAuth for Integration" })
+			.hover();
 		await testInfo.attach("private-key-jwt-form", {
-			body: await dialog.screenshot(),
+			body: await dialog.screenshot({ animations: "disabled" }),
 			contentType: "image/png",
 		});
 		await dialog
-			.getByRole("button", { name: "Create Connection", exact: true })
+			.getByRole("button", { name: "Verify and Save", exact: true })
 			.click();
 		await expect(dialog).not.toBeVisible();
 
@@ -144,9 +193,12 @@ test("an operator configures private key JWT and edits it without retrieving the
 		const detail = await saved.json();
 		expect(detail.token_endpoint_auth_method).toBe("private_key_jwt");
 		expect(detail.has_private_key).toBe(true);
+		expect(detail.status).toBe("completed");
 		expect(detail.private_key).toBeUndefined();
 		expect(JSON.stringify(detail)).not.toContain("BEGIN PRIVATE KEY");
-		await page.getByRole("button", { name: /Default OAuth:/ }).click();
+		await page
+			.getByRole("button", { name: "Default OAuth: Connected" })
+			.click();
 		await page.getByRole("button", { name: "Edit", exact: true }).click();
 		await expect(
 			dialog.getByRole("combobox", { name: "Client Authentication" }),
@@ -173,8 +225,11 @@ test("an operator configures private key JWT and edits it without retrieving the
 				}),
 			);
 		expect(certBox).toEqual(keyBox);
+		await dialog
+			.getByRole("heading", { name: "Edit OAuth Connection" })
+			.hover();
 		await testInfo.attach("private-key-jwt-edit", {
-			body: await dialog.screenshot(),
+			body: await dialog.screenshot({ animations: "disabled" }),
 			contentType: "image/png",
 		});
 		await page.setViewportSize({ width: 390, height: 844 });
@@ -189,14 +244,20 @@ test("an operator configures private key JWT and edits it without retrieving the
 				() => document.documentElement.scrollWidth <= window.innerWidth,
 			),
 		).toBe(true);
+		await certZone.scrollIntoViewIfNeeded();
+		await expect(keyZone).toBeInViewport();
+		await expect(certZone).toBeInViewport();
 		await testInfo.attach("private-key-jwt-mobile-edit", {
-			body: await dialog.screenshot(),
+			body: await dialog.screenshot({ animations: "disabled" }),
 			contentType: "image/png",
 		});
 		await dialog
 			.getByRole("button", { name: "Update Connection", exact: true })
 			.click();
 		await expect(dialog).not.toBeVisible();
+		await expect(
+			page.getByRole("button", { name: "Default OAuth: Connected" }),
+		).toBeVisible();
 	} finally {
 		await api.delete(`/api/oauth/connections/${encodeURIComponent(name)}`);
 		await api.delete(`/api/integrations/${integration.id}`);

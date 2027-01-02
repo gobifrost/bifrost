@@ -16,7 +16,7 @@ function readExpiry(pem: string) {
 }
 
 export function CertificateExpiry(
-	props: { pem: string } | { expiresAt: string },
+	props: ({ pem: string } | { expiresAt: string }) & { automatic?: boolean },
 ) {
 	const [now] = useState(Date.now);
 	let expiry: Date;
@@ -31,7 +31,9 @@ export function CertificateExpiry(
 		);
 	}
 	const remaining = expiry.getTime() - now;
+	const expired = remaining <= 0;
 	const soon = remaining <= 30 * 86400000;
+	const daysLeft = Math.ceil(remaining / 86400000);
 	const date = expiry.toLocaleDateString(undefined, { dateStyle: "medium" });
 	return (
 		<p
@@ -44,11 +46,14 @@ export function CertificateExpiry(
 		>
 			{soon && <AlertTriangle className="mt-0.5 size-4 shrink-0" />}
 			<span>
-				Certificate {remaining <= 0 ? "expired" : "expires"} {date}.
+				Certificate {expired ? "expired" : "expires"} {date}.
+				{expired && " Replace it now."}
 				{soon &&
-					(remaining <= 0
-						? " Replace it now."
-						: " Replace it before it expires.")}
+					!expired &&
+					!props.automatic &&
+					(daysLeft === 1
+						? " Less than a day left to replace it."
+						: ` ${daysLeft} days left to replace it.`)}
 			</span>
 		</p>
 	);

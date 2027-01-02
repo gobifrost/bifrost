@@ -1,3 +1,4 @@
+import { getErrorMessage } from "@/lib/api-error";
 import { isObjectIdRequired } from "./entraLookup";
 import { useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
@@ -64,12 +65,14 @@ export function CreateOAuthConnectionDialog({
 		error: unknown;
 		refetch: () => Promise<unknown>;
 	};
+	const [generating, setGenerating] = useState(false);
 	const [manualRegistration, setManualRegistration] = useState<string>();
 	const [submitError, setSubmitError] = useState<string | null>(null);
 	const [usesAssertionAuthentication, setUsesAssertionAuthentication] =
 		useState(false);
 
 	if (!open && manualRegistration) setManualRegistration(undefined);
+	if (!open && submitError) setSubmitError(null);
 	const initialValues = useMemo<
 		Partial<OAuthProviderData> | undefined
 	>(() => {
@@ -111,16 +114,6 @@ export function CreateOAuthConnectionDialog({
 
 	const redirectUri = `${window.location.origin}/oauth/callback/${integrationId}`;
 
-	const getErrorMessage = (error: unknown, fallback: string) =>
-		typeof error === "object" && error !== null && "detail" in error
-			? String((error as { detail: unknown }).detail)
-			: typeof error === "object" &&
-				  error !== null &&
-				  "message" in error &&
-				  typeof error.message === "string"
-				? error.message
-				: fallback;
-
 	const normalizeScopesForUpdate = (
 		scopes: string,
 		usesAssertion: boolean,
@@ -160,10 +153,14 @@ export function CreateOAuthConnectionDialog({
 					client_secret: data.client_secret || null,
 					authorization_url: data.authorization_url || null,
 					token_url: data.token_url || null,
-					scopes: normalizeScopesForUpdate(
-						data.scopes,
-						Boolean(data.assertion_source_id),
-					),
+					scopes:
+						normalizeScopesForUpdate(
+							data.scopes,
+							Boolean(data.assertion_source_id),
+						) ??
+						(data.token_endpoint_auth_method === "private_key_jwt"
+							? []
+							: null),
 					audience: data.audience || null,
 					...(data.oauth_flow_type === "workload_identity"
 						? { tenant_id: data.tenant_id || null }
@@ -189,7 +186,7 @@ export function CreateOAuthConnectionDialog({
 					token_url: data.token_url || null,
 					scopes: data.scopes,
 					integration_id: integrationId,
-					audience: data.audience ?? "",
+					audience: data.audience || null,
 					...(data.oauth_flow_type === "workload_identity"
 						? { tenant_id: data.tenant_id || null }
 						: {}),
@@ -231,7 +228,7 @@ export function CreateOAuthConnectionDialog({
 			}}
 		>
 			<DialogContent
-				className={`flex max-h-[calc(100dvh-1rem)] flex-col ${notes ? "w-[min(70rem,calc(100vw-1rem))]" : "w-[min(56rem,calc(100vw-1rem))]"} max-w-none overflow-hidden rounded-[var(--bf-radius-surface)] p-0`}
+				className={`flex max-h-[calc(100dvh-1rem)] flex-col gap-0 ${notes ? "w-[min(70rem,calc(100vw-1rem))]" : "w-[min(56rem,calc(100vw-1rem))]"} max-w-none overflow-hidden p-0`}
 				showCloseButton={!isPending}
 				onEscapeKeyDown={(event) => {
 					if (isPending) event.preventDefault();
@@ -241,13 +238,13 @@ export function CreateOAuthConnectionDialog({
 				}}
 			>
 				<div className="shrink-0 border-b border-border/70 px-4 py-4 sm:px-6">
-					<DialogHeader className="space-y-2">
-						<DialogTitle className="pr-10 text-base font-semibold [overflow-wrap:anywhere] sm:text-lg">
+					<DialogHeader className="gap-1 pr-10">
+						<DialogTitle>
 							{isEditMode
 								? "Edit OAuth Connection"
 								: "Configure OAuth for Integration"}
 						</DialogTitle>
-						<DialogDescription className="text-sm leading-6 text-muted-foreground">
+						<DialogDescription>
 							{isEditMode
 								? instanceContext
 									? `Update OAuth 2.0 connection details for ${instanceContext}.`
@@ -256,10 +253,10 @@ export function CreateOAuthConnectionDialog({
 						</DialogDescription>
 					</DialogHeader>
 				</div>
-				<div className="min-h-0 flex-1 overflow-y-auto">
+				<div className="min-h-0 overflow-y-auto">
 					{isLoadingExisting ? (
 						<div className="px-4 py-6 sm:px-6">
-							<div className="flex items-center gap-3 rounded-[var(--bf-radius-surface)] border border-border bg-muted/20 px-4 py-3 text-sm text-muted-foreground">
+							<div className="flex items-center gap-3 rounded-lg border border-border bg-muted/20 px-4 py-3 text-sm text-muted-foreground">
 								<Loader2
 									aria-hidden="true"
 									className="size-4 animate-spin motion-reduce:animate-none"
@@ -301,6 +298,7 @@ export function CreateOAuthConnectionDialog({
 									initialValues={initialValues}
 									onSubmit={handleSubmit}
 									manualRegistration={manualRegistration}
+									onGeneratingChange={setGenerating}
 									redirectUri={redirectUri}
 									isEditMode={isEditMode}
 									allowWorkloadIdentity
@@ -344,7 +342,7 @@ export function CreateOAuthConnectionDialog({
 							<Button
 								type="submit"
 								form={FORM_ID}
-								disabled={isPending}
+								disabled={isPending || generating}
 								className="min-h-11 w-full sm:w-auto"
 							>
 								{usesAssertionAuthentication

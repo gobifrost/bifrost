@@ -37,6 +37,7 @@ function renderOverview(overrides: Partial<IntegrationOverviewProps> = {}) {
 		canUseAuthCodeFlow: true,
 		isAuthorizePending: false,
 		isRefreshPending: false,
+		canRefreshDefault: true,
 		canManageDefinitions: true,
 		...handlers,
 		...overrides,
@@ -65,7 +66,9 @@ describe("IntegrationStatusChips — OAuth", () => {
 			integration: {
 				...connected,
 				authentication_method: "config",
-				config_schema: [{ key: "api_key", type: "secret", required: true }],
+				config_schema: [
+					{ key: "api_key", type: "secret", required: true },
+				],
 				config_defaults: {},
 			},
 		});
@@ -78,10 +81,16 @@ describe("IntegrationStatusChips — OAuth", () => {
 		expect(
 			screen.queryByRole("button", { name: /OAuth: Not Set Up/i }),
 		).not.toBeInTheDocument();
-        const statusButton = screen.getByRole("button", { name: "Configuration: Needs Configuration" });
-        expect(statusButton.textContent).toBe("");
-        await user.click(statusButton);
-        expect(screen.getByText(/An organization may still be configured through its overrides/)).toBeInTheDocument();
+		const statusButton = screen.getByRole("button", {
+			name: "Configuration: Needs Configuration",
+		});
+		expect(statusButton.textContent).toBe("");
+		await user.click(statusButton);
+		expect(
+			screen.getByText(
+				/An organization may still be configured through its overrides/,
+			),
+		).toBeInTheDocument();
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
@@ -139,8 +148,12 @@ describe("IntegrationStatusChips — OAuth", () => {
 			isBifrostClientIdentity: true,
 		});
 
-		await user.click(screen.getByRole("button", { name: "OAuth: Personal Only" }));
-		expect(screen.getByText(/each person signs in under user settings/i)).toBeVisible();
+		await user.click(
+			screen.getByRole("button", { name: "OAuth: Personal Only" }),
+		);
+		expect(
+			screen.getByText(/each person signs in under user settings/i),
+		).toBeVisible();
 		expect(
 			screen.queryByRole("button", { name: /connect default/i }),
 		).not.toBeInTheDocument();
@@ -186,6 +199,176 @@ describe("IntegrationStatusChips — OAuth", () => {
 		);
 		await user.click(screen.getByRole("button", { name: /get token/i }));
 		expect(onOAuthRefresh).toHaveBeenCalledTimes(1);
+	});
+
+	it("shows a valid short-lived app token as connected and keeps its expiry visible", async () => {
+		const { user } = renderOverview({
+			integration: connected,
+			isOAuthConnected: true,
+			isOAuthExpiringSoon: true,
+			canRefreshDefault: false,
+			canUseAuthCodeFlow: false,
+			oauthConfig: {
+				status: "completed",
+				oauth_flow_type: "client_credentials",
+				expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
+			},
+		});
+		const chip = screen.getByRole("button", {
+			name: "Default OAuth: Connected",
+		});
+		expect(chip).toHaveTextContent(/expires in/);
+		await user.click(chip);
+		expect(screen.getByText("Token Expires")).toBeVisible();
+		expect(screen.queryByText(/consider refreshing/)).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: "Refresh default token" }),
+		).toBeNull();
+		expect(screen.getByRole("button", { name: "Edit" })).toBeVisible();
+	});
+
+	it("explains why a manual token request is unavailable", async () => {
+		const { user } = renderOverview({
+			integration: connected,
+			isOAuthConnected: false,
+			canRefreshDefault: false,
+			canUseAuthCodeFlow: false,
+			oauthConfig: {
+				status: "pending",
+				oauth_flow_type: "client_credentials",
+			},
+		});
+		await user.click(
+			screen.getByRole("button", { name: /Default OAuth:/ }),
+		);
+		expect(
+			screen.getByText(/require the Secrets Reader role/),
+		).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Get Token" })).toBeNull();
+	});
+
+	it("distinguishes an expired short-lived token from a broken certificate", async () => {
+		const { user } = renderOverview({
+			integration: connected,
+			isOAuthConnected: true,
+			isOAuthExpired: true,
+			canUseAuthCodeFlow: false,
+			oauthConfig: {
+				status: "completed",
+				oauth_flow_type: "client_credentials",
+				uses_private_key_jwt: true,
+				expires_at: new Date(Date.now() - 60000).toISOString(),
+			},
+		});
+		await user.click(
+			screen.getByRole("button", { name: "Default OAuth: Expired" }),
+		);
+		expect(screen.getByText(/requests a fresh access token/)).toBeVisible();
+		expect(screen.queryByText(/reconnect required/)).toBeNull();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("distinguishes automatic certificate renewal from token expiration", async () => {
+		const onOpenOAuthStatus = vi.fn();
+		const { user } = renderOverview({
+			onOpenOAuthStatus,
+			integration: connected,
+			isOAuthConnected: true,
+			canUseAuthCodeFlow: false,
+			oauthConfig: {
+				status: "completed",
+				oauth_flow_type: "client_credentials",
+				expires_at: "2030-01-01T00:00:00Z",
+				uses_private_key_jwt: true,
+				certificate_renewal: { status: "verifying" },
+				certificate_expires_at: new Date(
+					Date.now() + 86400000,
+				).toISOString(),
+			},
+		});
+		await user.click(
+			screen.getByRole("button", { name: "Default OAuth: Connected" }),
+		);
+		expect(onOpenOAuthStatus).toHaveBeenCalledOnce();
+		expect(screen.getByText("Token Expires")).toBeVisible();
+		expect(screen.getByText("Microsoft Entra Certificate")).toBeVisible();
+		expect(
+			screen.getByText("Verifying Replacement Certificate"),
+		).toBeVisible();
+		expect(screen.getByText(/Certificate expires/)).toBeVisible();
+		expect(screen.queryByText(/replace it/i)).toBeNull();
+	});
+
+	it("shows when automatic renewal last succeeded and when it is due again", async () => {
+		const { user } = renderOverview({
+			integration: connected,
+			isOAuthConnected: true,
+			canUseAuthCodeFlow: false,
+			oauthConfig: {
+				status: "completed",
+				oauth_flow_type: "client_credentials",
+				uses_private_key_jwt: true,
+				certificate_renewal: {
+					status: "scheduled",
+					last_renewed_at: "2030-01-01T12:00:00Z",
+					renew_at: "2030-12-02T12:00:00Z",
+				},
+				certificate_expires_at: "2031-01-01T12:00:00Z",
+			},
+		});
+		await user.click(
+			screen.getByRole("button", { name: "Default OAuth: Connected" }),
+		);
+		expect(screen.getByText(/Automatic Renewal .*2030/)).toBeVisible();
+		expect(screen.getByText(/Last renewed .*2030/)).toBeVisible();
+		expect(screen.getByText(/Certificate expires .*2031/)).toBeVisible();
+	});
+
+	it("warns about manual certificate expiry before the connection menu opens", () => {
+		renderOverview({
+			integration: connected,
+			isOAuthConnected: true,
+			canUseAuthCodeFlow: false,
+			oauthConfig: {
+				status: "completed",
+				oauth_flow_type: "client_credentials",
+				uses_private_key_jwt: true,
+				certificate_expires_at: new Date(
+					Date.now() + 86400000,
+				).toISOString(),
+			},
+		});
+		expect(
+			screen.getByRole("button", {
+				name: /Connected, Certificate Expires Soon/,
+			}),
+		).toBeVisible();
+	});
+
+	it("shows a failed renewal and an edit action even when the token is valid", async () => {
+		const { user, onEditOAuthConfig } = renderOverview({
+			integration: connected,
+			isOAuthConnected: true,
+			canUseAuthCodeFlow: false,
+			oauthConfig: {
+				status: "completed",
+				oauth_flow_type: "client_credentials",
+				uses_private_key_jwt: true,
+				certificate_renewal: {
+					status: "failed",
+					error: "Could not register a replacement.",
+				},
+			},
+		});
+		expect(
+			screen.getByRole("button", { name: /Connected, Renewal Failed/ }),
+		).toBeVisible();
+		const alert = screen.getByRole("alert");
+		expect(alert).toHaveTextContent("Could not register a replacement");
+		await user.click(
+			within(alert).getByRole("button", { name: "Edit Connection" }),
+		);
+		expect(onEditOAuthConfig).toHaveBeenCalledOnce();
 	});
 });
 
