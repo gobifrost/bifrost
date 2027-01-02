@@ -305,6 +305,42 @@ async def test_integration_level_token_failure_updates_provider_status(db_sessio
     assert token.status == "failed"
 
 
+async def test_mcp_service_refresh_before_destination_tracking_uses_bound_secret(db_session, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src.core.security import decrypt_secret, encrypt_secret
+    from src.models.orm.external_mcp import MCPConnection, MCPServer
+    from src.services.oauth_provider import OAuthProviderClient
+
+    org = await _make_org(db_session)
+    provider = await _make_provider(db_session, oauth_flow_type="client_credentials")
+    token = await _make_token(db_session, provider, organization_id=org.id)
+    token.encrypted_refresh_token = None
+    server = MCPServer(
+        name="Service MCP", server_url="https://example.test/mcp",
+        oauth_provider_id=provider.id, organization_id=org.id,
+    )
+    db_session.add(server)
+    await db_session.flush()
+    db_session.add(MCPConnection(
+        server_id=server.id, organization_id=org.id, client_id="bound-client",
+        encrypted_client_secret=encrypt_secret("bound-secret"), service_oauth_token_id=token.id,
+    ))
+    await db_session.commit()
+    assert token.mcp_destination is None
+
+    exchange = AsyncMock(return_value=(True, {
+        "access_token": "renewed", "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+    }))
+    monkeypatch.setattr(OAuthProviderClient, "get_client_credentials_token", exchange)
+    outcome = await mod.run_refresh_job(token_id=token.id)
+    assert outcome["refreshed_successfully"] == 1, outcome["errors"]
+    assert exchange.await_args.kwargs["client_id"] == "bound-client"
+    assert exchange.await_args.kwargs["client_secret"] == "bound-secret"
+    await db_session.refresh(token)
+    assert decrypt_secret(token.encrypted_access_token.decode()) == "renewed"
+
+
 async def test_mcp_service_refresh_uses_connection_bound_assertion_source(db_session, monkeypatch):
     from src.core.security import decrypt_secret
     from src.models.orm.external_mcp import MCPConnection, MCPServer

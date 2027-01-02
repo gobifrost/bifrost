@@ -786,6 +786,7 @@ async def build_token_refresh_context(
 
     client_id = provider.client_id
     encrypted_secret = provider.encrypted_client_secret
+    method = (provider.provider_metadata or {}).get("token_endpoint_auth_method")
     source_id = (provider.provider_metadata or {}).get("assertion_source_id")
     if source_id and provider.integration_id is None:
         context_error = "Workload JWT requires an integration owner."
@@ -822,6 +823,7 @@ async def build_token_refresh_context(
             kind = "mcp"
             client_id = mcp_connection.client_id
             encrypted_secret = mcp_connection.encrypted_client_secret
+            method = mcp_connection.token_endpoint_auth_method
             source_id = mcp_connection.assertion_source_id
         elif token.mcp_workload_owner_id is not None:
             context_error = "Workload JWT service token has no MCP connection binding."
@@ -830,7 +832,6 @@ async def build_token_refresh_context(
     scopes = provider.scopes
     audience = provider.audience
     resource = None
-    method = (provider.provider_metadata or {}).get("token_endpoint_auth_method")
     if personal_grant and token is not None and provider.integration_id is not None and not context_error:
         from shared.sdk_integrations import IntegrationServiceError, resolve_personal_oauth_destination
         from src.repositories.integrations import IntegrationsRepository
