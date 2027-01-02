@@ -1,17 +1,21 @@
 {
-  "target_ref": "e0281561caf41845de65c88dd1b4ce5b33de7a6f",
+  "target_ref": "8715f24bd5f55e6538b56a9d3b9185a076d3994c",
   "review": {
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1902",
-      "Independent review of 8989e61ea and verified merge tree e0281561c."
+      "Independent review of 8989e61ea and verified merge tree e0281561c.",
+      "https://github.com/gobifrost/bifrost/pull/1904",
+      "Independent review of f99297bbf and verified merge tree 8715f24bd."
     ]
   },
   "security": {
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1902",
-      "Independent review of 8989e61ea and verified merge tree e0281561c."
+      "Independent review of 8989e61ea and verified merge tree e0281561c.",
+      "https://github.com/gobifrost/bifrost/pull/1904",
+      "Independent review of f99297bbf and verified merge tree 8715f24bd."
     ],
     "fixed_cves": [
       "No CVE identifiers are verified for the Bifrost fixes in this release."
@@ -21,7 +25,10 @@
     "status": "approved",
     "evidence": [
       "https://github.com/gobifrost/bifrost/pull/1902",
-      "Independent review of 8989e61ea and verified merge tree e0281561c."
+      "Independent review of 8989e61ea and verified merge tree e0281561c.",
+      "https://github.com/gobifrost/bifrost/pull/1904",
+      "Independent review of f99297bbf and verified merge tree 8715f24bd.",
+      "The maintainer selected v2.4.1 for supported workflows and retained the approved upgrade instructions from #1902 without a separate API note."
     ],
     "summary": "Run the account check before upgrading and resolve any flagged accounts. Finish upgrading all API replicas before changing the limit. If a pending CLI or MCP approval needs to be restarted during the upgrade, start it again."
   }

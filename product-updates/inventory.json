@@ -2,9 +2,9 @@
   "schema_version": 1,
   "repository": "gobifrost/bifrost",
   "base_ref": "ade714a08b95c84daa285e859ebece55f45c6754",
-  "target_ref": "e0281561caf41845de65c88dd1b4ce5b33de7a6f",
-  "collected_at": "2027-01-02T16:29:57Z",
-  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...e0281561caf41845de65c88dd1b4ce5b33de7a6f",
+  "target_ref": "8715f24bd5f55e6538b56a9d3b9185a076d3994c",
+  "collected_at": "2027-01-02T17:06:42Z",
+  "source_ref": "https://api.github.com/repos/gobifrost/bifrost/compare/ade714a08b95c84daa285e859ebece55f45c6754...8715f24bd5f55e6538b56a9d3b9185a076d3994c",
   "commits": [
     {
       "sha": "2399fbb049e6b6c121ca07980ffa649844c0d477",
@@ -5828,6 +5828,13 @@
       "subject": "Set human session lifetimes and require home organizations for people (#1902)",
       "prs": [
         1902
+      ]
+    },
+    {
+      "sha": "8715f24bd5f55e6538b56a9d3b9185a076d3994c",
+      "subject": "Document the home organization required for human user creation (#1904)",
+      "prs": [
+        1904
       ]
     }
   ],
@@ -16800,6 +16807,19 @@
       "merge_commit": "e0281561caf41845de65c88dd1b4ce5b33de7a6f",
       "body": "Add a configurable maximum session lifetime to Authentication settings and apply it to new sign-ins and derived credentials. Require a home organization for people while preserving global identities and system accounts.\n\nThe upgrade checks existing accounts before migration. The runbook covers rolling updates, approvals that span versions, and rollback.\n\nVerified with 357 backend tests, 68 client tests, lint, type checks, and disposable Compose and Kubernetes upgrade rehearsals from v2.4.0. The Kubernetes rehearsal used direct API connections during version overlap. The Compose rehearsal covered API and database migration and rollback.\n\nThe full unit suite passed after updating the account fixtures. Focused tests also cover platform administrators outside the provider organization. See the [upgrade and rollback guide](https://github.com/gobifrost/bifrost/blob/1871efb10d8511475b92cc3c5def8f996f380a1b/docs/runbooks/human-auth-cutover.md#organization-and-session-lifetime-upgrade).",
       "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1902"
+    },
+    {
+      "number": 1904,
+      "title": "Document the home organization required for human user creation",
+      "url": "https://github.com/gobifrost/bifrost/pull/1904",
+      "author": {
+        "login": "jackmusick",
+        "type": "User"
+      },
+      "merged_at": "2027-01-02T17:05:40Z",
+      "merge_commit": "8715f24bd5f55e6538b56a9d3b9185a076d3994c",
+      "body": "Clarify that human users, including platform admins, need a home organization. Update the API route and field descriptions, the Python SDK guidance, and the generated TypeScript comments to match #1902. The request shape, SDK signature, and HTTP 422 response stay unchanged.\n\nVerified with 73 focused Docker tests covering DTO parity, contract compatibility, SDK calls through a worker, and invitation permissions. Ruff, Pyright, client type checking, lint, and generated surface checks passed.",
+      "metadata_ref": "https://api.github.com/repos/gobifrost/bifrost/pulls/1904"
     }
   ]
 }
